@@ -1,0 +1,1715 @@
+{
+  "source": "无线CAN分析仪v2.eprj2",
+  "sha256": "c2b250a28621d347d667a55c7a281b75268938f4829625803ced6be5e522455e",
+  "project_updated": "2026-11-08 14:38:56 +08:00",
+  "sheet_version": "1794119935548",
+  "sheet_ticket": 38950,
+  "history_records": 123,
+  "branch_ancestors": 112,
+  "method": "AES-128-GCM + gzip; main-branch replay; symbol transforms, wire NET and ground aliases; PCB PAD_NET cross-check",
+  "pcb_named_pins_compared": 125,
+  "pcb_named_net_mismatches": [],
+  "pins": [
+    {
+      "ref": "U1",
+      "pin": "18",
+      "name": "5V",
+      "nets": [
+        "5V"
+      ],
+      "x": 165.0,
+      "y": -775.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "17",
+      "name": "GND",
+      "nets": [
+        "GND"
+      ],
+      "x": 165.0,
+      "y": -765.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "16",
+      "name": "3V3",
+      "nets": [
+        "unnamed:b40e034e8d8630af"
+      ],
+      "x": 165.0,
+      "y": -755.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "15",
+      "name": "RST",
+      "nets": [
+        "RST"
+      ],
+      "x": 165.0,
+      "y": -745.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "14",
+      "name": "4",
+      "nets": [
+        "CAN1RX"
+      ],
+      "x": 165.0,
+      "y": -735.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "13",
+      "name": "3",
+      "nets": [
+        "CAN1TX"
+      ],
+      "x": 165.0,
+      "y": -725.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "12",
+      "name": "2",
+      "nets": [
+        "PWMs"
+      ],
+      "x": 165.0,
+      "y": -715.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "11",
+      "name": "1",
+      "nets": [
+        "SCLio"
+      ],
+      "x": 165.0,
+      "y": -705.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "10",
+      "name": "0",
+      "nets": [
+        "SDAio"
+      ],
+      "x": 165.0,
+      "y": -695.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "9",
+      "name": "15",
+      "nets": [
+        "PWMb"
+      ],
+      "x": 85.0,
+      "y": -695.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "8",
+      "name": "TX11",
+      "nets": [
+        "Tx"
+      ],
+      "x": 85.0,
+      "y": -705.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "7",
+      "name": "RX12",
+      "nets": [
+        "Rx"
+      ],
+      "x": 85.0,
+      "y": -715.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "6",
+      "name": "10",
+      "nets": [
+        "SCLK"
+      ],
+      "x": 85.0,
+      "y": -725.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "5",
+      "name": "9",
+      "nets": [
+        "MOSI"
+      ],
+      "x": 85.0,
+      "y": -735.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "4",
+      "name": "8",
+      "nets": [
+        "D/C"
+      ],
+      "x": 85.0,
+      "y": -745.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "3",
+      "name": "7",
+      "nets": [
+        "CAN2RX"
+      ],
+      "x": 85.0,
+      "y": -755.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "2",
+      "name": "6",
+      "nets": [
+        "CAN2TX"
+      ],
+      "x": 85.0,
+      "y": -765.0,
+      "value": null
+    },
+    {
+      "ref": "U1",
+      "pin": "1",
+      "name": "5",
+      "nets": [
+        "BT1"
+      ],
+      "x": 85.0,
+      "y": -775.0,
+      "value": null
+    },
+    {
+      "ref": "U4",
+      "pin": "1",
+      "name": "GND",
+      "nets": [
+        "GND"
+      ],
+      "x": 865.0,
+      "y": -605.0,
+      "value": null
+    },
+    {
+      "ref": "U4",
+      "pin": "2",
+      "name": "LEDK",
+      "nets": [
+        "unnamed:c018ef383ba76a82"
+      ],
+      "x": 865.0,
+      "y": -595.0,
+      "value": null
+    },
+    {
+      "ref": "U4",
+      "pin": "3",
+      "name": "LEDA",
+      "nets": [
+        "3V3"
+      ],
+      "x": 865.0,
+      "y": -585.0,
+      "value": null
+    },
+    {
+      "ref": "U4",
+      "pin": "4",
+      "name": "VDD",
+      "nets": [
+        "3V3"
+      ],
+      "x": 865.0,
+      "y": -575.0,
+      "value": null
+    },
+    {
+      "ref": "U4",
+      "pin": "5",
+      "name": "GND",
+      "nets": [],
+      "x": 865.0,
+      "y": -565.0,
+      "value": null
+    },
+    {
+      "ref": "U4",
+      "pin": "6",
+      "name": "GND",
+      "nets": [],
+      "x": 865.0,
+      "y": -555.0,
+      "value": null
+    },
+    {
+      "ref": "U4",
+      "pin": "7",
+      "name": "D/C",
+      "nets": [
+        "D/C"
+      ],
+      "x": 865.0,
+      "y": -545.0,
+      "value": null
+    },
+    {
+      "ref": "U4",
+      "pin": "8",
+      "name": "CS",
+      "nets": [
+        "GND"
+      ],
+      "x": 865.0,
+      "y": -535.0,
+      "value": null
+    },
+    {
+      "ref": "U4",
+      "pin": "9",
+      "name": "SCL",
+      "nets": [
+        "SCLK"
+      ],
+      "x": 865.0,
+      "y": -525.0,
+      "value": null
+    },
+    {
+      "ref": "U4",
+      "pin": "10",
+      "name": "SDA",
+      "nets": [
+        "MOSI"
+      ],
+      "x": 865.0,
+      "y": -515.0,
+      "value": null
+    },
+    {
+      "ref": "U4",
+      "pin": "11",
+      "name": "RESET",
+      "nets": [
+        "RESETs"
+      ],
+      "x": 865.0,
+      "y": -505.0,
+      "value": null
+    },
+    {
+      "ref": "U4",
+      "pin": "12",
+      "name": "GND",
+      "nets": [],
+      "x": 865.0,
+      "y": -495.0,
+      "value": null
+    },
+    {
+      "ref": "U5",
+      "pin": "3",
+      "name": "OUT+",
+      "nets": [
+        "5V"
+      ],
+      "x": 185.0,
+      "y": -530.0,
+      "value": null
+    },
+    {
+      "ref": "U5",
+      "pin": "4",
+      "name": "OUT-",
+      "nets": [
+        "GND"
+      ],
+      "x": 185.0,
+      "y": -540.0,
+      "value": null
+    },
+    {
+      "ref": "U5",
+      "pin": "2",
+      "name": "IN+",
+      "nets": [
+        "VCC_OUT"
+      ],
+      "x": 105.0,
+      "y": -530.0,
+      "value": null
+    },
+    {
+      "ref": "U5",
+      "pin": "1",
+      "name": "IN-",
+      "nets": [
+        "GND"
+      ],
+      "x": 105.0,
+      "y": -540.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "1",
+      "name": "A0",
+      "nets": [
+        "GND"
+      ],
+      "x": 340.0,
+      "y": -765.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "2",
+      "name": "A1",
+      "nets": [
+        "GND"
+      ],
+      "x": 340.0,
+      "y": -755.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "3",
+      "name": "A2",
+      "nets": [
+        "GND"
+      ],
+      "x": 340.0,
+      "y": -745.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "4",
+      "name": "P0",
+      "nets": [
+        "P0"
+      ],
+      "x": 340.0,
+      "y": -735.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "5",
+      "name": "P1",
+      "nets": [
+        "P1"
+      ],
+      "x": 340.0,
+      "y": -725.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "6",
+      "name": "P2",
+      "nets": [
+        "P2"
+      ],
+      "x": 340.0,
+      "y": -715.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "7",
+      "name": "P3",
+      "nets": [
+        "RESETs"
+      ],
+      "x": 340.0,
+      "y": -705.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "8",
+      "name": "GND",
+      "nets": [
+        "GND"
+      ],
+      "x": 340.0,
+      "y": -695.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "9",
+      "name": "P4",
+      "nets": [
+        "LED4"
+      ],
+      "x": 420.0,
+      "y": -695.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "10",
+      "name": "P5",
+      "nets": [
+        "LED3"
+      ],
+      "x": 420.0,
+      "y": -705.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "11",
+      "name": "P6",
+      "nets": [
+        "LED2"
+      ],
+      "x": 420.0,
+      "y": -715.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "12",
+      "name": "P7",
+      "nets": [
+        "LED1"
+      ],
+      "x": 420.0,
+      "y": -725.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "13",
+      "name": "INT#",
+      "nets": [],
+      "x": 420.0,
+      "y": -735.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "14",
+      "name": "SCL",
+      "nets": [
+        "SCLio"
+      ],
+      "x": 420.0,
+      "y": -745.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "15",
+      "name": "SDA",
+      "nets": [
+        "SDAio"
+      ],
+      "x": 420.0,
+      "y": -755.0,
+      "value": null
+    },
+    {
+      "ref": "U6",
+      "pin": "16",
+      "name": "VCC",
+      "nets": [
+        "3V3"
+      ],
+      "x": 420.0,
+      "y": -765.0,
+      "value": null
+    },
+    {
+      "ref": "SW1",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "unnamed:8847e9f68b9d7c71"
+      ],
+      "x": 275.0,
+      "y": -535.0,
+      "value": null
+    },
+    {
+      "ref": "SW1",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "CAN1L"
+      ],
+      "x": 325.0,
+      "y": -535.0,
+      "value": null
+    },
+    {
+      "ref": "SW2",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "unnamed:078fbe1a72d9d03d"
+      ],
+      "x": 505.0,
+      "y": -550.0,
+      "value": null
+    },
+    {
+      "ref": "SW2",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "CAN2H"
+      ],
+      "x": 555.0,
+      "y": -550.0,
+      "value": null
+    },
+    {
+      "ref": "R1",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "CAN1H"
+      ],
+      "x": 355.0,
+      "y": -550.0,
+      "value": "120Ω"
+    },
+    {
+      "ref": "R1",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "unnamed:8847e9f68b9d7c71"
+      ],
+      "x": 315.0,
+      "y": -550.0,
+      "value": "120Ω"
+    },
+    {
+      "ref": "R2",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "unnamed:078fbe1a72d9d03d"
+      ],
+      "x": 505.0,
+      "y": -525.0,
+      "value": "120Ω"
+    },
+    {
+      "ref": "R2",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "CAN2L"
+      ],
+      "x": 545.0,
+      "y": -525.0,
+      "value": "120Ω"
+    },
+    {
+      "ref": "BUZZER1",
+      "pin": "1",
+      "name": "+",
+      "nets": [
+        "3V3"
+      ],
+      "x": 910.0,
+      "y": -755.0,
+      "value": "3kHz"
+    },
+    {
+      "ref": "BUZZER1",
+      "pin": "2",
+      "name": "-",
+      "nets": [
+        "unnamed:100394dc84e8c45d"
+      ],
+      "x": 910.0,
+      "y": -745.0,
+      "value": "3kHz"
+    },
+    {
+      "ref": "Q2",
+      "pin": "3",
+      "name": "D",
+      "nets": [
+        "unnamed:100394dc84e8c45d"
+      ],
+      "x": 885.0,
+      "y": -740.0,
+      "value": null
+    },
+    {
+      "ref": "Q2",
+      "pin": "1",
+      "name": "G",
+      "nets": [
+        "PWMb"
+      ],
+      "x": 855.0,
+      "y": -720.0,
+      "value": null
+    },
+    {
+      "ref": "Q2",
+      "pin": "2",
+      "name": "S",
+      "nets": [
+        "GND"
+      ],
+      "x": 885.0,
+      "y": -700.0,
+      "value": null
+    },
+    {
+      "ref": "R3",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "PWMb"
+      ],
+      "x": 835.0,
+      "y": -720.0,
+      "value": "4.7kΩ"
+    },
+    {
+      "ref": "R3",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "GND"
+      ],
+      "x": 835.0,
+      "y": -680.0,
+      "value": "4.7kΩ"
+    },
+    {
+      "ref": "Q1",
+      "pin": "3",
+      "name": "D",
+      "nets": [
+        "unnamed:fbf32b0de0df5133"
+      ],
+      "x": 795.0,
+      "y": -570.0,
+      "value": null
+    },
+    {
+      "ref": "Q1",
+      "pin": "1",
+      "name": "G",
+      "nets": [
+        "PWMs"
+      ],
+      "x": 765.0,
+      "y": -550.0,
+      "value": null
+    },
+    {
+      "ref": "Q1",
+      "pin": "2",
+      "name": "S",
+      "nets": [
+        "GND"
+      ],
+      "x": 795.0,
+      "y": -530.0,
+      "value": null
+    },
+    {
+      "ref": "R4",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "PWMs"
+      ],
+      "x": 765.0,
+      "y": -540.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "R4",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "GND"
+      ],
+      "x": 765.0,
+      "y": -500.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "R5",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "unnamed:c018ef383ba76a82"
+      ],
+      "x": 845.0,
+      "y": -595.0,
+      "value": "10Ω"
+    },
+    {
+      "ref": "R5",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "unnamed:fbf32b0de0df5133"
+      ],
+      "x": 805.0,
+      "y": -595.0,
+      "value": "10Ω"
+    },
+    {
+      "ref": "CN2",
+      "pin": "1",
+      "name": "-",
+      "nets": [
+        "GND"
+      ],
+      "x": 155.0,
+      "y": -375.0,
+      "value": null
+    },
+    {
+      "ref": "CN2",
+      "pin": "2",
+      "name": "+",
+      "nets": [
+        "VCC_IN"
+      ],
+      "x": 165.0,
+      "y": -375.0,
+      "value": null
+    },
+    {
+      "ref": "CN2",
+      "pin": "3",
+      "name": "3",
+      "nets": [],
+      "x": 185.0,
+      "y": -340.0,
+      "value": null
+    },
+    {
+      "ref": "CN2",
+      "pin": "4",
+      "name": "4",
+      "nets": [],
+      "x": 135.0,
+      "y": -340.0,
+      "value": null
+    },
+    {
+      "ref": "CN5",
+      "pin": "4",
+      "name": "4",
+      "nets": [],
+      "x": 265.0,
+      "y": -345.0,
+      "value": null
+    },
+    {
+      "ref": "CN5",
+      "pin": "3",
+      "name": "3",
+      "nets": [],
+      "x": 215.0,
+      "y": -345.0,
+      "value": null
+    },
+    {
+      "ref": "CN5",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "CAN2H"
+      ],
+      "x": 235.0,
+      "y": -375.0,
+      "value": null
+    },
+    {
+      "ref": "CN5",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "CAN2L"
+      ],
+      "x": 245.0,
+      "y": -375.0,
+      "value": null
+    },
+    {
+      "ref": "CN6",
+      "pin": "4",
+      "name": "4",
+      "nets": [],
+      "x": 105.0,
+      "y": -345.0,
+      "value": null
+    },
+    {
+      "ref": "CN6",
+      "pin": "3",
+      "name": "3",
+      "nets": [],
+      "x": 55.0,
+      "y": -345.0,
+      "value": null
+    },
+    {
+      "ref": "CN6",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "CAN1H"
+      ],
+      "x": 75.0,
+      "y": -375.0,
+      "value": null
+    },
+    {
+      "ref": "CN6",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "CAN1L"
+      ],
+      "x": 85.0,
+      "y": -375.0,
+      "value": null
+    },
+    {
+      "ref": "H1",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "3V3"
+      ],
+      "x": 695.0,
+      "y": -750.0,
+      "value": null
+    },
+    {
+      "ref": "H1",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "GND"
+      ],
+      "x": 695.0,
+      "y": -740.0,
+      "value": null
+    },
+    {
+      "ref": "H1",
+      "pin": "3",
+      "name": "3",
+      "nets": [
+        "Rx"
+      ],
+      "x": 695.0,
+      "y": -730.0,
+      "value": null
+    },
+    {
+      "ref": "H1",
+      "pin": "4",
+      "name": "4",
+      "nets": [
+        "Tx"
+      ],
+      "x": 695.0,
+      "y": -720.0,
+      "value": null
+    },
+    {
+      "ref": "U2",
+      "pin": "8",
+      "name": "VIO",
+      "nets": [
+        "3V3"
+      ],
+      "x": 370.0,
+      "y": -520.0,
+      "value": null
+    },
+    {
+      "ref": "U2",
+      "pin": "7",
+      "name": "S",
+      "nets": [
+        "GND"
+      ],
+      "x": 370.0,
+      "y": -530.0,
+      "value": null
+    },
+    {
+      "ref": "U2",
+      "pin": "6",
+      "name": "CANL",
+      "nets": [
+        "CAN1L"
+      ],
+      "x": 370.0,
+      "y": -540.0,
+      "value": null
+    },
+    {
+      "ref": "U2",
+      "pin": "5",
+      "name": "CANH",
+      "nets": [
+        "CAN1H"
+      ],
+      "x": 370.0,
+      "y": -550.0,
+      "value": null
+    },
+    {
+      "ref": "U2",
+      "pin": "4",
+      "name": "CRX",
+      "nets": [
+        "CAN1RX"
+      ],
+      "x": 370.0,
+      "y": -560.0,
+      "value": null
+    },
+    {
+      "ref": "U2",
+      "pin": "3",
+      "name": "CTX",
+      "nets": [
+        "CAN1TX"
+      ],
+      "x": 370.0,
+      "y": -570.0,
+      "value": null
+    },
+    {
+      "ref": "U2",
+      "pin": "2",
+      "name": "GND",
+      "nets": [
+        "GND"
+      ],
+      "x": 370.0,
+      "y": -580.0,
+      "value": null
+    },
+    {
+      "ref": "U2",
+      "pin": "1",
+      "name": "VCC",
+      "nets": [
+        "5V"
+      ],
+      "x": 370.0,
+      "y": -590.0,
+      "value": null
+    },
+    {
+      "ref": "U3",
+      "pin": "8",
+      "name": "VIO",
+      "nets": [
+        "3V3"
+      ],
+      "x": 590.0,
+      "y": -520.0,
+      "value": null
+    },
+    {
+      "ref": "U3",
+      "pin": "7",
+      "name": "S",
+      "nets": [
+        "GND"
+      ],
+      "x": 590.0,
+      "y": -530.0,
+      "value": null
+    },
+    {
+      "ref": "U3",
+      "pin": "6",
+      "name": "CANL",
+      "nets": [
+        "CAN2L"
+      ],
+      "x": 590.0,
+      "y": -540.0,
+      "value": null
+    },
+    {
+      "ref": "U3",
+      "pin": "5",
+      "name": "CANH",
+      "nets": [
+        "CAN2H"
+      ],
+      "x": 590.0,
+      "y": -550.0,
+      "value": null
+    },
+    {
+      "ref": "U3",
+      "pin": "4",
+      "name": "CRX",
+      "nets": [
+        "CAN2RX"
+      ],
+      "x": 590.0,
+      "y": -560.0,
+      "value": null
+    },
+    {
+      "ref": "U3",
+      "pin": "3",
+      "name": "CTX",
+      "nets": [
+        "CAN2TX"
+      ],
+      "x": 590.0,
+      "y": -570.0,
+      "value": null
+    },
+    {
+      "ref": "U3",
+      "pin": "2",
+      "name": "GND",
+      "nets": [
+        "GND"
+      ],
+      "x": 590.0,
+      "y": -580.0,
+      "value": null
+    },
+    {
+      "ref": "U3",
+      "pin": "1",
+      "name": "VCC",
+      "nets": [
+        "5V"
+      ],
+      "x": 590.0,
+      "y": -590.0,
+      "value": null
+    },
+    {
+      "ref": "C1",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "GND"
+      ],
+      "x": 830.0,
+      "y": -525.0,
+      "value": "100nF"
+    },
+    {
+      "ref": "C1",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 830.0,
+      "y": -565.0,
+      "value": "100nF"
+    },
+    {
+      "ref": "U7",
+      "pin": "3",
+      "name": "3",
+      "nets": [
+        "VCC_OUT"
+      ],
+      "x": 80.0,
+      "y": -550.0,
+      "value": null
+    },
+    {
+      "ref": "U7",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "VCC_IN"
+      ],
+      "x": 70.0,
+      "y": -550.0,
+      "value": null
+    },
+    {
+      "ref": "U7",
+      "pin": "1",
+      "name": "1",
+      "nets": [],
+      "x": 60.0,
+      "y": -550.0,
+      "value": null
+    },
+    {
+      "ref": "R6",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "D/C"
+      ],
+      "x": 50.0,
+      "y": -745.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "R6",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "GND"
+      ],
+      "x": 50.0,
+      "y": -705.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "R7",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 275.0,
+      "y": -685.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "R7",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "RESETs"
+      ],
+      "x": 315.0,
+      "y": -685.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "U8",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "P2"
+      ],
+      "x": 530.0,
+      "y": -745.0,
+      "value": null
+    },
+    {
+      "ref": "U8",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "P1"
+      ],
+      "x": 530.0,
+      "y": -735.0,
+      "value": null
+    },
+    {
+      "ref": "U8",
+      "pin": "3",
+      "name": "3",
+      "nets": [
+        "P0"
+      ],
+      "x": 530.0,
+      "y": -725.0,
+      "value": null
+    },
+    {
+      "ref": "U8",
+      "pin": "4",
+      "name": "4",
+      "nets": [
+        "GND"
+      ],
+      "x": 560.0,
+      "y": -705.0,
+      "value": null
+    },
+    {
+      "ref": "U8",
+      "pin": "5",
+      "name": "5",
+      "nets": [
+        "GND"
+      ],
+      "x": 560.0,
+      "y": -765.0,
+      "value": null
+    },
+    {
+      "ref": "LED1",
+      "pin": "2",
+      "name": "C",
+      "nets": [
+        "LED1"
+      ],
+      "x": 380.0,
+      "y": -415.0,
+      "value": null
+    },
+    {
+      "ref": "LED1",
+      "pin": "1",
+      "name": "A",
+      "nets": [
+        "unnamed:f476c1a2d18f760f"
+      ],
+      "x": 420.0,
+      "y": -415.0,
+      "value": null
+    },
+    {
+      "ref": "LED2",
+      "pin": "2",
+      "name": "C",
+      "nets": [
+        "LED2"
+      ],
+      "x": 380.0,
+      "y": -370.0,
+      "value": null
+    },
+    {
+      "ref": "LED2",
+      "pin": "1",
+      "name": "A",
+      "nets": [
+        "unnamed:13e0b8fb579da9f6"
+      ],
+      "x": 420.0,
+      "y": -370.0,
+      "value": null
+    },
+    {
+      "ref": "LED3",
+      "pin": "2",
+      "name": "C",
+      "nets": [
+        "LED3"
+      ],
+      "x": 380.0,
+      "y": -325.0,
+      "value": null
+    },
+    {
+      "ref": "LED3",
+      "pin": "1",
+      "name": "A",
+      "nets": [
+        "unnamed:be4745d29ab28ee2"
+      ],
+      "x": 420.0,
+      "y": -325.0,
+      "value": null
+    },
+    {
+      "ref": "LED4",
+      "pin": "2",
+      "name": "C",
+      "nets": [
+        "LED4"
+      ],
+      "x": 380.0,
+      "y": -280.0,
+      "value": null
+    },
+    {
+      "ref": "LED4",
+      "pin": "1",
+      "name": "A",
+      "nets": [
+        "unnamed:f23b6b4d94758a34"
+      ],
+      "x": 420.0,
+      "y": -280.0,
+      "value": null
+    },
+    {
+      "ref": "R8",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 470.0,
+      "y": -415.0,
+      "value": "1kΩ"
+    },
+    {
+      "ref": "R8",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "unnamed:f476c1a2d18f760f"
+      ],
+      "x": 430.0,
+      "y": -415.0,
+      "value": "1kΩ"
+    },
+    {
+      "ref": "R9",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 470.0,
+      "y": -370.0,
+      "value": "1kΩ"
+    },
+    {
+      "ref": "R9",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "unnamed:13e0b8fb579da9f6"
+      ],
+      "x": 430.0,
+      "y": -370.0,
+      "value": "1kΩ"
+    },
+    {
+      "ref": "R10",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 470.0,
+      "y": -325.0,
+      "value": "1kΩ"
+    },
+    {
+      "ref": "R10",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "unnamed:be4745d29ab28ee2"
+      ],
+      "x": 430.0,
+      "y": -325.0,
+      "value": "1kΩ"
+    },
+    {
+      "ref": "R11",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 470.0,
+      "y": -280.0,
+      "value": "1kΩ"
+    },
+    {
+      "ref": "R11",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "unnamed:f23b6b4d94758a34"
+      ],
+      "x": 430.0,
+      "y": -280.0,
+      "value": "1kΩ"
+    },
+    {
+      "ref": "SW3",
+      "pin": "4",
+      "name": "4",
+      "nets": [],
+      "x": 1055.0,
+      "y": -720.0,
+      "value": null
+    },
+    {
+      "ref": "SW3",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "GND"
+      ],
+      "x": 1055.0,
+      "y": -730.0,
+      "value": null
+    },
+    {
+      "ref": "SW3",
+      "pin": "3",
+      "name": "3",
+      "nets": [],
+      "x": 1095.0,
+      "y": -720.0,
+      "value": null
+    },
+    {
+      "ref": "SW3",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "BT1"
+      ],
+      "x": 1095.0,
+      "y": -730.0,
+      "value": null
+    },
+    {
+      "ref": "R12",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 275.0,
+      "y": -720.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "R12",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "P2"
+      ],
+      "x": 315.0,
+      "y": -720.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "R13",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 275.0,
+      "y": -750.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "R13",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "P1"
+      ],
+      "x": 315.0,
+      "y": -750.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "R14",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 275.0,
+      "y": -780.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "R14",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "P0"
+      ],
+      "x": 315.0,
+      "y": -780.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "C2",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "GND"
+      ],
+      "x": 365.0,
+      "y": -790.0,
+      "value": "100nF"
+    },
+    {
+      "ref": "C2",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 405.0,
+      "y": -790.0,
+      "value": "100nF"
+    },
+    {
+      "ref": "R16",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 195.0,
+      "y": -665.0,
+      "value": "4.7kΩ"
+    },
+    {
+      "ref": "R16",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "SCLio"
+      ],
+      "x": 195.0,
+      "y": -705.0,
+      "value": "4.7kΩ"
+    },
+    {
+      "ref": "R17",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 180.0,
+      "y": -650.0,
+      "value": "4.7kΩ"
+    },
+    {
+      "ref": "R17",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "SDAio"
+      ],
+      "x": 180.0,
+      "y": -690.0,
+      "value": "4.7kΩ"
+    },
+    {
+      "ref": "U9",
+      "pin": "3",
+      "name": "VIN-",
+      "nets": [
+        "GND"
+      ],
+      "x": 1110.0,
+      "y": -540.0,
+      "value": null
+    },
+    {
+      "ref": "U9",
+      "pin": "4",
+      "name": "VIN+",
+      "nets": [
+        "5V"
+      ],
+      "x": 1110.0,
+      "y": -550.0,
+      "value": null
+    },
+    {
+      "ref": "U9",
+      "pin": "5",
+      "name": "EN",
+      "nets": [
+        "5V"
+      ],
+      "x": 1110.0,
+      "y": -560.0,
+      "value": null
+    },
+    {
+      "ref": "U9",
+      "pin": "2",
+      "name": "OUT-",
+      "nets": [
+        "GND"
+      ],
+      "x": 1030.0,
+      "y": -550.0,
+      "value": null
+    },
+    {
+      "ref": "U9",
+      "pin": "1",
+      "name": "OUT+",
+      "nets": [
+        "3V3"
+      ],
+      "x": 1030.0,
+      "y": -560.0,
+      "value": null
+    },
+    {
+      "ref": "R18",
+      "pin": "2",
+      "name": "2",
+      "nets": [
+        "3V3"
+      ],
+      "x": 25.0,
+      "y": -775.0,
+      "value": "10kΩ"
+    },
+    {
+      "ref": "R18",
+      "pin": "1",
+      "name": "1",
+      "nets": [
+        "BT1"
+      ],
+      "x": 65.0,
+      "y": -775.0,
+      "value": "10kΩ"
+    }
+  ]
+}

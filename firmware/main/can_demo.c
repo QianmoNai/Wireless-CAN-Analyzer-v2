@@ -15,6 +15,8 @@
 #include "board_ui.h"
 #include "device_settings.h"
 #include "board_status_led.h"
+#include "board_io.h"
+#include "board_can.h"
 #include "uart_bridge.h"
 #include "dual_link.h"
 #include "dual_can_retry.h"
@@ -30,13 +32,13 @@ static void publish_local_and_ble(const bridge_packet_t *packet)
 static TaskHandle_t owner_task;
 static void poll_wake(void *arg) { xTaskNotifyGive(owner_task); }
 
-// S3 Mini board: exposed GPIO4/5, outside USB, boot straps and the RGB LED.
-#if CONFIG_IDF_TARGET_ESP32S3
-#define CAN_TX_GPIO GPIO_NUM_4
-#define CAN_RX_GPIO GPIO_NUM_5
+#include "board_pins.h"
+#define CAN_TX_GPIO BOARD_CAN_TX
+#define CAN_RX_GPIO BOARD_CAN_RX
+#if CONFIG_IDF_TARGET_ESP32C5
+#define CAN_CLOCK_SOURCE TWAI_CLK_SRC_PLL_F80M
 #else
-#define CAN_TX_GPIO GPIO_NUM_21
-#define CAN_RX_GPIO GPIO_NUM_22
+#define CAN_CLOCK_SOURCE TWAI_CLK_SRC_APB
 #endif
 #define CAN_BITRATE 1000000
 #define CAN_TX_ID 0x123
@@ -80,6 +82,11 @@ static bool on_rx(twai_node_handle_t node, const twai_rx_done_event_data_t *even
     twai_frame_t frame = {.buffer = message.data, .buffer_len = sizeof(message.data)};
     BaseType_t wake = pdFALSE;
     if (twai_node_receive_from_isr(node, &frame) == ESP_OK) {
+#if CONFIG_IDF_TARGET_ESP32C5
+        // C5 hardware also receives CAN FD. The v1 protocol carries Classic
+        // CAN only; never publish a truncated FD frame as a Classic frame.
+        if(frame.header.fdf)return false;
+#endif
         if(uart_bridge_selected())return false;
         atomic_fetch_add(&rx_count, 1);
         can_load_rx(&bus_load, frame.header.ide, frame.header.rtr, frame.header.dlc);
@@ -159,7 +166,8 @@ static void publish_pulse(uint8_t stage, const bridge_packet_t *command, uint32_
 }
 static esp_err_t set_bitrate(twai_node_handle_t node, uint32_t rate)
 {
-    // ESP32 and ESP32-S3 APB clock = 80 MHz. 20 time quanta => sample point 80%.
+    // Explicit 80 MHz source: C5 PLL_F80M; ESP32/S3 APB.
+    // 20 time quanta => sample point 80% for every supported bitrate.
     twai_timing_advanced_config_t timing = {
         .brp = 80000000 / (rate * 20), .tseg_1 = 15, .tseg_2 = 4, .sjw = 3,
     };
@@ -171,6 +179,9 @@ static esp_err_t set_bitrate(twai_node_handle_t node, uint32_t rate)
 }
 void app_main(void)
 {
+    ESP_ERROR_CHECK(board_can_prepare());
+    esp_err_t io_err=board_io_init();
+    if (io_err!=ESP_OK) ESP_LOGW(TAG,"Board I2C unavailable: %s; CAN continues",esp_err_to_name(io_err));
     board_status_led_init();
     owner_task=xTaskGetCurrentTaskHandle();
     dual_link_set_owner(owner_task);
@@ -191,8 +202,8 @@ void app_main(void)
     twai_onchip_node_config_t config = {
         .io_cfg = {.tx = CAN_TX_GPIO, .rx = CAN_RX_GPIO,
                    .quanta_clk_out = GPIO_NUM_NC, .bus_off_indicator = GPIO_NUM_NC},
-        .clk_src = TWAI_CLK_SRC_APB,
-        // Use hardware single-shot on both targets; poll_result bounds retries in software.
+        .clk_src = CAN_CLOCK_SOURCE,
+        // Use hardware single-shot on all targets; poll_result bounds retries in software.
         .bit_timing.bitrate = CAN_BITRATE, .fail_retry_cnt = 0, .tx_queue_depth = 1,
     };
     ESP_ERROR_CHECK(twai_new_node_onchip(&config, &node));

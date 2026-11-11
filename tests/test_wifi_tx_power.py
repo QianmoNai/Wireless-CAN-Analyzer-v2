@@ -57,6 +57,17 @@ static int start_rc,power_rc,get_rc,stop_rc,channel_rc,ps_rc;
 static int starts,powers,reads,stops,channels,ps_calls,dual_starts;
 static int8_t read_power=28;
 static bool hardware_on,cap_checked,dual_ok=true,busy;
+#if CONFIG_IDF_TARGET_ESP32C5
+#define WIFI_BAND_MODE_AUTO 3
+#define WIFI_BAND_MODE_2G_ONLY 1
+static bool dual_mode;
+static unsigned selected_band;
+static int band_rc;
+static bool network_dual_mode(void){return dual_mode;}
+static int esp_wifi_set_band_mode(unsigned band){
+ assert(hardware_on);selected_band=band;return band_rc;
+}
+#endif
 static unsigned dual_role,dual_retry;
 static int requests,lock,assembly,status,error_code;
 static esp_err_t esp_wifi_start(void){
@@ -97,11 +108,17 @@ static void reset(void){
  start_rc=power_rc=get_rc=stop_rc=channel_rc=ps_rc=0;
  starts=powers=reads=stops=channels=ps_calls=dual_starts=0;
  dual_role=dual_retry=0;status=error_code=0;dual_ok=true;read_power=28;
+#if CONFIG_IDF_TARGET_ESP32C5
+ dual_mode=false;selected_band=0;band_rc=0;
+#endif
 }
 int main(void){
  reset();
  assert(start_station_radio()==ESP_OK);
  assert(starts==1&&powers==1&&reads==1&&atomic_load(&radio_on));
+#if CONFIG_IDF_TARGET_ESP32C5
+ assert(selected_band==WIFI_BAND_MODE_AUTO);
+#endif
  assert(start_station_radio()==ESP_OK&&starts==1&&powers==2&&reads==2);
  read_power=32;assert(start_station_radio()==ESP_OK); // exact ceiling is allowed
  read_power=33;assert(start_station_radio()==ESP_FAIL&&!hardware_on);
@@ -116,9 +133,16 @@ int main(void){
  reset();power_rc=42;stop_rc=45;
  assert(start_station_radio()==42&&atomic_load(&radio_on)); // failed stop cannot claim off
  power_rc=stop_rc=0;assert(start_station_radio()==ESP_OK&&starts==1&&powers==2);
+#if CONFIG_IDF_TARGET_ESP32C5
+ reset();band_rc=49;
+ assert(start_station_radio()==49&&!hardware_on&&!powers&&!reads);
+#endif
  for(unsigned role=DUAL_A;role<=DUAL_B;role++){
   reset();run_dual_once(role);
   assert(dual_role==role&&dual_starts==1&&channels==1&&ps_calls==1&&reads==1);
+#if CONFIG_IDF_TARGET_ESP32C5
+  assert(selected_band==WIFI_BAND_MODE_2G_ONLY);
+#endif
   assert(status==0&&!dual_retry);
   run_dual_once(role);assert(dual_starts==1&&powers==1); // already started
   reset();assert(start_station_radio()==ESP_OK);run_dual_once(role); // from scan/STA
@@ -145,7 +169,11 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix='wifi-power-') as directory:
     path = Path(directory) / 'test.c'
     path.write_text(harness + adapter + '\nstatic void run_dual_once(unsigned wanted){\n'
+                    '#if CONFIG_IDF_TARGET_ESP32C5\ndual_mode=true;\n#endif\n'
                     'for(int once=0;once<1;once++){\n' + dual + '\n}}\n' + main)
     binary = str(Path(directory) / 'test')
-    subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', str(path), '-o', binary], check=True)
-    subprocess.run([binary], check=True)
+    for c5 in (0, 1):
+        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                        '-DCONFIG_IDF_TARGET_ESP32C5='+str(c5),
+                        str(path), '-o', binary], check=True)
+        subprocess.run([binary], check=True)

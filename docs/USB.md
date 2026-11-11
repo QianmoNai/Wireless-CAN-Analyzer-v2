@@ -1,12 +1,14 @@
-# USB 直连（ESP32-S3 1.24.2 / Desktop 1.2.4）
+# USB 直连（v2 ESP32-C5 / 兼容 v1 CUSB）
 
 1. 设备屏幕进入设置，数据选择选 `CAN` 或 `UART`。
 2. 通信模式选择 `USB直连`，界面变为红色，设置自动保存。固件 1.24.1 起顺序为：蓝牙 → Wi-Fi → USB直连 → 双机A端 → 双机B端。
-3. 用可传数据的 USB 线连接 ESP32-S3 **原生 USB** 接口与电脑。
+3. 用可传数据的 USB 线连接 ESP32-C5 **原生 USB** 接口与电脑。
 4. Windows / Linux 上位机选择 `USB直连`，点击连接设备、扫描，选择对应 COM 端口或 `/dev/ttyACM*`。
 5. 握手完成后屏幕显示 `USB已连接`。CAN 页面保留帧监视、电机曲线、查询和单次发送；UART 页面收发 HEX / UTF-8。
 
-USB 使用原生 USB Serial/JTAG，USB D−/D+ 为 GPIO19/GPIO20。开发板 TX/RX（GPIO43/GPIO44）仍用于外接单片机的 3.3 V UART，双方共地、TX 接对方 RX；原生 USB 与该 UART 独立。若开发板有两个 USB 插座，应使用接至 GPIO19/20 的插座，USB 转 UART 芯片对应插座不能用于本协议。
+USB 使用原生 USB Serial/JTAG，C5 D−/D+ 固定为 **GPIO13/GPIO14**；UART1 按 eprj2 使用 TX GPIO11/RX GPIO12，两者独立。USB 转 UART 芯片对应插座不能用于 CUSB。v1 S3 的 USB19/20、UART43/44 接线仅适用于旧目标。完整条件见 [C5 说明](ESP32_C5.md)。
+
+C5 默认无屏，可先用下文远程设置流程通过物理 USB 选择 USB + CAN/UART，再 HELLO；BLE 配网需要的六位码也可通过现有 USB 管理查询获得。以下历史 S3 实测不代表 C5 已通过硬件验收。
 
 Windows 使用系统串口设备，Linux 使用 CDC ACM 串口；扫描会列出可用串口，握手可以排除不支持本协议的设备。端口被其他串口工具占用时先关闭工具。Linux 若提示权限不足，按发行版配置串口用户组或 udev 权限，例如 Ubuntu 的 dialout、Arch 的 uucp，并重新登录。不要以 root 身份运行整个图形程序。
 
@@ -20,7 +22,7 @@ USB 串口的 115200 参数用于打开端口，不决定 USB 链路速度；UAR
 
 20 字节命令 `0x19` 可查询或持久化修改通信模式、CAN/UART 选择和 UART 波特率，复用屏幕的 `local_panel/settings` NVS。屏幕继续显示和修改同一份设置。完整字段与校验见 [PROTOCOL.md](PROTOCOL.md#persistent-remote-settings-firmware-1242)。
 
-原生 USB 即使当前处于蓝牙/Wi-Fi/双机模式、尚未 HELLO，也接受 CUSB 封装中的设置查询，以及明确选择 `network=4` 的设置命令；先检查 CRC、非零会话号、非零 token、全部字段与保留零字节。此时不能发送 CAN/UART 数据，也不能用该路径选择其他通信模式。成功后再按原协议 HELLO 建立数据会话；已有会话仍隔离其他会话号。没有增加外接 UART AT 解析器，GPIO43/44 始终承载用户字节流。
+原生 USB 即使当前处于蓝牙/Wi-Fi/双机模式、尚未 HELLO，也接受 CUSB 封装中的设置查询，以及明确选择 `network=4` 的设置命令；先检查 CRC、非零会话号、非零 token、全部字段与保留零字节。此时不能发送 CAN/UART 数据，也不能用该路径选择其他通信模式。成功后再按原协议 HELLO 建立数据会话；已有会话仍隔离其他会话号。没有增加外接 UART AT 解析器，板级 UART 引脚始终承载用户字节流。
 
 从仓库根目录可自动进入 USB + UART：
 

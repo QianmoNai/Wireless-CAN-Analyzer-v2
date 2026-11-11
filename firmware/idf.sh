@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-target="${CAN_IDF_TARGET:-esp32s3}"
-case "$target" in esp32|esp32s3) ;; *) printf 'Unsupported CAN_IDF_TARGET: %s\n' "$target" >&2; exit 2;; esac
+target="${CAN_IDF_TARGET:-esp32c5}"
+case "$target" in esp32c5|esp32|esp32s3) ;; *) printf 'Unsupported CAN_IDF_TARGET: %s\n' "$target" >&2; exit 2;; esac
 if command -v idf.py >/dev/null 2>&1; then
     idf_command=(idf.py)
 elif [[ -n "${IDF_PATH:-}" && -f "$IDF_PATH/tools/idf.py" && -n "${IDF_PYTHON_ENV_PATH:-}" ]]; then

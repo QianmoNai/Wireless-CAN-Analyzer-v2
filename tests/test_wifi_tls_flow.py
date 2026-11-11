@@ -22,24 +22,27 @@ markers = ('static void tls_diagnostic_end(', 'static bool tls_write_count(',
            'static bool tls_write_all(', 'static bool tls_write_batch(',
            'static bool data_socket_options(', 'static void serve_client(')
 current = (ROOT / 'firmware/main/network_link.c').read_text()
-# Compare the actual historical production functions, not a hand-written model.
-old = subprocess.check_output(['git', 'show', '0a1f3c1:firmware/main/network_link.c'],
-                              cwd=ROOT, text=True)
-# No batch collector can run before the identical handshake/authentication fence.
-for source in (old, current):
+# Historical comparison is optional: v2 started with a single copied commit.
+# Current production fault injection must always run, without a v1 checkout.
+old_result = subprocess.run(['git', 'show', '0a1f3c1:firmware/main/network_link.c'],
+                            cwd=ROOT, text=True, capture_output=True)
+old = old_result.stdout if old_result.returncode == 0 else None
+if old is None:
+    print('SKIP: v1 historical comparison (0a1f3c1 absent); running current TLS cases')
+for source in ([old] if old else []) + [current]:
     serve = function(source, 'static void serve_client(')
     prefix = serve.split('while(network_connected()', 1)[0]
     assert 'collect_batch(' not in prefix and 'xQueueReceive(' not in prefix
-# Connection mode bookkeeping follows authentication. The actual handshake,
-# token fence and OK01/queue handoff prefix remain identical.
-assert function(old, 'static void serve_client(').split('uint8_t incoming[20]', 1)[0] == \
-       function(current, 'static void serve_client(').split('uint8_t incoming[20]', 1)[0]
+if old:
+    assert function(old, 'static void serve_client(').split('uint8_t incoming[20]', 1)[0] == \
+           function(current, 'static void serve_client(').split('uint8_t incoming[20]', 1)[0]
+cases = ([('old16', old)] if old else []) + [
+    ('new16', current), ('new32', current), ('new64', current),
+    ('new100hz16', current), ('newcan16', current)]
 
 with tempfile.TemporaryDirectory(prefix='wifi-tls-flow-') as directory:
     path = Path(directory)
-    for name, source in [('old16', old), ('new16', current),
-                         ('new32', current), ('new64', current), ('new100hz16', current),
-                         ('newcan16', current)]:
+    for name, source in cases:
         batch = int(name[-2:])
         tick_ms = 10 if name.startswith('new100hz') else 1
         functions = [function(source, marker) for marker in markers]
@@ -59,4 +62,4 @@ with tempfile.TemporaryDirectory(prefix='wifi-tls-flow-') as directory:
                         '-o', str(binary)], check=True)
         result = subprocess.check_output([str(binary)], text=True, timeout=5)
         print(name+': '+result.strip())
-print('PASS: historical/current production TLS flow; mock behavior is not hardware proof')
+print('PASS: available production TLS flow cases; mock behavior is not hardware proof')

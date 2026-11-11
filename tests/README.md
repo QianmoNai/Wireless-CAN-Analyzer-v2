@@ -1,6 +1,8 @@
 # 构建与测试
 
-在仓库根目录执行。主机测试不连接 BLE 设备，不发送实际 CAN 帧。
+在仓库根目录执行。v2 主目标为 ESP32-C5，见 [C5 迁移与引脚假设](../docs/ESP32_C5.md)。主机测试不连接 BLE 设备，不发送实际 CAN 帧。
+
+不允许生成私钥文件时，运行 `CAN_TEST_NO_KEY_FILES=1 bash scripts/test-host.sh`，仅跳过 Java TLS keystore 集成用例。完整桌面单测中的 `test_desktop.TlsTests` 也会生成临时测试私钥，严格无密钥文件环境需排除该类。
 
 ## C / Java / JavaScript 测试
 
@@ -18,7 +20,7 @@ PATH="$PWD/.venv/bin:$PATH" bash scripts/test-host.sh
 
 覆盖 CAN 所有者循环、轮询查询、错误计数、速率和估算负载、BLE 数据筛选、ACK 调度、电机/IMU 订阅、蓝牙名称存储、本机按键与屏幕逻辑、App 查询和重连配置，以及有界接收、连接优先级、环形历史、WebView 资源路由和构建脚本保护。
 
-GPIO3 指示灯测试运行真实驱动配合 GPIO 输出模型，覆盖连接基线、RX/TX 活动、持续高流量下 50ms 短灭和至少 150ms 点亮、任务更新延迟、断连重连、计数/时间回绕与 GPIO 失败隔离；同时编译运行关闭配置和旧 ESP32 目标，检查其不操作 GPIO3。该测试不依赖屏幕或无线硬件，不能验证实际 LED 亮度及焊接。
+指示灯测试覆盖 C5 暂定 GPIO15 和 S3 GPIO3，运行真实驱动配合 GPIO 输出模型，覆盖连接基线、RX/TX 活动、持续高流量下 50ms 短灭和至少 150ms 点亮、任务更新延迟、断连重连、计数/时间回绕与 GPIO 失败隔离；同时编译运行关闭配置和旧 ESP32 目标，检查其不操作 GPIO。该测试不依赖屏幕或无线硬件，不能验证实际 LED 亮度及焊接。
 
 ## 浏览器界面测试
 
@@ -64,7 +66,7 @@ Wi-Fi 新增：凭据分片/事务超时/重放和擦除测试、Java 本地 TLS
 
 ## 双机 ESP-NOW 转发
 
-主机测试额外需要 OpenSSL 3 开发库。`test_dual_protocol.c` 使用实际配对/会话代码验证密码学握手、双端确认和重放隔离；`test_dual_runtime.c` 通过 `dual_runtime_a.c` / `dual_runtime_b.c` 分别编译两份实际运行代码，模拟独立队列、异步无线回调和 NVS，覆盖双向转发、重传去重、积压过期、断线和模式切换、计时回绕及 NVS 失败。现有 CAN owner 和四方向渲染测试同时覆盖双机入口。主机模拟不能证明射频吞吐或实物 CAN 接线正确，硬件验收项见 `docs/DUAL_CAN.md`。
+主机测试额外需要 OpenSSL 3 开发库。CAN owner、UART 和 CUSB 同时编译执行 C5/S3 分支，Wi-Fi 故障注入额外覆盖 C5 双频 STA/2.4 GHz ESP-NOW 切换与 API 失败清理；v2 缺少旧提交时仅跳过历史 TLS 对比，当前生产 TLS 故障注入仍全部执行。`test_dual_protocol.c` 使用实际配对/会话代码验证密码学握手、双端确认和重放隔离；`test_dual_runtime.c` 通过 `dual_runtime_a.c` / `dual_runtime_b.c` 分别编译两份实际运行代码，模拟独立队列、异步无线回调和 NVS，覆盖双向转发、重传去重、积压过期、断线和模式切换、计时回绕及 NVS 失败。现有 CAN owner 和四方向渲染测试同时覆盖双机入口。主机模拟不能证明射频吞吐或实物 CAN 接线正确，硬件验收项见 `docs/DUAL_CAN.md`。
 
 ### UART / 声音合并（1.23.0）
 

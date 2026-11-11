@@ -1,20 +1,13 @@
-# 硬件
+# v2 硬件：ESP32-C5
 
-目标硬件：ESP32-S3 Mini、SN65HVD230、172×320 ST7789 SPI 屏、三个按键、3V 有源蜂鸣器。
+固件已按立创EDA工程 `无线CAN分析仪v2.eprj2` 的 2026-11-08 最新 main 分支接线适配。仅完成离线构建/主机测试，没有操作实物；工程中的开发板/收发器/屏幕自建符号仍需与实物型号核对。
 
-完整 GPIO 表、背光与蜂鸣器的 MOSFET 控制接线见 [本机面板说明](../docs/LOCAL_PANEL.md)。CAN 模块使用 3.3V，CTX 接 GPIO4，CRX 接 GPIO5；模块、开发板与总线设备必须共地。
+完整 GPIO、TCA9534、接口针序、上下拉、绑带风险与来源见 [ESP32-C5 板级说明](../docs/ESP32_C5.md)。所有引脚集中于 [`board_pins.h`](../firmware/main/board_pins.h)：CAN1 TX3/RX4、CAN2 TX6/RX7 可配置选择；UART TX11/RX12；I²C SDA0/SCL1；LCD MOSI9/SCLK10/DC8、CS 接地、RESET 经 U6 P3；背光2、蜂鸣器15、BT1=5；拨轮 P0–P2、LED1–4 在 U6 P7–P4，均低有效。
 
-通信绿灯使用 GPIO3：经 1kΩ 接普通 0805 LED 阳极、阴极接 GND；GPIO3 另经 10kΩ 下拉至 GND。固件 1.22.0 起默认提供连接常亮与 CAN 活动闪烁，见 [指示灯说明](../docs/STATUS_LED.md)。
+LED/面板默认启用。U2/U3 S 均接 GND，无软件 EN/STB；VCC=5V、VIO=3V3。CN6/CN5 分别是 CAN1/CAN2，1=L、2=H，终端电阻经 SW1/SW2 可选接入。当前 v1 协议一次使用一个本地接口，不混合两个总线的数据。
 
-按当前设计，两个 CAN 插座连接同一条总线，但引脚序号不同：
+只读解析工具：[`read-eda-pins.py`](../scripts/read-eda-pins.py)；157 个器件引脚的来源证据：[`v2-schematic-netlist.json`](v2-schematic-netlist.json)。输入先复制临时目录，再只读打开；125 个具名引脚网络与项目内 PCB PAD_NET 相符。该核对不是 PCB/封装/实物验收。
 
-| 接口 | 1 脚 | 2 脚 |
-| --- | --- | --- |
-| CN6 | CANH | CANL |
-| CN5 | CANL | CANH |
+U1 的模块内部 USB/Flash/启动电路没有展开；USB13/14 是芯片固定功能，插座仍需核对。U1.16 3V3 无具名网络、LCD 的部分 GND 焊脚未连接、GPIO2/3/7 绑带和 R3/R16/R17 料号与标值差异均已记录。屏幕控制器/尺寸/偏移与拨轮装配方向待上板确认。
 
-制作线束时按 CANH/CANL 信号名称对应连接，不能仅按引脚序号直连。
-
-原理图及 PCB 原始工程尚未纳入仓库。外部降压模块型号、输入电压范围、USB 与外部供电并接路径，以及裸屏供电与背光限流参数，需要按实际器件核对；代码不能代替这些电气参数。
-
-固件 1.23.0 新增串口数据选择：ESP32-S3 开发板 TX=GPIO43、RX=GPIO44，与外部 3.3V TTL 单片机交叉接线并共地。默认 115200 / 8N1。CAN/UART 同时只转发一种，详见 [UART 接线和使用](../docs/UART.md)。
+[本机面板](../docs/LOCAL_PANEL.md) 和 [通信指示灯](../docs/STATUS_LED.md) 保留 v1 S3 的设计/实测资料，不能直接套用其 GPIO 表。

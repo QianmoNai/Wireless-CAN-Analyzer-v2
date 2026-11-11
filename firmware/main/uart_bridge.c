@@ -5,14 +5,14 @@
 #include <stdatomic.h>
 #include <string.h>
 #include "sdkconfig.h"
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5
 #include "driver/uart.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
-// The board's TX/RX labels are U0TXD/U0RXD. UART1 is routed onto these pads;
-// the application console is disabled; these pads carry only bridged data.
-enum { PORT=UART_NUM_1, TX_PIN=43, RX_PIN=44 };
+#include "board_pins.h"
+// UART1 uses the board GPIO matrix; console output stays disabled.
+enum { PORT=UART_NUM_1, TX_PIN=BOARD_UART_TX, RX_PIN=BOARD_UART_RX };
 typedef struct { bridge_packet_t packet; uint32_t generation,config; } uart_command_t;
 static QueueHandle_t commands,events;
 static atomic_uint config_request=115200u<<1, connection_generation;

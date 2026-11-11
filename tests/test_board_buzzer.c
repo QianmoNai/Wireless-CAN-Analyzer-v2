@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "board_buzzer.h"
+#include "board_pins.h"
 #include "board_ui_model.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
@@ -22,11 +23,11 @@ static void check_channel(ledc_mode_t mode,ledc_channel_t channel)
 }
 esp_err_t gpio_set_level(gpio_num_t pin,uint32_t level)
 {
-    assert(pin==13 && level==0);output_level=level;return ESP_OK;
+    assert(pin==BOARD_BUZZER && level==0);output_level=level;return ESP_OK;
 }
 esp_err_t gpio_set_direction(gpio_num_t pin,gpio_mode_t mode)
 {
-    assert(pin==13 && mode==GPIO_MODE_OUTPUT);return ESP_OK;
+    assert(pin==BOARD_BUZZER && mode==GPIO_MODE_OUTPUT);return ESP_OK;
 }
 esp_err_t ledc_timer_config(const ledc_timer_config_t *c)
 {
@@ -37,7 +38,7 @@ esp_err_t ledc_timer_config(const ledc_timer_config_t *c)
 esp_err_t ledc_channel_config(const ledc_channel_config_t *c)
 {
     check_channel(c->speed_mode,c->channel);
-    assert(c->gpio_num==13 && c->timer_sel==LEDC_TIMER_1 && c->duty==0);
+    assert(c->gpio_num==BOARD_BUZZER && c->timer_sel==LEDC_TIMER_1 && c->duty==0);
     pwm=true;pending_duty=active_duty=c->duty;
     return result(FAIL_CHANNEL);
 }

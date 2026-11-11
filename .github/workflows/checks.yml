@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # TLS regression tests compare production code with commit 0a1f3c1.
+          # Enables the optional historical TLS comparison when v1 history exists.
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:

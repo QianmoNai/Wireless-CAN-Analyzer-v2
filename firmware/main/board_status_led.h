@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Active-high GPIO3 LED on the ESP32-S3 board; independent of the LCD task.
+// S3 GPIO3 active high; C5 U6 P7/LED1 active low. Independent of LCD task.
 void board_status_led_init(void);
 // Call from the CAN owner task. Counters must describe actual CAN RX/TX success,
 // not commands queued for transmission or packets delivered to an App.

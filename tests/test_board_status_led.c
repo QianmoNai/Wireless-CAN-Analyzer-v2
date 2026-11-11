@@ -6,10 +6,12 @@
 #include <stdio.h>
 
 #include "board_status_led.h"
+#include "board_pins.h"
 
-#if CONFIG_CAN_STATUS_LED && CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_CAN_STATUS_LED && (CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5)
 
 #include "driver/gpio.h"
+#include "board_io.h"
 
 enum { CALL_LEVEL, CALL_DIRECTION };
 typedef struct { unsigned kind, value; } call_t;
@@ -26,7 +28,7 @@ static void record(unsigned kind, unsigned value)
 
 esp_err_t gpio_set_level(gpio_num_t pin, uint32_t level)
 {
-    assert(pin == GPIO_NUM_3 && level <= 1);
+    assert((int)pin == BOARD_STATUS_LED && level <= 1);
     record(CALL_LEVEL, level);
     if (fail_level_count && (fail_level_value < 0 || level == (unsigned)fail_level_value)) {
         fail_level_count--;
@@ -38,7 +40,7 @@ esp_err_t gpio_set_level(gpio_num_t pin, uint32_t level)
 
 esp_err_t gpio_set_direction(gpio_num_t pin, gpio_mode_t mode)
 {
-    assert(pin == GPIO_NUM_3 && mode == GPIO_MODE_OUTPUT);
+    assert((int)pin == BOARD_STATUS_LED && mode == GPIO_MODE_OUTPUT);
     record(CALL_DIRECTION, mode);
     if (fail_direction_count) {
         fail_direction_count--;
@@ -46,6 +48,11 @@ esp_err_t gpio_set_direction(gpio_num_t pin, gpio_mode_t mode)
     }
     return ESP_OK;
 }
+
+#if CONFIG_IDF_TARGET_ESP32C5
+// Logical LED backend; the real I2C polarity/preservation is tested separately.
+esp_err_t board_io_status_led(bool on) {return gpio_set_level(BOARD_STATUS_LED,on);}
+#endif
 
 void status_led_test_log_error(const char *tag, const char *format, ...)
 {
@@ -65,9 +72,13 @@ static void fresh(void)
     reset_stub();
     board_status_led_init();
     // Set the inactive latch before enabling the pin's output driver.
+#if CONFIG_IDF_TARGET_ESP32C5
+    assert(call_count == 1);
+#else
     assert(call_count >= 2);
-    assert(calls[0].kind == CALL_LEVEL && calls[0].value == 0);
     assert(calls[1].kind == CALL_DIRECTION && calls[1].value == GPIO_MODE_OUTPUT);
+#endif
+    assert(calls[0].kind == CALL_LEVEL && calls[0].value == 0);
     assert(output_level == 0 && errors == 0);
 }
 
@@ -200,11 +211,13 @@ static void test_driver_failures(void)
     assert(output_level == 0); // Failure cleanup retried the inactive level.
     disabled_until_reinit(1000);
 
+    #if !CONFIG_IDF_TARGET_ESP32C5
     reset_stub();
     fail_direction_count = 1;
     board_status_led_init();
     assert(output_level == 0);
     disabled_until_reinit(2000);
+    #endif
 
     fresh();
     fail_level_value = 1;

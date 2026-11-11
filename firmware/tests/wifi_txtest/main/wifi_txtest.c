@@ -12,8 +12,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#if !CONFIG_IDF_TARGET_ESP32S3 || CONFIG_BT_ENABLED || CONFIG_ESP_WIFI_NVS_ENABLED || CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE || CONFIG_ESP_PHY_INIT_DATA_IN_PARTITION
-#error "TX test requires ESP32-S3, no Bluetooth, and no Wi-Fi/PHY NVS access"
+#if (!CONFIG_IDF_TARGET_ESP32S3 && !CONFIG_IDF_TARGET_ESP32C5) || CONFIG_BT_ENABLED || CONFIG_ESP_WIFI_NVS_ENABLED || CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE || CONFIG_ESP_PHY_INIT_DATA_IN_PARTITION
+#error "TX test requires ESP32-C5/S3, no Bluetooth, and no Wi-Fi/PHY NVS access"
 #endif
 
 static const char *TAG="wifi_txtest";
@@ -79,6 +79,9 @@ void app_main(void)
     uint32_t mask;ESP_ERROR_CHECK(esp_wifi_get_event_mask(&mask));
     ESP_ERROR_CHECK(esp_wifi_set_event_mask(mask&~WIFI_EVENT_MASK_AP_PROBEREQRECVED));
     ESP_ERROR_CHECK(esp_wifi_start());
+#if CONFIG_IDF_TARGET_ESP32C5
+    ESP_ERROR_CHECK(esp_wifi_set_band_mode(WIFI_BAND_MODE_2G_ONLY));
+#endif
     /* IDF maps the maximum request 84 to its supported/regulatory cap, often 80. */
     ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(WIFI_TXTEST_POWER_QDBM));
     ESP_LOGI(TAG,"requested TX power=%d quarter-dBm units; read-back below is authoritative",WIFI_TXTEST_POWER_QDBM);

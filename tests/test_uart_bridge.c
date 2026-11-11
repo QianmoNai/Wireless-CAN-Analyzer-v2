@@ -56,7 +56,7 @@ bool dual_link_uart_take(uint8_t*d,size_t*n){
 void ble_bridge_publish(const bridge_packet_t*p){assert(published_count<256);published[published_count++]=*p;}
 bool ble_bridge_uart_publish(const bridge_packet_t*p){if(admit)ble_bridge_publish(p);return admit;}
 int uart_param_config(int p,const uart_config_t*c){assert(p==1&&c->data_bits==8&&!c->parity&&c->stop_bits==1&&!c->flow_ctrl);baud_set=c->baud_rate;return fail_open?1:0;}
-int uart_set_pin(int p,int t,int r,int a,int b){assert(p==1&&t==43&&r==44&&a==-1&&b==-1);return 0;}
+int uart_set_pin(int p,int t,int r,int a,int b){assert(p==1&&t==BOARD_UART_TX&&r==BOARD_UART_RX&&a==-1&&b==-1);return 0;}
 int uart_driver_install(int p,int rx,int tx,int n,QueueHandle_t*q,int flags){assert(p==1&&rx==4096&&tx==0&&flags==0);*q=xQueueCreate(n,sizeof(uart_event_t));opens++;return 0;}
 int uart_driver_delete(int p){assert(p==1&&locked);closes++;busy=false;return 0;}
 int uart_set_rx_timeout(int p,int n){assert(p==1&&n==2);return 0;}

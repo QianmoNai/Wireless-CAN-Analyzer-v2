@@ -8,17 +8,31 @@ compile_run() {
     cc -std=c11 -Ifirmware/main -Itests/stubs "tests/$name.c" "$@" -o "$test_build_dir/$name"
     "$test_build_dir/$name"
 }
+python3 tests/test_board_pins.py
+for io_features in "1 1" "0 1" "1 0"; do
+    read -r io_panel io_led <<< "$io_features"
+    cc -std=c11 -Wall -Wextra -Werror -DCONFIG_CAN_LOCAL_PANEL="$io_panel" -DCONFIG_CAN_STATUS_LED="$io_led" \
+        -Itests/board_io_stubs -Ifirmware/main tests/test_board_io.c -o "$test_build_dir/test_board_io"
+    "$test_build_dir/test_board_io"
+done
+for can_port in 1 2; do
+    cc -std=c11 -Wall -Wextra -Werror -DCONFIG_CAN_LOCAL_PORT="$can_port" \
+        -Itests/board_io_stubs -Ifirmware/main tests/test_board_can.c firmware/main/board_can.c -o "$test_build_dir/test_board_can"
+    "$test_build_dir/test_board_can"
+done
 compile_run test_board_ui firmware/main/board_ui_model.c firmware/main/board_ui_render.c firmware/main/board_ui_font.c firmware/main/board_ui_data.c
 compile_run test_board_ui_animation -Wall -Wextra -Werror firmware/main/board_ui_animation.c firmware/main/board_ui_model.c firmware/main/board_ui_render.c firmware/main/board_ui_font.c
-for led_config in "1 1" "1 0" "0 1"; do
-    read -r led_enabled led_s3 <<< "$led_config"
-    cc -std=c11 -Wall -Wextra -Werror -DCONFIG_CAN_STATUS_LED="$led_enabled" -DCONFIG_IDF_TARGET_ESP32S3="$led_s3" \
+for led_config in "1 1 0" "1 0 0" "0 1 0" "1 0 1" "0 0 1"; do
+    read -r led_enabled led_s3 led_c5 <<< "$led_config"
+    cc -std=c11 -Wall -Wextra -Werror -DCONFIG_CAN_STATUS_LED="$led_enabled" -DCONFIG_IDF_TARGET_ESP32S3="$led_s3" -DCONFIG_IDF_TARGET_ESP32C5="$led_c5" \
         -Itests/status_led_stubs -Ifirmware/main tests/test_board_status_led.c firmware/main/board_status_led.c \
-        -o "$test_build_dir/test_board_status_led-$led_enabled-$led_s3"
-    "$test_build_dir/test_board_status_led-$led_enabled-$led_s3"
+        -o "$test_build_dir/test_board_status_led"
+    "$test_build_dir/test_board_status_led"
 done
-cc -std=c11 -Wall -Wextra -Werror -Itests/buzzer_stubs -Ifirmware/main tests/test_board_buzzer.c firmware/main/board_buzzer.c -o "$test_build_dir/test_board_buzzer"
-"$test_build_dir/test_board_buzzer"
+for buzzer_target in ESP32S3 ESP32C5; do
+    cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_$buzzer_target=1 -Itests/buzzer_stubs -Ifirmware/main tests/test_board_buzzer.c firmware/main/board_buzzer.c -o "$test_build_dir/test_board_buzzer"
+    "$test_build_dir/test_board_buzzer"
+done
 cc -std=c11 -Wall -Wextra -Werror -Itests/uart_stubs -Itests/dual_stubs -Ifirmware/main tests/test_uart_bridge.c firmware/main/wifi_uart_diag.c -o "$test_build_dir/test_uart_bridge"
 cc -std=c11 -Wall -Wextra -Werror -DCONFIG_BLE_TEST_DIAGNOSTICS=1 -Itests/uart_stubs -Itests/dual_stubs -Ifirmware/main tests/test_uart_bridge.c firmware/main/wifi_uart_diag.c -o "$test_build_dir/test_uart_bridge_diag"
 "$test_build_dir/test_uart_bridge_diag"
@@ -47,6 +61,12 @@ cc -std=c11 -Wall -Wextra -Werror -Itests/dual_stubs -Ifirmware/main tests/test_
 cc -std=c11 -Wall -Wextra -Werror -DCAN_DUAL_UART_LOOPBACK_TEST=1 -Itests/dual_stubs -Ifirmware/main tests/test_dual_runtime.c tests/dual_runtime_a.c tests/dual_runtime_b.c tests/dual_crypto_host.c firmware/main/dual_protocol.c firmware/main/dual_session.c -lcrypto -o "$test_build_dir/test_dual_uart_loopback"
 "$test_build_dir/test_dual_uart_loopback"
 compile_run test_firmware -DCONFIG_IDF_TARGET_ESP32S3=1
+compile_run test_firmware -DCONFIG_IDF_TARGET_ESP32C5=1
+compile_run test_firmware -DCONFIG_IDF_TARGET_ESP32C5=1 -DCONFIG_CAN_LOCAL_PORT=2
+cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_ESP32C5=1 -Itests/uart_stubs -Itests/dual_stubs -Ifirmware/main tests/test_uart_bridge.c firmware/main/wifi_uart_diag.c -o "$test_build_dir/test_uart_c5"
+"$test_build_dir/test_uart_c5"
+cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_ESP32C5=1 -Itests/usb_stubs -Ifirmware/main tests/test_usb_link.c -o "$test_build_dir/test_usb_c5"
+"$test_build_dir/test_usb_c5"
 compile_run test_home_status firmware/main/home_status.c
 bash fixtures/stm32-h723/tests/run.sh
 compile_run test_home_temperatures firmware/main/home_status.c
@@ -102,5 +122,9 @@ for name in FeedbackQueriesTest HomeTelemetryTest MonitorCommandsTest PollingSta
     java -cp "$test_build_dir/java" "dev.qianmo.canview.$name"
 done
 
+if [[ "${CAN_TEST_NO_KEY_FILES:-0}" == 1 ]]; then
+    printf 'SKIP: Java TLS keystore integration (CAN_TEST_NO_KEY_FILES=1); no private key file generated\n'
+else
 keytool -genkeypair -alias test -keyalg EC -groupname secp256r1 -dname "CN=localhost" -validity 1 -storetype PKCS12 -keystore "$test_build_dir/test.p12" -storepass testpass -keypass testpass >/dev/null 2>&1
 java -cp "$test_build_dir/java" dev.qianmo.canview.LanTransportTest "$test_build_dir/test.p12"
+fi

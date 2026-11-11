@@ -9,6 +9,7 @@
 #define GPIO_NUM_22 22
 #define GPIO_NUM_NC -1
 #define TWAI_CLK_SRC_APB 1
+#define TWAI_CLK_SRC_PLL_F80M 2
 #define ESP_OK 0
 #define ESP_ERR_NO_MEM 1
 #define ESP_ERR_INVALID_STATE 2
@@ -28,7 +29,7 @@ typedef int esp_err_t;
 typedef int BaseType_t;
 typedef struct queue *QueueHandle_t;
 typedef void *twai_node_handle_t;
-typedef struct {uint32_t id; uint8_t dlc; bool ide,rtr;} twai_frame_header_t;
+typedef struct {uint32_t id; uint8_t dlc; bool ide,rtr,fdf;} twai_frame_header_t;
 typedef struct {twai_frame_header_t header;uint8_t *buffer;size_t buffer_len;} twai_frame_t;
 typedef struct {} twai_rx_done_event_data_t;
 typedef struct {bool is_tx_success;} twai_tx_done_event_data_t;

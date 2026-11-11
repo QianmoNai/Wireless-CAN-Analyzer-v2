@@ -1,3 +1,15 @@
+menu "Local CAN connector"
+config CAN_LOCAL_PORT
+    int "Physical CAN connector (1=CN6, 2=CN5 on C5)"
+    range 1 2 if IDF_TARGET_ESP32C5
+    range 1 1 if !IDF_TARGET_ESP32C5
+    default 1
+    help
+        Select CAN1 GPIO3/4 or CAN2 GPIO6/7. The unchanged v1 protocol
+        carries one CAN bus per session, so ports are selected at build time.
+        The unused transceiver TX is held recessive; S is grounded in hardware.
+endmenu
+
 menu "BLE test instrumentation"
 config BLE_TEST_DIAGNOSTICS
     bool "Read-only bounded BLE diagnostic characteristic (test builds only)"
@@ -30,11 +42,12 @@ endmenu
 
 menu "CAN analyzer status LED"
 config CAN_STATUS_LED
-    bool "GPIO3 communication indicator (active high)"
-    depends on IDF_TARGET_ESP32S3
-    default y
+    bool "Board communication indicator"
+    depends on IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32C5
+    default y if IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32C5
+    default n
     help
-        Use the separate GPIO3 LED even when the local panel is disabled.
+        C5: TCA9534 P7 / LED1, active low. S3: GPIO3, active high.
         Off without a wireless client/peer, steady on when connected, and
         short off pulses on successful CAN RX/TX (at most five per second).
 endmenu
@@ -42,8 +55,12 @@ endmenu
 menu "CAN analyzer local panel"
 config CAN_LOCAL_PANEL
     bool "ST7789 screen, buttons, backlight and buzzer"
-    depends on IDF_TARGET_ESP32S3
-    default y
+    depends on IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32C5
+    default y if IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32C5
+    default n
+    help
+        C5: CS grounded, reset via TCA9534 P3, inputs P0-P2 plus BT1.
+        Screen geometry and wheel orientation still require physical validation.
 config CAN_LCD_X_GAP
     int "ST7789 column offset"
     depends on CAN_LOCAL_PANEL

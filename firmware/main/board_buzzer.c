@@ -1,9 +1,10 @@
 #include "board_buzzer.h"
+#include "board_pins.h"
 #include "board_ui_model.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 
-enum { BUZZER_PIN=13, PWM_FULL=1024 };
+enum { BUZZER_PIN=BOARD_BUZZER, PWM_FULL=1024 };
 static bool initialized;
 static unsigned applied;
 

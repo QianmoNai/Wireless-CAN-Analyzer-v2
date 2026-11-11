@@ -109,7 +109,13 @@ static esp_err_t start_station_radio(void){
  }
  // Same 32 quarter-dBm request as the working 8 dBm TX test; after start,
  // before active scanning, association or ESP-NOW, including an already-on radio.
- esp_err_t err=esp_wifi_set_max_tx_power(32);
+ esp_err_t err=ESP_OK;
+#if CONFIG_IDF_TARGET_ESP32C5
+ // STA/scans may use either band and the driver's default Wi-Fi 6 protocols.
+ // ESP-NOW keeps v1's fixed 2.4 GHz channel, including after a 5 GHz STA.
+ err=esp_wifi_set_band_mode(network_dual_mode()?WIFI_BAND_MODE_2G_ONLY:WIFI_BAND_MODE_AUTO);
+#endif
+ if(err==ESP_OK)err=esp_wifi_set_max_tx_power(32);
  int8_t power=INT8_MAX;
  if(err==ESP_OK)err=esp_wifi_get_max_tx_power(&power);
  if(err==ESP_OK&&power>32)err=ESP_FAIL;

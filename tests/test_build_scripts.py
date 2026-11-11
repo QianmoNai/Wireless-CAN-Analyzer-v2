@@ -16,10 +16,10 @@ with tempfile.TemporaryDirectory(prefix='can-build-check-') as temp:
     record=base/'record.json';env={**os.environ,'PATH':str(tools)+os.pathsep+os.environ['PATH'],'XDG_CACHE_HOME':str(base/'cache'),'CAN_TEST_RECORD':str(record)}
     for key in ['CAN_IDF_BUILD_DIR','CAN_IDF_TARGET','CAN_ANDROID_BUILD_DIR']:
         env.pop(key,None)
-    (firmware/'build').mkdir();legacy=firmware/'build/esp32s3.sdkconfig';legacy.write_text('CONFIG_SAVED_SETTING=42\n')
+    (firmware/'build').mkdir();legacy=firmware/'build/esp32c5.sdkconfig';legacy.write_text('CONFIG_SAVED_SETTING=42\n')
     def idf_run():return subprocess.run(['bash',str(firmware/'idf.sh'),'build'],env=env,capture_output=True,text=True)
     assert idf_run().returncode==0
-    args=json.loads(record.read_text());build=Path(args[args.index('-B')+1]);assert str(build).isascii()
+    args=json.loads(record.read_text());build=Path(args[args.index('-B')+1]);assert str(build).isascii();assert build.name=="esp32c5";assert "IDF_TARGET=esp32c5" in args
     alias=base/'alias';alias.symlink_to(project,target_is_directory=True)
     assert subprocess.run(['bash',str(alias/'firmware/idf.sh'),'build'],env=env,capture_output=True).returncode==0
     alias_args=json.loads(record.read_text());assert alias_args[alias_args.index('-B')+1]==str(build)

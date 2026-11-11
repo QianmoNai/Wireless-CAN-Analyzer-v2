@@ -1,8 +1,17 @@
 #include "board_status_led.h"
 #include "sdkconfig.h"
 
-#if CONFIG_IDF_TARGET_ESP32S3 && CONFIG_CAN_STATUS_LED
+#if CONFIG_CAN_STATUS_LED && (CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5)
+#include "board_pins.h"
+#if CONFIG_IDF_TARGET_ESP32C5
+#include "board_io.h"
+static esp_err_t led_level(bool on) {return board_io_status_led(on);}
+static esp_err_t led_output(void) {return ESP_OK;}
+#else
 #include "driver/gpio.h"
+static esp_err_t led_level(bool on) {return gpio_set_level(BOARD_STATUS_LED,on);}
+static esp_err_t led_output(void) {return gpio_set_direction(BOARD_STATUS_LED,GPIO_MODE_OUTPUT);}
+#endif
 #include "esp_log.h"
 
 enum { PULSE_MS = 50, MIN_ON_MS = 150 };
@@ -14,16 +23,16 @@ static void disable_led(void)
 {
     ready = false;
     // Failure of this optional indicator must not stop CAN or either radio.
-    gpio_set_level(GPIO_NUM_3, 0);
-    ESP_LOGE(TAG, "GPIO3 indicator disabled after GPIO error");
+    led_level(false);
+    ESP_LOGE(TAG, "Board indicator disabled after output error");
 }
 
 void board_status_led_init(void)
 {
     ready = sampled = linked = output = pulsing = pulsed = activity_pending = false;
-    // Set the latch low before enabling output, matching the external 10k pull-down.
-    if (gpio_set_level(GPIO_NUM_3, 0) != ESP_OK ||
-        gpio_set_direction(GPIO_NUM_3, GPIO_MODE_OUTPUT) != ESP_OK) {
+    // Logical off: active-high GPIO on S3, active-low expander sink on C5.
+    if (led_level(false) != ESP_OK ||
+        led_output() != ESP_OK) {
         disable_led();
         return;
     }
@@ -60,7 +69,7 @@ void board_status_led_update(bool connected, uint32_t rx_count,
     }
     bool level = connected && !pulsing;
     if (level != output) {
-        if (gpio_set_level(GPIO_NUM_3, level) != ESP_OK) {
+        if (led_level(level) != ESP_OK) {
             disable_led();
             return;
         }
@@ -68,7 +77,7 @@ void board_status_led_update(bool connected, uint32_t rx_count,
     }
 }
 #else
-// GPIO3 is UART RX on the older ESP32 target; leave it entirely untouched.
+// Disabled indicators never touch a GPIO.
 void board_status_led_init(void) {}
 void board_status_led_update(bool connected, uint32_t rx_count,
                              uint32_t tx_count, uint32_t now_ms)

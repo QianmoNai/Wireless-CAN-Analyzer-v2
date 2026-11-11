@@ -1,16 +1,16 @@
 <p align="center">
-  <img src="docs/assets/hero.svg" alt="CAN Scope：ESP32-S3 CAN / UART 分析仪，支持 Android、Windows 和 Linux" width="100%">
+  <img src="docs/assets/hero.svg" alt="CAN Scope：ESP32-C5 CAN / UART 分析仪，支持 Android、Windows 和 Linux" width="100%">
 </p>
 
 <h1 align="center">Wireless CAN Analyzer</h1>
 
 <p align="center">
   <strong>CAN Scope · 在手机和电脑上，看懂你的 CAN 与 UART 数据。</strong><br>
-  ESP32-S3 固件 · Android App · Windows / Linux 桌面端 · 本机屏幕
+  ESP32-C5 固件 · Android App · Windows / Linux 桌面端 · 本机屏幕
 </p>
 
 <p align="center">
-  <a href="#hardware"><img src="https://img.shields.io/badge/Hardware-ESP32--S3-65e6cb?style=flat-square&amp;labelColor=17212f" alt="ESP32-S3"></a>
+  <a href="#hardware"><img src="https://img.shields.io/badge/Hardware-ESP32--C5-65e6cb?style=flat-square&amp;labelColor=17212f" alt="ESP32-C5"></a>
   <a href="#quickstart"><img src="https://img.shields.io/badge/Connect-BLE_%7C_Wi--Fi_%7C_USB-88baff?style=flat-square&amp;labelColor=17212f" alt="BLE、Wi-Fi 与 USB"></a>
   <a href="docs/DUAL_CAN.md"><img src="https://img.shields.io/badge/Bridge-ESP--NOW-f4cf72?style=flat-square&amp;labelColor=17212f" alt="ESP-NOW 双机转发"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-ccd6e0?style=flat-square&amp;labelColor=17212f" alt="GPL-3.0-only"></a>
@@ -26,11 +26,13 @@
   <a href="#docs">文档导航</a>
 </p>
 
-**CAN Scope** 是面向机器人与嵌入式调试的 CAN / UART 工具，提供 ESP32-S3 固件、Android App 和 Windows / Linux 桌面端完整源码。通过蓝牙、局域网或 USB 查看原始报文、电机与 IMU 状态、实时曲线，也能把外部单片机的 UART 字节流带到手机和电脑上。
+**Wireless-CAN-Analyzer-v2（CAN Scope v2）** 的目标硬件是 **ESP32-C5**。本次迁移只完成编译与离线测试；引脚已按 11-08 的立创EDA工程适配，实物通信尚未验证。C5 的实际接线、芯片适配边界和构建方法见 [ESP32-C5 迁移说明](docs/ESP32_C5.md)。本仓库继承的 v1 Release、照片及 S3 实测记录不代表 C5 版本已经发布或通过验收。
+
+**CAN Scope** 是面向机器人与嵌入式调试的 CAN / UART 工具，提供 ESP32-C5 固件、Android App 和 Windows / Linux 桌面端完整源码。通过蓝牙、局域网或 USB 查看原始报文、电机与 IMU 状态、实时曲线，也能把外部单片机的 UART 字节流带到手机和电脑上。
 
 设备带有独立屏幕和按键，可查看状态、切换通信方式及保存设置。两台设备还能通过 ESP-NOW 组成无线桥，在不连接 App 的情况下转发两端的 CAN 或 UART 数据。
 
-<sub>ESP32-S3 CAN &amp; UART analyzer with Android, Windows and Linux clients. Live telemetry, motor and IMU decoding, BLE / Wi-Fi / USB connectivity, and standalone ESP-NOW bridging.</sub>
+<sub>ESP32-C5 CAN &amp; UART analyzer with Android, Windows and Linux clients. Live telemetry, motor and IMU decoding, BLE / Wi-Fi / USB connectivity, and standalone ESP-NOW bridging.</sub>
 
 <a id="preview"></a>
 
@@ -121,7 +123,7 @@
 
 本次完整套件包含固件 **1.24.9**、Android **1.21.16** 和 Desktop **1.2.24**（Windows / Linux x64）。GitHub提供完整附件；Gitee托管固件、APK、源码及校验文件，仓库附件1 GB配额已满，桌面端通过发行页中的同版GitHub链接下载，保留历史发行。各组件独立编号，下载后按 Release 中的 SHA256SUMS 校验。
 
-Android 需 Android 8.0+；Windows 支持 Windows 10 / 11 x64；Linux 桌面包以 Ubuntu 24.04 构建。桌面包完整解压后运行 `CAN-Scope` / `CAN-Scope.exe`，无需另装 Python。固件适用于本项目 ESP32-S3 / 4 MB Flash，按包内 README.txt 烧录。
+Android 需 Android 8.0+；Windows 支持 Windows 10 / 11 x64；Linux 桌面包以 Ubuntu 24.04 构建。桌面包完整解压后运行 `CAN-Scope` / `CAN-Scope.exe`，无需另装 Python。上述下载链接为继承的 v1 发布资源，不能烧录到 C5；v2 C5 固件需从本仓库构建。
 
 仓库公开。Android APK 使用开发签名，Windows 程序未代码签名；若签名不同需要卸载旧版，请先导出配置。构建与自动测试通过不代表已完成全部实机兼容性、距离或持续吞吐验证，详见发行说明。
 
@@ -131,7 +133,7 @@ Android 需 Android 8.0+；Windows 支持 Windows 10 / 11 x64；Linux 桌面包�
 
 | 组件 | 源码版本 | 入口 |
 | --- | --- | --- |
-| ESP32-S3 固件 | **1.24.9（未发布）** | [构建与烧录](#build) |
+| ESP32-C5 固件 | **1.24.9（未发布）** | [构建与烧录](#build) |
 | Android App | **1.21.16（未发布）** | [Android 构建](#build-android) |
 | CAN Scope Desktop | **1.2.24** | [桌面使用说明](desktop/README.md) |
 
@@ -153,7 +155,7 @@ cd Wireless-CAN-Analyzer
 
 ## 快速上手
 
-1. **准备设备**：使用 ESP32-S3、SN65HVD230 与配套固件；连接 CANH / CANL、共地，并按总线两端配置终端电阻。
+1. **准备设备**：使用 ESP32-C5、外接 3.3 V 逻辑兼容的 CAN 收发器与本仓库构建的固件；连接 CANH / CANL、共地，并按总线两端配置终端电阻。
 2. **启动客户端**：安装 Android App，或在 Windows / Linux 运行桌面端。使用新功能时同步更新对应客户端与固件。
 3. **建立连接**：在设备屏幕选择通信模式，在客户端选择对应入口；首次使用可从蓝牙或桌面 USB 开始，具体步骤见下表。
 4. **选择数据**：CAN 模式下设置与总线一致的波特率，添加电机或 IMU 及其反馈 ID；UART 模式下按 3.3 V TTL 交叉接 TX / RX，选择相同串口速率。
@@ -161,7 +163,7 @@ cd Wireless-CAN-Analyzer
 
 ```text
 电机 / IMU ── CAN 收发器 ─┐                ┌── BLE ───── Android / Desktop
-                         ├── ESP32-S3 ────┼── Wi-Fi ─── Android / Desktop
+                         ├── ESP32-C5 ────┼── Wi-Fi ─── Android / Desktop
 外部 MCU ── 3.3 V UART ───┘       │        └── USB ───── Desktop
                             屏幕 + 按键
 ```
@@ -170,7 +172,7 @@ cd Wireless-CAN-Analyzer
 | --- | --- |
 | 通过蓝牙连接 | 设备选蓝牙模式，客户端扫描并连接；一台设备同时只连接一个上位机 |
 | 通过局域网连接 | 先通过认证蓝牙配置 2.4 GHz Wi-Fi 并保存信任信息，再切换设备和客户端模式；见 [Wi-Fi 指南](docs/WIFI.md) |
-| 用 USB 连接电脑 | 设备选 USB 直连，插入连接 GPIO19 / 20 的原生 USB 口，桌面端扫描串口；见 [USB 指南](docs/USB.md) |
+| 用 USB 连接电脑 | 设备选 USB 直连，插入连接 GPIO13 / 14 的原生 USB 口，桌面端扫描串口；见 [USB 指南](docs/USB.md) |
 | 收发单片机串口数据 | 设备选 UART，与外部单片机交叉接线并共地；见 [UART 指南](docs/UART.md) |
 | 不用上位机做双机转发 | 两端在屏幕选择 A / B 并核对配对码；见 [双机转发](docs/DUAL_CAN.md) |
 
@@ -178,21 +180,17 @@ cd Wireless-CAN-Analyzer
 
 ## 硬件接线
 
-目标硬件：**ESP32-S3 Mini + SN65HVD230 + 1.47 英寸 ST7789（172 × 320）**，配三个按键和 3 V 有源蜂鸣器。CAN 默认 **1 Mbit/s**。
+目标硬件：**ESP32-C5 + 外部 CAN 收发器**。默认经典 CAN **1 Mbit/s**；Flash 暂按 **4 MiB**，不依赖 PSRAM。LED、ST7789 面板、按键和蜂鸣器按 11-08 工程接线默认启用，尚未上板验证。
 
-| 功能 | ESP32-S3 GPIO | 连接 |
+| 功能 | C5 GPIO | 状态 |
 | --- | --- | --- |
-| CAN TX / RX | **4 / 5** | SN65HVD230 CTX / CRX；模块使用 3.3 V |
-| 外部 UART TX / RX | **43 / 44** | 接外部单片机 RX / TX，3.3 V TTL，共地 |
-| 原生 USB D− / D+ | **19 / 20** | 原生 USB 接口；与 GPIO43 / 44 的 UART 独立 |
-| BT1 / BT2 / BT3 | **1 / 2 / 7** | 按键另一端接 GND，内部上拉 |
-| 通信绿灯 | **3** | 经 1 kΩ 接 LED 阳极，阴极接 GND；GPIO3 经 10 kΩ 下拉 |
-| 背光 PWM | **6** | 背光 MOSFET 栅极 |
-| LCD RESET / D-C / CS | **8 / 9 / 10** | 屏幕复位、命令、片选 |
-| LCD MOSI / SCLK | **11 / 12** | SPI 数据与时钟 |
-| 有源蜂鸣器 | **13** | 蜂鸣器 MOSFET 栅极 |
+| CAN1 / CAN2 TX、RX | **3/4、6/7** | 可配置选 CN6/CN5；一次使用一路，v1 协议不变 |
+| UART1 TX / RX | **11 / 12** | H1.4 / H1.3，外接 MCU RX / TX |
+| 原生 USB D− / D+ | **13 / 14** | 芯片固定；必须确认开发板插座接线 |
+| 通信 LED1 | **TCA9534 P7** | 低有效；GPIO15 实际是蜂鸣器 |
+| 本机面板等 | 见板级头文件 | LCD CS 接地，RESET 经 P3，拨轮经 P0–P2 |
 
-CAN 端口按 **CANH / CANL 信号名**接线：当前设计中 CN6 的 1 / 2 脚是 CANH / CANL，CN5 的顺序相反。供电、屏幕适配及完整接线见 [硬件文档](hardware/README.md) 和 [本机面板](docs/LOCAL_PANEL.md)。原理图与 PCB 原始工程尚未纳入仓库。
+引脚统一定义在 [`board_pins.h`](firmware/main/board_pins.h)，完整引脚表、来源和电气条件见 [C5 说明](docs/ESP32_C5.md) 与 [硬件文档](hardware/README.md)。C5 有两个 TWAI 控制器，当前固件沿用 v1 的一路本地 CAN 协议；双机 ESP-NOW 不等于两路本地 CAN。
 
 <a id="build"></a>
 
@@ -201,23 +199,23 @@ CAN 端口按 **CANH / CANL 信号名**接线：当前设计中 CN6 的 1 / 2 �
 以下命令均在仓库根目录执行。桌面源码运行见 [下载与运行](#download)，独立打包见 [桌面打包说明](desktop/README.md#打包)。
 
 <details>
-<summary><strong>ESP32-S3 固件 · ESP-IDF v6.0.2</strong></summary>
+<summary><strong>ESP32-C5 固件 · ESP-IDF v6.0.2</strong></summary>
 
 先安装并激活 ESP-IDF，然后执行；将环境与串口路径换成实际值：
 
 ```bash
 source /path/to/esp-idf/export.sh
+bash firmware/idf.sh set-target esp32c5
 bash firmware/idf.sh build
-bash firmware/idf.sh -p /dev/ttyACM0 -b 115200 flash
-bash firmware/idf.sh -p /dev/ttyACM0 monitor
+bash firmware/idf.sh size
 ```
 
-- 目标为 ESP32-S3、4 MB Flash，不需要 PSRAM。屏幕偏移、色序等通过 `bash firmware/idf.sh menuconfig` 调整。
-- 默认构建缓存为 `${XDG_CACHE_HOME:-$HOME/.cache}/can-scope-firmware/<项目路径哈希>/esp32s3`；路径含非 ASCII 字符时回退到 `/tmp/can-scope-$UID`。可用 `CAN_IDF_BUILD_DIR` 指定纯英文路径，同一构建目录禁止并发运行。
-- 首次迁移保留旧 `firmware/build/esp32s3.sdkconfig`。升级默认不全片擦除，保留 NVS；从旧分区布局升级时需烧录对应分区表，见 [Wi-Fi 构建与升级](docs/WIFI.md#构建与升级)。
+- 目标为 ESP32-C5、暂定 4 MiB Flash，不需要 PSRAM。先确认 `board_pins.h`；LED 和面板按工程默认启用，屏幕偏移、色序等通过 `bash firmware/idf.sh menuconfig` 调整。
+- 默认构建缓存为 `${XDG_CACHE_HOME:-$HOME/.cache}/can-scope-firmware/<项目路径哈希>/esp32c5`；路径含非 ASCII 字符时回退到 `/tmp/can-scope-$UID`。可用 `CAN_IDF_BUILD_DIR` 指定纯英文路径，同一构建目录禁止并发运行。
+- 首次迁移保留对应目标的旧 `firmware/build/<target>.sdkconfig`。升级默认不全片擦除，保留 NVS；从旧分区布局升级时需烧录对应分区表，见 [Wi-Fi 构建与升级](docs/WIFI.md#构建与升级)。
 - 默认关闭应用、NimBLE、Bootloader 日志及应用控制台，芯片 ROM 启动信息仍可能输出。旧 sdkconfig 不会自动应用新默认值，需要在 `menuconfig` 检查日志与控制台设置，或使用新构建目录。
 - VS Code 直接打开 `firmware` 时不会经过 `idf.sh`。项目真实路径含中文时，把 `idf.buildPath` 和 clangd 的 `--compile-commands-dir` 指向同一个纯英文绝对路径；符号链接解析后的路径也需满足此条件。
-- 旧 ESP32 兼容路径：`CAN_IDF_TARGET=esp32 bash firmware/idf.sh build`，使用 GPIO21 / 22，默认不启用本机屏幕；主要开发与验证目标为 ESP32-S3。
+- 旧 ESP32 兼容路径：`CAN_IDF_TARGET=esp32 bash firmware/idf.sh build`，使用 GPIO21 / 22，默认不启用本机屏幕；另保留 `CAN_IDF_TARGET=esp32s3 bash firmware/idf.sh build`。v2 主目标为 ESP32-C5，各目标引脚及配置独立。
 
 </details>
 

@@ -4,6 +4,12 @@
 #include <stdio.h>
 #include <setjmp.h>
 #include "stubs/sim.h"
+#include "../firmware/main/board_pins.h"
+#if CONFIG_IDF_TARGET_ESP32C5
+#define CONFIG_IDF_TARGET_ESP32C5_VALUE 1
+#else
+#define CONFIG_IDF_TARGET_ESP32C5_VALUE 0
+#endif
 #include "../firmware/main/ble_bridge.h"
 #include "../firmware/main/uart_bridge.h"
 void uart_bridge_init(void){}
@@ -13,6 +19,8 @@ bool uart_bridge_selected(void){return simulated_uart;}
 void uart_bridge_stats(uart_bridge_stats_t *s){memset(s,0,sizeof(*s));}
 void board_ui_start(void) {}
 void board_ui_observe(const bridge_packet_t *packet) { (void)packet; }
+esp_err_t board_io_init(void) {return ESP_OK;}
+esp_err_t board_can_prepare(void) {return ESP_OK;}
 void board_status_led_init(void) {}
 void board_status_led_update(bool connected,uint32_t rx_count,uint32_t tx_count,uint32_t now_ms)
 { (void)connected;(void)rx_count;(void)tx_count;(void)now_ms; }
@@ -124,12 +132,18 @@ int esp_timer_create(const esp_timer_create_args_t *a,esp_timer_handle_t *t){*t=
 int esp_timer_start_periodic(esp_timer_handle_t t,uint64_t us){assert(us==250);timer_active=true;return 0;}
 int esp_timer_stop(esp_timer_handle_t t){timer_active=false;return 0;}
 int twai_new_node_onchip(const twai_onchip_node_config_t*c,twai_node_handle_t*n){
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32C5
+#if CONFIG_CAN_LOCAL_PORT == 2
+ assert(c->io_cfg.tx==6&&c->io_cfg.rx==7);
+#else
+ assert(c->io_cfg.tx==3&&c->io_cfg.rx==4);
+#endif
+#elif CONFIG_IDF_TARGET_ESP32S3
  assert(c->io_cfg.tx==4&&c->io_cfg.rx==5);
 #else
  assert(c->io_cfg.tx==21&&c->io_cfg.rx==22);
 #endif
- assert(c->bit_timing.bitrate==1000000);*n=(void*)1;return 0;}
+ assert(c->bit_timing.bitrate==1000000);assert(c->clk_src==(CONFIG_IDF_TARGET_ESP32C5_VALUE ? TWAI_CLK_SRC_PLL_F80M : TWAI_CLK_SRC_APB));assert(c->io_cfg.tx==BOARD_CAN_TX&&c->io_cfg.rx==BOARD_CAN_RX);*n=(void*)1;return 0;}
 
 int twai_node_register_event_callbacks(twai_node_handle_t n,const twai_event_callbacks_t*c,void*x){driver_callbacks=*c;return 0;}
 int twai_node_enable(twai_node_handle_t n){driver_state=0;return 0;}
@@ -264,6 +278,11 @@ int main(void){
  receive_header.ide=false;receive_header.rtr=true;receive_ready=true;on_rx(NULL,NULL,NULL);
  assert(atomic_load(&rx_count)==3&&atomic_load(&rx_dropped)==2);
  on_rx(NULL,NULL,NULL);assert(atomic_load(&rx_count)==3); // Unread/failed RX is excluded.
+#if CONFIG_IDF_TARGET_ESP32C5
+ receive_header.fdf=true;receive_ready=true;on_rx(NULL,NULL,NULL);
+ assert(atomic_load(&rx_count)==3&&atomic_load(&rx_dropped)==2); // FD is never truncated onto v1.
+ receive_header.fdf=false;
+#endif
  bridge_packet_t load_packet;assert(can_load_snapshot(&bus_load,&load_packet,1000000));
  assert(wire_u32(load_packet.bytes+4)==289&&wire_u32(load_packet.bytes+8)==0);
  // Successful completion consumes an in-flight estimate once; failure consumes it without counting.
