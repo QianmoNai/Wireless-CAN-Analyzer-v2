@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import os
 from pathlib import Path
 import ssl
 import subprocess
@@ -10,7 +11,7 @@ import unittest
 from unittest.mock import patch, AsyncMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from can_scope.protocol import can_command, packet, u32, setting_command, wifi_commands, ipv4, device_settings_command, device_settings_status
+from can_scope.protocol import can_command, packet, u32, setting_command, wifi_commands, ipv4, device_settings_command, device_settings_status, decode_can_fd_fragment
 from can_scope.engine import Channel
 from can_scope.transports import LanTransport, BleTransport
 
@@ -48,6 +49,16 @@ class ProtocolTests(unittest.TestCase):
         for args in [(0x800,b'',False), (-1,b''), (1,bytes(9)), (1,b'x',False,True)]:
             with self.assertRaises(ValueError):
                 can_command(*args)
+
+    def test_fd_channel_dlc_and_fragment_mapping(self):
+        payload = bytes(range(64))
+        fragments = can_command(0x123, payload, fd=True, channel=2, brs=True, esi=True, token=42, dlc=15)
+        self.assertEqual(len(fragments), 16)
+        decoded = [decode_can_fd_fragment(p) for p in fragments]
+        self.assertEqual((decoded[0]['channel'], decoded[0]['fd'], decoded[0]['brs'], decoded[0]['esi'], decoded[0]['length']), (2, True, True, True, 64))
+        self.assertEqual(b''.join(x['data'] for x in decoded), payload)
+        for bad in (bytes(9), bytes(64), bytes(10)):
+            with self.assertRaises(ValueError): can_command(1, bad, fd=True, dlc=len(bad))
 
     def test_allowlist(self):
         self.assertEqual(setting_command(packet(0x12,x=500000,token=2).hex())[1],18)
@@ -373,6 +384,8 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(c.ready)
 
 
+@unittest.skipIf(os.environ.get('CAN_TEST_NO_KEY_FILES') == '1',
+                 'CAN_TEST_NO_KEY_FILES=1: skip TLS integration that creates private key files')
 class TlsTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()

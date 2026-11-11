@@ -245,8 +245,12 @@ int ble_bridge_command(const uint8_t bytes[20])
         uint32_t id=wire_u32(p+4), hz=wire_u32(p+8);
         if(p[1]==0x14 ? (!id || id>0x7fe || hz>1000) : (id || hz)) return BLE_ATT_ERR_UNLIKELY;
     } else if (p[1] == 0x10) {
-        if ((p[2] & ~3) || p[3] > 8 ||
+        if ((p[2] & ~0x23) || p[3] > 8 ||
             wire_u32(p + 4) > ((p[2] & 1) ? 0x1fffffffU : 0x7ffU))
+            return BLE_ATT_ERR_VALUE_NOT_ALLOWED;
+    } else if (p[1] == 0x1e) {
+        if ((p[2] & ~0x3f) || !(p[2]&4) || p[8] >= p[9] || !p[9] || p[9] > 16 || p[10] > 64 ||
+            (p[11] != 1 && p[11] != 2) || wire_u32(p+4) > ((p[2]&1)?0x1fffffffU:0x7ffU))
             return BLE_ATT_ERR_VALUE_NOT_ALLOWED;
     } else if (p[1] == 0x11) {
         if (p[2] > 1) return BLE_ATT_ERR_VALUE_NOT_ALLOWED;

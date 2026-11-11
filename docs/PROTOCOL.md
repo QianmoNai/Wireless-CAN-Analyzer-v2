@@ -9,7 +9,7 @@ Default peripheral name: `ESP32-CAN` (persistently configurable in App 1.6 firmw
 | Events | `c0de0003-1212-efde-1523-785feabcd123` | Notify (enable CCCD) |
 | Optional batched events | `c0de0006-1212-efde-1523-785feabcd123` | Notify (enable CCCD instead of Events) |
 
-Each packet is exactly 20 bytes. No MTU negotiation or fragmentation is required (ATT MTU 23). Integers are unsigned little-endian. Firmware rejects invalid version, type, length, flags, ID or DLC with ATT errors; a full command queue returns insufficient resources. ATT write success means **queued**, not CAN TX success.
+Each packet is exactly 20 bytes. Classic CAN keeps its original layout. CAN FD uses an application-level fragment envelope (type `0x1d` event / `0x1e` command), so ATT MTU, CUSB/CRC and session framing remain unchanged. Integers are unsigned little-endian. Firmware rejects invalid version, type, length, flags, ID or DLC with ATT errors; a full command queue returns insufficient resources. ATT write success means **queued**, not CAN TX success.
 
 The optional `c0de0006` characteristic carries one or more complete 20-byte v1 packets per notification, in queue-selection order. The value is at most `min(200, floor((ATT_MTU-3)/20)*20)` bytes; MTU 23 still carries one packet. CAN raw feedback, detail samples and command/control results can share a notification. The collector selects pending acknowledgments before control events and raw telemetry, and examines at most 24 queued items. Ordinary batches gather for 10 ms, rounded by the RTOS tick; a final blocking receive may extend this by one tick. Sparse management results do not wait to fill a batch. Submission retries are bounded to eight attempts; session changes discard stale work. These retry notification submission only and never resend a CAN command. The 200-byte cap avoids chaining two default NimBLE buffers. UART retains the existing single-packet scheduler. The desktop and Android 1.21.1 select this characteristic when discovered, validate the entire value, then dispatch its component packets through the existing parser. Android requests MTU 247 before writing its CCCD; rejected or failed MTU negotiation retains valid single-frame operation, while an accepted request without callback times out after five seconds and closes the connection. No CAN traffic or new event type is required to enable it. Legacy `c0de0003` remains fixed at 20 bytes and is selected on firmware without the optional characteristic. Subscribe to one event characteristic; if both are enabled, the batched characteristic takes precedence. A host retaining an old GATT database can continue using legacy events until its service cache is refreshed; bonding and network credentials need not be erased.
 
@@ -43,12 +43,14 @@ Native USB additionally supports a limited bootstrap before HELLO and while anot
 | Offset | Bytes | Meaning |
 | --- | --- | --- |
 | 0 | 1 | Version = 1 |
-| 1 | 1 | RX = 1, TX success = 2, TX failure = 3, send command = 0x10 |
-| 2 | 1 | Flags: bit 0 extended ID, bit 1 RTR; type 3 additionally uses the failure flags below; send commands require other bits zero |
+| 1 | 1 | RX = 1, TX success = 2, TX failure = 3, send command = 0x10; FD event = 0x1d, FD command = 0x1e |
+| 2 | 1 | Classic flags: bit 0 extended ID, bit 1 RTR, bits 5–6 channel. FD flags additionally use bit2 FDF, bit3 BRS, bit4 ESI; bit7 marks TX direction and bit6 marks FD failure |
 | 3 | 1 | DLC 0–8 |
 | 4 | 4 | CAN ID: standard ≤ 0x7FF, extended ≤ 0x1FFFFFFF |
 | 8 | 8 | Data padded with zeros; RTR has no data |
 | 16 | 4 | RX: device uptime in ms (wraps at 2^32); command/TX result: request token |
+
+For FD type `0x1d`/`0x1e`, bytes 8–15 are `fragment_index`, `fragment_count`, `data_length`, `channel`, four payload bytes; bytes 16–19 are the request token (RX events use the timestamp). The original DLC code maps through `0..8,12,16,20,24,32,48,64` bytes. A frame is accepted only after every fragment arrives with matching ID, flags, DLC, length, channel and token.
 
 The phone uses nonzero tokens to correlate CAN TX completion; device-generated periodic frames use token 0. TX success is emitted only from a successful TWAI completion callback, with normal ACK mode enabled. Failure is returned for failed transmission or driver enqueue rejection. No retransmission is performed by the app automatically. Missing result due to disconnect/overflow means **unknown**, not success. Notification delivery itself is not application-level acknowledged.
 
@@ -242,3 +244,24 @@ UART 命令仅在已选择 UART 且驱动就绪时接受；长度、保留位、
 ## 原生 USB 传输
 
 固件 1.24.0 / Desktop 1.2.0 增加 USB直连，使用 32 字节 CRC32 / 会话号封装既有 20 字节报文。具体格式、握手和租约见 [USB.md](USB.md)。CAN 与 UART 均支持。
+
+## Device identity v2
+
+固件 2.0.0 增加可选 **type28 / 0x1C** 周期控制事件（约 1 Hz），在 BLE / TLS / CUSB 共用同一固定 20 字节包。不增加命令，不挪用旧包的保留位；旧客户端忽略未知事件，新客户端不以缺少事件判定连接失败。订阅静默、详情与 UART 模式仍允许此控制事件；它不属于原始 CAN 数据或命令 ACK。
+
+| 字节 | 内容 |
+| --- | --- |
+| 0–2 | 1（wire version）、28（event）、2（identity schema） |
+| 3 | chip：1=ESP32，2=ESP32-S3，3=ESP32-C5 |
+| 4–5 | 硬件配置 major/minor：C5 为 2.0，旧目标 1.0；来自构建档案，不是硬件探测 |
+| 6–7 | 当前本地 CAN 端口（1/2）、物理接口总数（C5=2，旧目标=1）；C5 两路同时可用 |
+| 8–10 | 固件 major/minor/patch，各 u8；来自 esp_app_desc 的 PROJECT_VER，非三段数字或超范围时 0.0.0 表示未知 |
+| 11 | 应用协议版本=1，与产品 2.0.0 独立 |
+| 12 | Wi-Fi STA 频段位：bit0=2.4 GHz，bit1=5 GHz；C5=3，旧目标=1，不代表当前连接频段 |
+| 13 | 支持位：bit0=BLE，bit1=原生 USB，bit2=UART1；没有 OTA 支持位，未定义位保留零 |
+| 14 | `fd_supported`：bit0=1 表示控制器、收发器和当前固件支持 CAN FD；C5 v2 为 1，旧目标为 0 |
+| 15 | CAN 通道位图：bit0=CAN1，bit1=CAN2；旧目标为 0x01 |
+| 16–17 | 仲裁段最大速率，little-endian，单位 kbit/s；C5 v2 为 1000 |
+| 18–19 | 数据段最大速率，little-endian，单位 kbit/s；C5 v2 为 5000；不支持 FD 时为 0 |
+
+客户端检查 schema、保留位与端口范围，并按芯片/硬件/固件主版本提示兼容性；保留原有能力位功能判断。4 秒未收到有效身份或连接变化后清除身份，避免旧数据跨设备沿用。scan JSON 第四列已有主信道，不改变原 JSON 布局；旧三列扫描结果继续兼容。

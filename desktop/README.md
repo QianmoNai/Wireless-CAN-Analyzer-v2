@@ -1,4 +1,17 @@
-# CAN Scope Desktop 1.2.24
+# CAN Scope Desktop 2.0.0
+
+
+适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。固件、Android、Desktop 统一为 2.0.0；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
+
+- 设备设置显示芯片、硬件配置、固件版本、协议兼容性、当前 CAN 端口。C5 CAN1=CN6，CAN2=CN5；由固件 `CONFIG_CAN_LOCAL_PORT` 选择，不能在客户端切换，也不提供同时双路。
+- BLE 为低功耗 GATT；Linux 用 Bleak/BlueZ，Windows 用 Bleak/WinRT，不需要经典蓝牙 SPP。配网仍用 LE 安全配对。
+- C5 支持 2.4 / 5 GHz STA；扫描列表显示频段/信道。电脑与设备可在不同频段但必须同一可互访的局域网；ESP-NOW 仍为 2.4 GHz。旧设备只报告已支持的频段，旧扫描行缺信道时不猜测。
+- 缺少身份事件的旧固件仍可使用原功能，身份显示未知。报告超时或断线清除身份，避免沿用另一台设备的端口/芯片信息。
+- 没有 OTA / 刷写入口。C5 禁用 v1/S3 镜像；必须从本仓库构建 `esp32c5`。硬件配置 v2.0 是构建档案，不是电气探测。
+
+离线验收方法、C5 上板清单见 [v2 三端说明](../docs/V2_HOSTS.md)。以下旧版更新日志和实物记录仅属 v1/S3。
+
+<details><summary>v1 历史更新记录（不能作为 C5 验收证据）</summary>
 
 1.2.24 修正原生接收批次改变App丢弃计数后标签仍显示旧值的问题；相同计数不重复改动标签。发行套件与实物验证条件见[性能记录](../docs/PERFORMANCE.md)。
 
@@ -44,18 +57,20 @@ CAN 模式的数据传输与显示优化：首页使用在线/温度摘要，非
 
 1.2.1 修复 USB 打开后设备尚在启动时的握手超时：在 4 秒内每 0.5 秒重试同一会话的握手，连接成功后停止；不重发 CAN / UART 命令。
 
-Linux / Windows 桌面上位机，连接本项目 ESP32-S3 固件。Qt 桌面窗口复用 Android 的电机解析、曲线、配置与监控资源，BLE 使用系统 BlueZ / WinRT，局域网使用证书指纹绑定的 TLS 1.2。设备双机 A/B 模式不接受上位机连接。
+</details>
+
+Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.0 固件。Qt 桌面窗口复用 Android 的电机解析、曲线、配置与监控资源，BLE 使用系统 BlueZ / WinRT，局域网使用证书指纹绑定的 TLS 1.2。设备双机 A/B 模式不接受上位机连接。
 
 ## 功能
 
-- 新增 [USB直连](../docs/USB.md)：CAN / UART 共用原生 USB 接口，免配网，需 ESP32-S3 1.24.0；设备红色界面。
+- 新增 [USB直连](../docs/USB.md)：CAN / UART 共用原生 USB 接口，免配网，v2 需 C5 2.0.0；设备红色界面。
 
-- 新增 UART 无线串口：通过蓝牙或 Wi-Fi 双向收发 HEX / UTF-8，设备屏幕选择 CAN 或 UART；支持波特率状态、丢弃统计、分段完成确认。需配套 ESP32-S3 1.23.0。
+- 新增 UART 无线串口：通过蓝牙或 Wi-Fi 双向收发 HEX / UTF-8，设备屏幕选择 CAN 或 UART；支持波特率状态、丢弃统计、分段完成确认。v2 需配套 C5 2.0.0。
 
 - 最多四个独立通道，每通道可选蓝牙、Wi-Fi 或 USB直连，独立保存电机配置与帧记录上限。
 - DJI / 达妙电机、DM IMU 状态、温度、实时曲线、全屏曲线及采样频率配置。
 - CAN 接收/成功发送/失败记录、ID 筛选、总线负载、实际帧率与失败统计。
-- 标准/扩展、数据/远程经典 CAN 帧单次发送，DLC 0–8。通过非零 token 匹配实际 CAN 完成事件；提交完成不表示 CAN 成功，超时/断开显示结果未知且不自动重发。
+- 标准/扩展、数据/远程经典 CAN 与 CAN FD 单次发送，DLC 映射 0–64 字节；FD 的 FDF/BRS/ESI、通道和分片由协议层处理。通过非零 token 匹配实际 CAN 完成事件；提交完成不表示 CAN 成功，超时/断开显示结果未知且不自动重发。
 - 达妙设备端定时反馈查询，ACK 确认后显示启用；续租失败停止续租，固件租约最长 3 秒。查询开启状态不保存、不自动恢复。
 - 蓝牙安全配网、已绑定设备局域网发现、手动 IPv4 连接；修改 CAN 波特率、设备名称。
 - 与 Android 兼容的 JSON 通道配置导入/导出；多个通道的备份导入时选择其中一个到当前标签页。CSV 导出当前保留的帧记录。
@@ -105,7 +120,7 @@ USB：设备屏幕通信模式选择 USB直连，连接原生 USB 口，电脑�
 3. 完成配网并保存设备凭据后，在 ESP32 屏幕切换 Wi-Fi 模式，桌面通道也切换 Wi-Fi；电脑与设备处于同一局域网。可搜索或填写设备屏幕 IP。UDP 32323 发现失败时仍可手动连接 TCP 32323。
 4. Android 配置导出不携带 TLS 令牌；电脑首次使用仍需自己通过蓝牙认证。切换到另一台蓝牙设备后清除当前通道原有的局域网凭据，避免连错设备。
 
-Linux 终端也可由用户本人运行 `desktop/.venv/bin/python scripts/wifi-provision.py`，为目标 `90da7273722c` 完成一次 BLE 认证、隐藏输入密码、配网、切换 Wi-Fi、保存通道 1 信任缓存和一次 TLS/QUERY 验证。脚本内置临时 BlueZ 配对代理，无需 bluetoothctl 或桌面配对管理器；等本终端出现“ESP32 六位配对码”提示后输入屏幕六位码，不回显。**脚本会配对所选设备并修改设备的 Wi-Fi 设置。** `--help` / `--dry-run` 不访问设备或缓存；运行条件、排查与 USB 恢复命令见 [终端 Wi-Fi 配网](../docs/WIFI_PROVISION.md)。
+C5 配网请使用本程序的设备设置页。[终端 Wi-Fi 配网脚本](../docs/WIFI_PROVISION.md)保留了 v1 台架的固定设备 ID 和端口限制，不是通用 C5 入口，不要套用旧设备地址。
 
 电脑最小化继续监控、续租；关闭整个窗口断开所有通道。电机查询及手动发送需要主动操作；重新连接不会自动恢复发送。
 
@@ -126,20 +141,20 @@ PyInstaller 按当前系统构建；Linux 不能直接产出 Windows exe。仓�
 ## 验证
 
 ```bash
-python -m unittest discover -s desktop/tests -v
+CAN_TEST_NO_KEY_FILES=1 python -m unittest discover -s desktop/tests -v
 python desktop/main.py --smoke desktop/build/smoke.png
 ```
 
-在无显示器 Linux 环境可设 `QT_QPA_PLATFORM=offscreen`、`QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu`。测试使用临时用户数据，不连接真实 BLE 或 CAN 设备。TLS 测试通过本地回环模拟服务器验证先核对证书再发送令牌、拆包/粘包；其证书由测试时调用 openssl 生成。
+在无显示器 Linux 环境可设 `QT_QPA_PLATFORM=offscreen`、`QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu`。测试使用临时用户数据，不连接真实 BLE 或 CAN 设备。TLS 测试通过本地回环模拟服务器验证先核对证书再发送令牌、拆包/粘包；完整 TLS 集成测试会调用 openssl 生成临时私钥；设置 `CAN_TEST_NO_KEY_FILES=1` 时跳过这 3 项，避免创建私钥文件。
 
 本次交付的验证范围以任务说明为准：自动测试和 Linux 界面启动不等于 Windows 蓝牙硬件或真实电机总线已经联调。
 
 参考：[Qt 桌面部署](https://doc.qt.io/qtforpython-6/deployment/index.html)、[Bleak 支持平台](https://bleak.readthedocs.io/en/stable/)。
 
-### 无线串口（固件 1.23.0）
+### 无线串口（v2 2.0.0）
 
-最新源码共用 App 的 UART 页面。设备屏幕切到 UART 后，通过原有蓝牙或 Wi-Fi 连接即可接收/发送 HEX 或 UTF-8 字节，屏幕切回 CAN 后恢复 CAN 页面。TX=GPIO43、RX=GPIO44，默认 115200 / 8N1，接线和吞吐边界见 [无线串口说明](../docs/UART.md)。既有 Desktop 1.0.0 Release 安装文件不包含此更新，需从本次源码运行或重新打包。
+最新源码共用 App 的 UART 页面。设备屏幕切到 UART 后，通过原有蓝牙或 Wi-Fi 连接即可接收/发送 HEX 或 UTF-8 字节，屏幕切回 CAN 后恢复 CAN 页面。C5 H1：TX=GPIO11、RX=GPIO12，默认 115200 / 8N1（v1 S3 的 43/44 不适用），接线和吞吐边界见 [无线串口说明](../docs/UART.md)。v2 从当前源码运行或在对应系统重新打包。
 
-## 1.1.0 更新包
+## v1 1.1.0 历史更新包（不作为 v2 下载）
 
 Windows：解压 `CAN-Scope-Desktop-1.1.0-Windows-x64.zip`，运行目录中的 `CAN-Scope.exe`。Linux：解压 `CAN-Scope-Desktop-1.1.0-Linux-x64.tar.gz`，运行 `CAN-Scope/CAN-Scope`。完整目录一起保留，内含运行库，无需安装 Python。先退出旧版再启动新版；用户配置仍从原位置读取。SHA-256 校验文件与压缩包一起提供。

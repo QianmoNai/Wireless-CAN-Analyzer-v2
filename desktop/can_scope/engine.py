@@ -320,7 +320,11 @@ class Channel:
             self.pending_tx[token] = time.monotonic()
             self.emit('manualResult', dict(token=token, status='等待 CAN 发送结果'))
             try:
-                await self.write(p)
+                if isinstance(p, (list, tuple)):
+                    for fragment in p:
+                        await self.write(fragment)
+                else:
+                    await self.write(p)
             except BaseException:
                 self.pending_tx.pop(token, None)
                 self.emit('manualResult', dict(token=token, status='提交失败；结果未知'))

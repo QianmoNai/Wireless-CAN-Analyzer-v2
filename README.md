@@ -26,7 +26,7 @@
   <a href="#docs">文档导航</a>
 </p>
 
-**Wireless-CAN-Analyzer-v2（CAN Scope v2）** 的目标硬件是 **ESP32-C5**。本次迁移只完成编译与离线测试；引脚已按 11-08 的立创EDA工程适配，实物通信尚未验证。C5 的实际接线、芯片适配边界和构建方法见 [ESP32-C5 迁移说明](docs/ESP32_C5.md)。本仓库继承的 v1 Release、照片及 S3 实测记录不代表 C5 版本已经发布或通过验收。
+**Wireless-CAN-Analyzer-v2（CAN Scope v2）** 的目标硬件是 **ESP32-C5**。当前 v2 2.0.0 完成固件和三端适配、编译与离线测试；引脚已按 11-08 的立创EDA工程适配，实物通信尚未验证。C5 的实际接线、芯片适配边界和构建方法见 [ESP32-C5 迁移说明](docs/ESP32_C5.md)。本仓库继承的 v1 Release、照片及 S3 实测记录不代表 C5 版本已经发布或通过验收。
 
 **CAN Scope** 是面向机器人与嵌入式调试的 CAN / UART 工具，提供 ESP32-C5 固件、Android App 和 Windows / Linux 桌面端完整源码。通过蓝牙、局域网或 USB 查看原始报文、电机与 IMU 状态、实时曲线，也能把外部单片机的 UART 字节流带到手机和电脑上。
 
@@ -84,7 +84,7 @@
 | 能力 | 你可以做什么 |
 | --- | --- |
 | **多通道监控** | Android 管理多个设备；桌面端提供最多四个独立通道，每个通道保存自己的连接、设备和记录配置 |
-| **CAN 报文分析** | 查看 RX / TX、CAN ID 筛选、发送失败原因、设备端帧率及估算总线负载；桌面端支持经典 CAN 单次发送 |
+| **CAN 报文分析** | 按 CAN1/CAN2 查看 RX / TX、CAN ID 和通道筛选、发送失败原因、FD 标志及设备端帧率；桌面端支持经典 CAN 与 CAN FD 单次发送 |
 | **电机与 IMU 解码** | 查看大疆、达妙电机反馈与温度，解析达妙 IMU 的加速度、角速度、姿态角和四元数 |
 | **实时曲线** | 独立设备详情、全屏曲线与采样设置；达妙电机可按设备开启 1～1000 Hz 反馈查询，默认 100 Hz |
 | **UART 字节收发** | HEX / UTF-8 显示与发送、换行追加、暂停和清空；支持八档波特率，默认 115200 / 8N1 |
@@ -117,31 +117,29 @@
 
 ## 下载与运行
 
-### 使用发行包
+### v2 当前版本
 
-**[下载最新完整套件 →](https://github.com/QianmoNai/Wireless-CAN-Analyzer/releases/tag/suite-2026.11.08-r1)** · [Gitee 国内下载](https://gitee.com/qianmonai/Wireless-CAN-Analyzer/releases/suite-2026.11.08-r1)
-
-本次完整套件包含固件 **1.24.9**、Android **1.21.16** 和 Desktop **1.2.24**（Windows / Linux x64）。GitHub提供完整附件；Gitee托管固件、APK、源码及校验文件，仓库附件1 GB配额已满，桌面端通过发行页中的同版GitHub链接下载，保留历史发行。各组件独立编号，下载后按 Release 中的 SHA256SUMS 校验。
-
-Android 需 Android 8.0+；Windows 支持 Windows 10 / 11 x64；Linux 桌面包以 Ubuntu 24.04 构建。桌面包完整解压后运行 `CAN-Scope` / `CAN-Scope.exe`，无需另装 Python。上述下载链接为继承的 v1 发布资源，不能烧录到 C5；v2 C5 固件需从本仓库构建。
-
-仓库公开。Android APK 使用开发签名，Windows 程序未代码签名；若签名不同需要卸载旧版，请先导出配置。构建与自动测试通过不代表已完成全部实机兼容性、距离或持续吞吐验证，详见发行说明。
-
-### 使用当前源码
-
-当前套件已纳入长历史曲线和详情批次优化、Android TLS按块读取、实际查询频率及App丢弃计数刷新修复，以及固件双机会话密钥缓存和明确仲裁失败的有限重试。默认PHY双机送达、高负载无线丢弃和偶发Wi-Fi超时仍有未解决问题，详见[CAN高负载说明](docs/CAN_HIGH_LOAD.md)。
+固件、Android App、Windows / Linux Desktop 统一为 **2.0.0**，尚未发布 v2 安装套件。使用本仓库源码构建；继承的 v1 Release 镜像只适用于旧板，**禁止刷入 C5**。三端没有 OTA 或固件刷写入口；C5 只能使用 `esp32c5` 构建目录生成的镜像、分区表与 `flash_args`，不能套用 S3 的镜像或 bootloader 地址。
 
 | 组件 | 源码版本 | 入口 |
 | --- | --- | --- |
-| ESP32-C5 固件 | **1.24.9（未发布）** | [构建与烧录](#build) |
-| Android App | **1.21.16（未发布）** | [Android 构建](#build-android) |
-| CAN Scope Desktop | **1.2.24** | [桌面使用说明](desktop/README.md) |
+| ESP32-C5 固件 | **2.0.0** | [C5 构建说明](docs/ESP32_C5.md) |
+| Android App | **2.0.0**（versionCode 20000） | [Android 使用与构建](android/README.md) |
+| Windows / Linux Desktop | **2.0.0** | [桌面使用说明](desktop/README.md) |
 
-当前固件源码1.24.9另补齐USB/LAN接受事件后的失败计数，并减少USB CRC计算工作；尚未发布，也未提高无损速率资格。Android源码1.21.16改为按实际安装包显示设置页版本，避免旧的固定版本文字。固件1.24.8、Android1.21.15及Desktop1.2.24已纳入完整发行套件。正式固件关闭实验双机6Mbps；双向各200帧/秒的实物通过结果来自单独6Mbps实验镜像，默认PHY本次仍有目的CAN送达超时。发行内容、安装说明及已知限制见[发行说明](docs/releases/suite-2026.11.06-r2.md)，详细条件与未通过候选见[性能与验证记录](docs/PERFORMANCE.md)。双路模拟器源码见[STM32H723台架](fixtures/stm32-h723/README.md)。
+设备设置和连接卡片显示设备报告的芯片、硬件配置、固件版本和 CAN 通道能力。C5 硬件配置标记为 **v2.0**，这是构建目标信息，不是实测板卡探测。CAN1=CN6（GPIO3/4）、CAN2=CN5（GPIO6/7）；C5 固件同时创建两路控制器，每路可独立选择经典 CAN 或 CAN FD。`CONFIG_CAN_LOCAL_PORT` 仅保留旧单路入口的默认端口选择，不会关闭 v2 的另一路。
+
+BLE GATT / LE Secure Connections 沿用 v1，不使用经典蓝牙。C5 的 STA/扫描支持 2.4 / 5 GHz；扫描列表显示频段和信道，不提供锁频或锁信道设置，同一 SSID 由设备自动选择。电脑/手机与设备在同一个可互访的局域网即可，不要求同一频段。ESP-NOW 双机仍固定 2.4 GHz。
+
+向后兼容的可选 type28 身份事件不改 BLE v1、CUSB/session、type20、控制优先级与发送确认规则；旧固件缺少身份信息时显示未知，仍按原能力位使用。详见 [协议扩展](docs/PROTOCOL.md#device-identity-v2)。历史 v1 的吞吐、手机、S3、Windows 验证记录不代表 C5 已实测，待验证边界见 [v2 客户端验收说明](docs/V2_HOSTS.md)。
+
+Android 需 Android 8.0+；桌面端支持 Windows 10/11 x64 和 Linux。Android APK 使用本机已有开发签名；更换签名前先导出配置。桌面可执行包须在各自目标系统构建；当前 Linux 上的离线测试不等于 Windows 实机验证。
+
+### 使用当前源码
 
 ```bash
-git clone git@github.com:QianmoNai/Wireless-CAN-Analyzer.git
-cd Wireless-CAN-Analyzer
+git clone git@github.com:QianmoNai/Wireless-CAN-Analyzer-v2.git
+cd Wireless-CAN-Analyzer-v2
 ```
 
 桌面源码运行需要 **Python 3.12（64 位，推荐）**：
@@ -171,7 +169,7 @@ cd Wireless-CAN-Analyzer
 | 我想… | 下一步 |
 | --- | --- |
 | 通过蓝牙连接 | 设备选蓝牙模式，客户端扫描并连接；一台设备同时只连接一个上位机 |
-| 通过局域网连接 | 先通过认证蓝牙配置 2.4 GHz Wi-Fi 并保存信任信息，再切换设备和客户端模式；见 [Wi-Fi 指南](docs/WIFI.md) |
+| 通过局域网连接 | 先通过认证 BLE 配置 2.4 / 5 GHz Wi-Fi（C5） 并保存信任信息，再切换设备和客户端模式；见 [Wi-Fi 指南](docs/WIFI.md) |
 | 用 USB 连接电脑 | 设备选 USB 直连，插入连接 GPIO13 / 14 的原生 USB 口，桌面端扫描串口；见 [USB 指南](docs/USB.md) |
 | 收发单片机串口数据 | 设备选 UART，与外部单片机交叉接线并共地；见 [UART 指南](docs/UART.md) |
 | 不用上位机做双机转发 | 两端在屏幕选择 A / B 并核对配对码；见 [双机转发](docs/DUAL_CAN.md) |
@@ -180,7 +178,7 @@ cd Wireless-CAN-Analyzer
 
 ## 硬件接线
 
-目标硬件：**ESP32-C5 + 外部 CAN 收发器**。默认经典 CAN **1 Mbit/s**；Flash 暂按 **4 MiB**，不依赖 PSRAM。LED、ST7789 面板、按键和蜂鸣器按 11-08 工程接线默认启用，尚未上板验证。
+目标硬件：**ESP32-C5 + 两个 NXP TJA1051T/3 CAN FD 收发器**。默认仲裁段 **1 Mbit/s**、数据段 **2 Mbit/s**；数据段上限 5 Mbit/s。Flash 暂按 **4 MiB**，不依赖 PSRAM。LED、ST7789 面板、按键和蜂鸣器按 11-08 工程接线默认启用，尚未上板验证。
 
 | 功能 | C5 GPIO | 状态 |
 | --- | --- | --- |
@@ -250,11 +248,12 @@ bash android/build.sh
 | 数据包、订阅与设置字段 | [通信协议](docs/PROTOCOL.md) |
 | 电机与 IMU | [电机协议](docs/MOTOR_PROTOCOLS.md) · [型号目录](docs/MOTOR_CATALOG.md) · [DM-IMU-L1](docs/DM_IMU_L1.md) |
 | 测试、性能与实测边界 | [测试指南](tests/README.md) · [性能说明](docs/PERFORMANCE.md) · [发布验证](docs/VALIDATION.md) |
+| v2 三端适配 | [客户端说明与验收边界](docs/V2_HOSTS.md) · [Android](android/README.md) |
 | 依赖与发行 | [依赖来源](docs/DEPENDENCIES.md) · [Release 交付要求](docs/RELEASING.md) |
 
 ## 使用范围
 
-- **经典 CAN**：支持标准帧、扩展帧、数据帧与远程帧，不支持 CAN FD；接口正常参与 ACK，并非纯监听模式。
+- **CAN / CAN FD**：两路同时工作，分别支持标准/扩展、数据/远程经典帧及 FDF/BRS/ESI、DLC→64 字节 FD 帧；接口正常参与 ACK，并非纯监听模式。
 - **监控与查询**：提供状态监测、反馈查询和桌面端单次发帧；App 不提供电机运动控制界面。本机按键不会触发电机运动控制。
 - **吞吐与记录**：查询频率和 UART 波特率是配置值，不代表端到端吞吐；高负载可能丢帧 / 丢字节，界面与 CSV 仅保留有界记录。
 - **估算负载**：`LOAD EST.` 不包含位填充、错误帧或失败尝试，不能作为精确物理占用率。
@@ -272,7 +271,7 @@ desktop/.venv/bin/python -m unittest discover -s desktop/tests -v
 
 以上假设已用桌面启动脚本建立 `desktop/.venv`；仅运行主机测试也可按测试指南使用独立虚拟环境。测试使用驱动桩、模拟数据或本机回环服务器，不连接真实 CAN / BLE 硬件。
 
-欢迎通过 [Issues](https://github.com/QianmoNai/Wireless-CAN-Analyzer/issues) 提交问题或建议，或通过 [Pull requests](https://github.com/QianmoNai/Wireless-CAN-Analyzer/pulls) 改进代码与文档。反馈时请附上固件 / 客户端版本、操作系统、连接方式、设备型号、CAN / UART 速率及复现步骤，并移除日志中的密码和连接凭据。
+欢迎通过 [Issues](https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/issues) 提交问题或建议，或通过 [Pull requests](https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/pulls) 改进代码与文档。反馈时请附上固件 / 客户端版本、操作系统、连接方式、设备型号、CAN / UART 速率及复现步骤，并移除日志中的密码和连接凭据。
 
 ## 许可证
 
@@ -285,5 +284,5 @@ desktop/.venv/bin/python -m unittest discover -s desktop/tests -v
 <p align="center">
   <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer">GitHub</a> ·
   <a href="https://gitee.com/qianmonai/Wireless-CAN-Analyzer">Gitee</a> ·
-  <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer/releases">Releases</a>
+  <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/releases">Releases</a>
 </p>

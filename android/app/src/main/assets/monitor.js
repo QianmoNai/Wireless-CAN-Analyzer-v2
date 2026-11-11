@@ -11,6 +11,7 @@ let connected=false,connectionPending=false,paused=false,dirty=false,toastTimer,
 const frameHistory=new FrameHistory();
 Object.defineProperty(window,'frames',{get:()=>frameHistory.snapshot(),set:records=>frameHistory.replace(records)});
 let frameFilter='all',displayedFrameHistory=[],frozenFrameHistory=null;
+const fdFragments=new Map();
 let cleanFailureCount=null;window.cleanTxCounters=false;
 let bucketRx=0,bucketTx=0,rxHistory=Array(30).fill(0),txHistory=Array(30).fill(0),gotStatus=false;
 const native=()=>window.CanAndroid;
@@ -58,8 +59,13 @@ function processPacket(hex,age=0){
  if(kind===13){receiveDeviceLoad(a,age);return}
  if(kind===14){receiveDeviceRates(a,age);return}
  if(kind===3&&(a[2]&0x80)&&!(a[2]&0x7c))return; // pure arbitration is diagnostic only
+ if(kind===0x1d){
+  const key=[u32(a,16),u32(a,4),a[11],a[2]&0x7f].join(':'),entry=fdFragments.get(key)||{parts:[],count:a[9],length:a[10],flags:a[2],id:u32(a,4),dlc:a[3],channel:a[11],receivedAt:Date.now()-Math.max(0,age)};
+  entry.parts[a[8]]=Array.from(a.slice(12,16));fdFragments.set(key,entry);if(entry.parts.filter(Boolean).length<entry.count)return;
+  const data=entry.parts.flat().slice(0,entry.length);fdFragments.delete(key);const tx=(a[2]&0x80)!==0,failed=(a[2]&0x40)!==0;const frame={kind:failed?3:tx?2:1,id:entry.id,flags:entry.flags,ext:!!(entry.flags&1),rtr:!!(entry.flags&2),fd:true,brs:!!(entry.flags&8),esi:!!(entry.flags&16),channel:entry.channel,dlc:entry.dlc,data,receivedAt:entry.receivedAt,seq:u32(a,16)};if(frame.kind===1)bucketRx++;else bucketTx++;frameHistory.push(frame);dirty=true;return;
+ }
  if(![1,2,3].includes(kind)||a[3]>8)return;if(kind===1)bucketRx++;if(kind===2)bucketTx++;
- frameHistory.push({kind,id:u32(a,4),flags:a[2],ext:!!(a[2]&1),rtr:!!(a[2]&2),dlc:a[3],data:Array.from(a.slice(8,8+((a[2]&2)?0:a[3]))),receivedAt:Date.now()-Math.max(0,age),seq:u32(a,16)});dirty=true;
+ frameHistory.push({kind,id:u32(a,4),flags:a[2],ext:!!(a[2]&1),rtr:!!(a[2]&2),fd:false,channel:((a[2]>>5)&3)||1,dlc:a[3],data:Array.from(a.slice(8,8+((a[2]&2)?0:a[3]))),receivedAt:Date.now()-Math.max(0,age),seq:u32(a,16)});dirty=true;
 }
 window.onNative=function(type,d){
  const deliveryAge=Number.isFinite(d.sentAt)?Math.max(0,Date.now()-d.sentAt):0;if(Number.isFinite(d.age))d={...d,age:d.age+deliveryAge};
@@ -103,7 +109,7 @@ function updateFrameRow(row,frame,raw=false){
  p.reason.hidden=frame.kind!==3;if(frame.kind===3)setFrameText(p.reason,failureReasons(frame).join(' · '));
  p.direction.className='direction '+(frame.kind===2?'tx':frame.kind===3?'fail':'');setFrameText(p.direction,frame.kind===1?'↙ RX':frame.kind===2?'↗ TX':'! FAIL');
  setFrameText(p.id,'0x'+frame.id.toString(16).toUpperCase().padStart(frame.ext?8:3,'0'));
- setFrameText(p.info,(frame.ext?'EXT':'STD')+' · '+(frame.rtr?'RTR · ':'')+(frame.dlc||0)+'B');
+ setFrameText(p.info,'CH'+(frame.channel||1)+' · '+(frame.ext?'EXT':'STD')+' · '+(frame.fd?'FD'+(frame.brs?' BRS':'')+(frame.esi?' ESI':''):'')+(frame.rtr?'RTR · ':'')+(frame.dlc||0)+'B');
  setFrameText(p.time,frame.time||(frame.receivedAt?frameTimeFormatter.format(frame.receivedAt):''));
  p.raw.hidden=!raw;
  if(raw&&p.bytes.parentNode!==p.raw)p.raw.append(p.bytes);
@@ -146,6 +152,13 @@ function togglePause(){
  $('pauseButton').classList.toggle('active',paused);$('pauseButton').setAttribute('aria-label',paused?'恢复显示':'暂停显示');$('pauseButton').setAttribute('aria-pressed',String(paused));renderFrames();
 }
 function clearFrames(){frames=[];displayedFrameHistory=[];if(paused)frozenFrameHistory=[];dirty=false;renderFrames();toast('帧记录已清空，设备统计继续')}
+// Android shares the fixed 20-byte transport with Desktop. FD commands are
+// emitted as 4-byte fragments; the firmware reassembles them before TX.
+(function addFdSender(){
+ const root=$('view-live');if(!root)return;const panel=document.createElement('section');panel.className='panel';panel.innerHTML='<h3>发送 CAN / CAN FD</h3><div class="form-grid"><label>通道<select id="androidSendChannel"><option value="1">CAN1</option><option value="2">CAN2</option></select></label><label>CAN ID（HEX）<input id="androidSendId" value="123"></label><label>协议<select id="androidSendProtocol"><option value="classic">经典 CAN</option><option value="fd">CAN FD</option></select></label><label>DLC<input id="androidSendDlc" type="number" min="0" max="15" value="8"></label></div><label class="field">数据（HEX 字节）<input id="androidSendData" value="00 00 00 00 00 00 00 00"></label><label class="hint"><input type="checkbox" id="androidSendBrs" checked> BRS</label><label class="hint"><input type="checkbox" id="androidSendEsi"> ESI</label><button class="primary wide" id="androidSendOnce">发送一次</button><p class="hint" id="androidSendResult">FD 支持 0–8、12、16、20、24、32、48、64 字节；需要身份事件报告 fd_supported=1。</p>';root.insertBefore(panel,root.querySelector('.section-row.frame-heading'));
+ const lens=[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64];let token=0x50000000;
+ $('androidSendOnce').onclick=()=>{try{if(!connected)throw Error('请先连接设备');const id=$('androidSendId').value.trim().replace(/^0x/i,''),fd=$('androidSendProtocol').value==='fd',dlc=Number($('androidSendDlc').value),raw=$('androidSendData').value.trim(),data=raw?raw.split(/\s+/).map(x=>parseInt(x,16)):[],lengths=fd?lens:lens.slice(0,9);if(!/^[0-9a-f]{1,8}$/i.test(id)||!Number.isInteger(dlc)||dlc<0||dlc>=lengths.length||data.length!==lengths[dlc]||data.some(x=>!Number.isInteger(x)||x<0||x>255))throw Error('CAN ID、DLC 与数据长度不匹配');token=(token+1)>>>0||0x50000001;const flags=(parseInt(id,16)>0x7ff?1:0)|(fd?4:0)|($('androidSendBrs').checked?8:0)|($('androidSendEsi').checked?16:0)|((Number($('androidSendChannel').value)-1)<<5);if(!fd){const a=new Uint8Array(20);a.set([1,0x10,flags,dlc]);put32(a,4,parseInt(id,16));a.set(data,8);put32(a,16,token);invoke('send',hexOf(a));}else{const count=Math.max(1,Math.ceil(data.length/4));for(let i=0;i<count;i++){const a=new Uint8Array(20);a.set([1,0x1e,flags,dlc,i,count,data.length,Number($('androidSendChannel').value)]);put32(a,4,parseInt(id,16));a.set(data.slice(i*4,i*4+4),12);put32(a,16,token);invoke('send',hexOf(a));}}$('androidSendResult').textContent='已提交通道 '+$('androidSendChannel').value+' · '+(fd?'CAN FD':'经典 CAN')+'，等待设备完成事件';}catch(e){$('androidSendResult').textContent=e.message}};
+})();
 let rxSaveLimit=300,txSaveLimit=300,rateSample=null,rxRate=null,txRate=null;
 let deviceLoadSample=null,monitorMode=0;
 const deviceLoadNote='ESP32 统计全部 RX 与成功 TX，包含持续查询；不含位填充、错误帧、失败发送尝试及硬件漏帧。BLE 监控丢帧不会改变设备统计。';

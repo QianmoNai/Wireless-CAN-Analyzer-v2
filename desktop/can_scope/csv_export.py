@@ -3,7 +3,7 @@ import json
 
 MAX_ROWS = 20000
 MAX_BRIDGE_PAYLOAD = 4_000_000
-HEADER = ['kind', 'CAN_ID', 'EXT', 'RTR', 'DLC', 'data', 'receivedAt', 'token']
+HEADER = ['kind', 'channel', 'CAN_ID', 'EXT', 'RTR', 'FD', 'BRS', 'ESI', 'DLC', 'data', 'receivedAt', 'token']
 
 
 def rows(payload):
@@ -21,17 +21,23 @@ def rows(payload):
             if type(number) is not int or not low <= number <= high:
                 raise ValueError('CAN 导出字段无效：'+name)
             return number
-        kind = integer('kind', 1, 3)
+        kind = integer('kind', 1, 0x1e)
+        channel = integer('channel', 1, 2, 1)
+        fd = frame.get('fd', False); brs = frame.get('brs', False); esi = frame.get('esi', False)
+        if type(fd) is not bool or type(brs) is not bool or type(esi) is not bool:
+            raise ValueError('CAN FD 标志无效')
         ext, rtr = frame.get('ext'), frame.get('rtr')
         if type(ext) is not bool or type(rtr) is not bool:
             raise ValueError('CAN 导出帧类型无效')
         identifier = integer('id', 0, 0x1fffffff if ext else 0x7ff)
-        dlc = integer('dlc', 0, 8)
+        dlc = integer('dlc', 0, 15 if fd else 8)
+        lengths = (0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64)
+        expected = lengths[dlc] if fd else dlc
         data = frame.get('data')
-        if (type(data) is not list or len(data) != (0 if rtr else dlc)
+        if (type(data) is not list or len(data) != (0 if rtr else expected)
                 or any(type(byte) is not int or not 0 <= byte <= 255 for byte in data)):
             raise ValueError('CAN 导出数据字节无效')
-        result.append([kind, hex(identifier), int(ext), int(rtr), dlc,
+        result.append([kind, channel, hex(identifier), int(ext), int(rtr), int(fd), int(brs), int(esi), dlc,
                        ' '.join(f'{byte:02X}' for byte in data),
                        integer('receivedAt', 0, 2**53-1, 0),
                        integer('seq', 0, 0xffffffff, 0)])

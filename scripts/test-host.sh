@@ -9,6 +9,12 @@ compile_run() {
     "$test_build_dir/$name"
 }
 python3 tests/test_board_pins.py
+for identity_config in "ESP32C5 1" "ESP32C5 2" "ESP32S3 1" "ESP32 1"; do
+    read -r identity_target identity_port <<< "$identity_config"
+    cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_$identity_target=1 -DCONFIG_CAN_LOCAL_PORT="$identity_port" \
+        -Itests/stubs -Ifirmware/main tests/test_device_info.c firmware/main/ack_delivery.c -o "$test_build_dir/test_device_info"
+    "$test_build_dir/test_device_info"
+done
 for io_features in "1 1" "0 1" "1 0"; do
     read -r io_panel io_led <<< "$io_features"
     cc -std=c11 -Wall -Wextra -Werror -DCONFIG_CAN_LOCAL_PANEL="$io_panel" -DCONFIG_CAN_STATUS_LED="$io_led" \
@@ -111,6 +117,7 @@ node tests/test_motor_curve.cjs
 node tests/test_motor_samples.cjs
 node tests/test_motor_query.cjs
 node tests/test_desktop_query_metrics.cjs
+node tests/test_device_info.cjs
 node tests/test_uart_ui.cjs
 node tests/test_uart_render.cjs
 node tests/test_uart_waveform.cjs

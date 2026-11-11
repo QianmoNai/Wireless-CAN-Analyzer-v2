@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-set(PROJECT_VER "1.24.9")
+set(PROJECT_VER "2.0.0")
 if(NOT DEFINED IDF_TARGET AND NOT DEFINED ENV{IDF_TARGET})
     set(IDF_TARGET esp32c5)
 endif()

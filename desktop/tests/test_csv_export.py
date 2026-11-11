@@ -23,15 +23,15 @@ class CsvExportTests(unittest.TestCase):
         stream.seek(0); exported = list(csv.reader(stream))
         self.assertEqual(len(exported), MAX_ROWS+1)
         self.assertEqual(exported[0], HEADER)
-        self.assertEqual(exported[-1], ['1', '0x1fffffff', '1', '0', '8',
+        self.assertEqual(exported[-1], ['1', '1', '0x1fffffff', '1', '0', '0', '0', '0', '8',
                                       'FF FF FF FF FF FF FF FF', str(2**53-1), str(0xffffffff)])
 
     def test_remote_and_failure_frames_preserve_fields(self):
         remote = self.frame(kind=2, id=0x7ff, ext=False, rtr=True, dlc=8, data=[])
         failed = self.frame(kind=3, id=0, ext=False, dlc=0, data=[])
         result = rows(json.dumps([remote, failed]))
-        self.assertEqual(result[0][:6], [2, '0x7ff', 0, 1, 8, ''])
-        self.assertEqual(result[1][:6], [3, '0x0', 0, 0, 0, ''])
+        self.assertEqual(result[0][:9], [2, 1, '0x7ff', 0, 1, 0, 0, 0, 8])
+        self.assertEqual(result[1][:9], [3, 1, '0x0', 0, 0, 0, 0, 0, 0])
         self.assertEqual(rows('[]'), [])
 
     def test_oversize_and_malformed_histories_fail(self):

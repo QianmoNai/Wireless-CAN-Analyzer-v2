@@ -165,3 +165,8 @@ Wi-Fi 另加 `--discover-wifi` 会先搜索并要求缓存列表项以外的新 
 Android 实机报告还保留最多 128 个原生连接状态及相对 JS 观察起点的时间，用于区分发现失败与连接后中断；该时间不是物理 CAN 延迟。
 
 `test_motor_query.cjs`：实际共享界面的查询等待状态，覆盖延迟开启/关闭确认、重复提交拦截、显式取消、拒绝/超时、两台电机隔离、配置编辑和断线清理，随主机检查运行。
+
+
+### v2 2.0.0 身份与三端适配
+
+主机 runner 新增 `test_device_info.c` 的 C5 CAN1/CAN2、S3、ESP32 矩阵，实际 owner 测试核对 type28 周期身份；Android 纯 Java 队列验证它属于管理事件。`node tests/test_device_info.cjs` 在手机和桌面尺寸验证身份、端口/接线、版本兼容提示、旧固件/异常字段、过期/断线和双频扫描。桌面 `test_device_info.py` 验证三种传输、四种订阅与 UART 下的控制通道投递。Qt `--smoke desktop/dist/v2-smoke.png` 用 C5/CAN2 模拟身份生成六张截图；不访问物理硬件。完整边界见 [v2 三端说明](../docs/V2_HOSTS.md)。

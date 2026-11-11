@@ -7,9 +7,9 @@ v2 的主目标是 **ESP32-C5**，使用 ESP-IDF **v6.0.2**。仓库继承 v1 �
 | 项目 | v2 实现 |
 | --- | --- |
 | CPU / 调度 | 单核 RISC-V，默认 240 MHz；全部应用任务使用 `xTaskCreate`，无 core 1 亲和性、Xtensa 汇编或跨核依赖。CAN owner 优先级 6，RX 5，通知/USB/UART 4，TLS/双机 3，设置/Wi-Fi 管理 2，屏幕 1；原有有界处理与阻塞让出逻辑保留。单核满负载延迟仍须上板测量。 |
-| CAN | ESP-IDF 新 `esp_twai_onchip` 驱动，外接收发器；默认 1 Mbit/s，支持 125/250/500/1000 kbit/s。C5 使用 PLL_F80M，旧 ESP32/S3 使用 80 MHz APB；改速保持 20 TQ、80% 采样点。单次硬件发送及原有软件重试不变。 |
-| 本地 CAN 路数 | 两个物理 CAN 接口均有引脚配置，通过 `CONFIG_CAN_LOCAL_PORT=1/2` 选择 CN6/CN5。每次创建一个 TWAI node；v1 协议没有本地通道标识，因此不混合两路接收，不做同时双通道/跨总线转发。“双机”仍指 ESP-NOW。 |
-| CAN FD | C5 外设具备 FD 能力，但当前协议只传经典 CAN；丢弃 FD 接收，避免把截断的 FD 数据误报成经典帧。未增加 FD 或第二路协议。 |
+| CAN | ESP-IDF 新 `esp_twai_onchip` 驱动同时创建 C5 的两个 TWAI node；默认仲裁段 1 Mbit/s、FD 数据段 2 Mbit/s，常用仲裁 125/250/500/1000 kbit/s、数据 1/2/4/5 Mbit/s。C5 使用 PLL_F80M；FD 数据段开启 TDC/SSP（由 IDF `ssp_permill` 计算），采样点约 80%。 |
+| 本地 CAN 路数 | C5 GPIO3/4（CAN1/CN6）与 GPIO6/7（CAN2/CN5）各自创建 node，同时收发；`CONFIG_CAN_LOCAL_PORT` 保留为旧固件的默认端口选择。事件和命令带 channel 字段。 |
+| CAN FD | C5 `SOC_TWAI_FD_SUPPORTED=1`、两个控制器；用户确认 U2/U3 为 NXP TJA1051T/3（VIO 3.3 V、S=GND），FD 数据段最高 5 Mbit/s。FDF/BRS/ESI、DLC→64 字节和 TDC 均走 IDF 原生字段；type 0x1d/0x1e 分片保持 20 字节传输兼容。 |
 | BLE | NimBLE、单连接、LE Secure Connections；无经典蓝牙 API。保持原 UUID、固定 20 字节小端 v1 包、可选批量通知、type20、ACK/控制优先级和连接策略；不强制更改 PHY/MTU。 |
 | Wi-Fi | C5 的 STA/扫描使用 `WIFI_BAND_MODE_AUTO`，允许 2.4/5 GHz；保留 IDF 默认 Wi-Fi 6 协议组合，连接速率由 AP 协商和法规区域决定。ESP-NOW 切回 2.4 GHz、原固定信道 6，与 v1 协议兼容；切换失败走原错误处理。保留原 8 dBm 发射功率上限策略，未把芯片能力当作实测吞吐。 |
 | USB | 启用 C5 原生 USB Serial/JTAG worker，CUSB/CRC、session、HELLO/PING、心跳、短写失败及控制优先级均不变。应用和 bootloader 日志关闭，原生 USB 专用于协议；ROM 早期输出仍由解析器忽略。 |
@@ -100,7 +100,7 @@ U8 是 QS-301-AGS5P 三向瞬时开关，不按旋转编码器解码。制造商
 
 - CAN1：U2.3 CTX←GPIO3，U2.4 CRX→GPIO4；U2.5 CANH→CN6.2，U2.6 CANL→CN6.1。
 - CAN2：U3.3 CTX←GPIO6，U3.4 CRX→GPIO7；U3.5 CANH→CN5.2，U3.6 CANL→CN5.1。CN5/CN6 的 3/4 为未接的机械焊脚。
-- U2/U3 均为自建 CAN 模块符号：1=5V，2=GND，7=S→GND，8=VIO→3V3；无软件 STB/EN，不能虚构控制 GPIO。SW1/R1 与 SW2/R2 分别接入各路 120Ω 终端，仅在总线物理端点闭合开关。
+- U2/U3 型号依据为用户确认的 **NXP TJA1051T/3**：1=5V，2=GND，7=S→GND（正常模式），8=VIO→3V3；无软件 STB/EN，不能虚构控制 GPIO。该变体支持 CAN FD，数据段最高 5 Mbit/s。SW1/R1 与 SW2/R2 分别接入各路 120Ω 终端，仅在总线物理端点闭合开关。
 - 屏幕 U4：1=GND、2=LEDK、3=3V3/LEDA、4=3V3/VDD、7=D/C、8=GND/CS、9=SCLK、10=MOSI、11=RESETs。5/6/12 标成 GND 但在当前原理图/PCB pad net 中未连接，需核对模块是否要求外部接地。
 - LCD 使用独占 SPI2，CS=-1、RESET GPIO=-1；RESET 由 U6 P3 显式脉冲。当前驱动沿用 ST7789、172×320、X gap=34、Y gap=0、20MHz、mode0；工程只注明“1.47英寸TFTLCD”，无法仅靠接线确认控制器、分辨率、色序和偏移。
 - H1：1=3V3，2=GND，3=Rx/GPIO12，4=Tx/GPIO11。外接设备 TX→H1.3，RX←H1.4。固件沿用 UART1，通过 GPIO matrix 路由至 11/12；应用/bootloader 控制台关闭，模块 ROM 早期 UART 输出与可能板载 USB-UART 芯片仍需确认。
@@ -151,9 +151,9 @@ python3 -m unittest discover -s firmware/tests/wifi_txtest -p test_scan.py -v
 
 ## CAN2 构建配置与功能边界
 
-在 `idf.py menuconfig` 的 **Local CAN connector** 将 `CAN_LOCAL_PORT` 设为 **2**，构建后使用 CN5；默认 **1** 使用 CN6。也可用独立 sdkconfig / 构建目录保存 CAN2 配置。两路均沿用经典 CAN 四档速率、STD/EXT/RTR 和原有恢复逻辑；未选接口 CTX 在 app_main 开始被置高，避免悬空驱动显性。模块上电至 app_main 期间的 CTX 电平仍由硬件决定，应核对模块内部上拉。
+在 `idf.py menuconfig` 的 **Local CAN connector** 将 `CAN_LOCAL_PORT` 设为 **2** 可保留旧单路默认入口；v2 正常构建同时启用 CN6/CN5。两路分别支持经典 CAN 四档仲裁速率、FD 数据段 1/2/4/5 Mbit/s、STD/EXT/RTR、过滤和原有恢复逻辑。模块上电至 app_main 期间的 CTX 电平仍由硬件决定，应核对模块内部上拉。
 
-此实现达到“第二路可配置启用”，每次仅操作选中的一个接口。若需要两个控制器同时独立工作并让客户端区分通道，需要新增协议/客户端通道设计；本次不修改 BLE v1 协议。
+v2 实现两个控制器同时独立工作并让客户端区分通道；旧客户端只识别经典 type1/2/3，收到新 FD 分片事件会忽略，仍可使用兼容的经典 CAN 通道。
 
 ## 原理图疑点与待确认
 
@@ -185,3 +185,8 @@ C5 `idf.py size`：HP SRAM 静态 164,981 字节，链接余量 155,947 字节�
 新增 `tests/test_board_pins.py` 从 EDA 提取 JSON 生成编译断言，对照 GPIO、无直连功能、扩展器地址/RESET/LED 与两种 CAN 选择，单独运行通过，也已加入主机 runner。只读解析重复执行成功，EDA 源文件 SHA-256 未变。`git diff --check`、shell 语法检查通过。没有物理硬件/总线送达证明。
 
 日志位于 `/tmp/v2-pins-c5-build.log`、`/tmp/v2-pins-c5-can2-build.log`、`/tmp/v2-pins-s3-build.log`、`/tmp/v2-pins-esp32-build.log`、`/tmp/v2-pins-c5-size.log`、`/tmp/v2-pins-host-tests.log`。
+
+
+## v2 2.0.0 上位机身份扩展
+
+固件、Android、Windows/Linux Desktop 现统一为 2.0.0。固件从实际应用描述取得版本，约每秒通过原 20 字节传输发送一个可选 type28 控制事件，报告 C5/硬件配置 v2.0、当前 CAN1/CAN2、物理接口数与双频 STA 能力；没有改变既有包、命令、session 或优先级。旧客户端可忽略，新客户端对旧固件显示身份未知；详见 [协议](PROTOCOL.md#device-identity-v2) 和 [三端适配说明](V2_HOSTS.md)。上文引脚迁移的二进制大小/实测边界是此前构建快照，不代表 2.0.0 镜像哈希或上板结果。

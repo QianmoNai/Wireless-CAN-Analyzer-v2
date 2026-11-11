@@ -12,6 +12,14 @@ PORT = 32323
 UART_BAUDRATES = (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
 SETTINGS_COMMAND = 0x19
 SETTINGS_EVENT = 22
+# Classic packets keep the old low two flag bits.  v2 FD packets use a
+# fragmentation envelope because the BLE/CUSB wire unit remains 20 bytes.
+FRAME_CHANNEL_SHIFT = 5
+FRAME_CHANNEL_MASK = 0x60
+CAN_FD_COMMAND = 0x1e
+CAN_FD_EVENT = 0x1d
+CAN_FD_LENGTHS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
+CAN_FD_MAX_DATA = 64
 
 
 def u32(p, offset):
@@ -53,18 +61,84 @@ def secret(value):
     return bytes.fromhex(value)
 
 
-def can_command(identifier, data, extended=False, remote=False, dlc=None, token=1):
+def can_command(identifier, data, extended=False, remote=False, dlc=None, token=1, channel=1,
+                fd=False, brs=False, esi=False):
     if type(identifier) is not int or not 0 <= identifier <= (0x1fffffff if extended else 0x7ff):
         raise ValueError('CAN ID 超出所选帧类型的范围')
+    if type(channel) is not int or channel not in (1, 2):
+        raise ValueError('CAN 通道必须为 1 或 2')
     data = bytes(data)
+    if fd:
+        return can_fd_packets(identifier, data, extended=extended, remote=remote, dlc=dlc,
+                              token=token, channel=channel, brs=brs, esi=esi)
     dlc = len(data) if dlc is None else dlc
     if type(dlc) is not int or not 0 <= dlc <= 8 or len(data) > 8:
         raise ValueError('经典 CAN DLC 必须为 0–8')
     if (remote and data) or (not remote and dlc != len(data)):
         raise ValueError('数据长度与 DLC 不一致；远程帧不能携带数据')
-    p = bytearray(packet(0x10, int(extended) | (int(remote) << 1), dlc, identifier, token=token))
+    flags = int(extended) | (int(remote) << 1) | ((channel - 1) << FRAME_CHANNEL_SHIFT)
+    p = bytearray(packet(0x10, flags, dlc, identifier, token=token))
     p[8:8+len(data)] = data
     return bytes(p)
+
+
+def can_fd_packets(identifier, data, extended=False, remote=False, dlc=None, token=1,
+                   channel=1, brs=True, esi=False, command=True):
+    """Encode a CAN-FD frame as bounded 20-byte packets.
+
+    Bytes 8..15 carry fragment metadata and four payload bytes; bytes 16..19
+    carry the request token.  This keeps every existing transport and its
+    session/CRC framing unchanged while allowing all 16 legal FD DLC values.
+    """
+    if type(identifier) is not int or not 0 <= identifier <= (0x1fffffff if extended else 0x7ff):
+        raise ValueError('CAN ID 超出所选帧类型的范围')
+    if type(channel) is not int or channel not in (1, 2):
+        raise ValueError('CAN 通道必须为 1 或 2')
+    if type(token) is not int or not 1 <= token <= 0xffffffff:
+        raise ValueError('CAN FD token 必须为非零 32 位整数')
+    if remote:
+        if data or dlc not in (None, 0):
+            raise ValueError('CAN FD 远程帧不能携带数据')
+        dlc = 0
+    else:
+        if len(data) > CAN_FD_MAX_DATA:
+            raise ValueError('CAN FD 数据最多 64 字节')
+        dlc = CAN_FD_LENGTHS.index(len(data)) if dlc is None else dlc
+        if type(dlc) is not int or not 0 <= dlc < len(CAN_FD_LENGTHS) or len(data) != CAN_FD_LENGTHS[dlc]:
+            raise ValueError('CAN FD DLC 必须映射到 0/1..8/12/16/20/24/32/48/64 字节')
+    if type(brs) is not bool or type(esi) is not bool:
+        raise ValueError('BRS/ESI 必须为布尔值')
+    flags = int(extended) | (int(remote) << 1) | (1 << 2) | (int(brs) << 3) | (int(esi) << 4)
+    flags |= (channel - 1) << FRAME_CHANNEL_SHIFT
+    payload = bytes(data)
+    count = max(1, (len(payload) + 3) // 4)
+    result = []
+    kind = CAN_FD_COMMAND if command else CAN_FD_EVENT
+    for index in range(count):
+        p = bytearray(packet(kind, flags, dlc, identifier, token=token))
+        p[8] = index
+        p[9] = count
+        p[10] = len(payload)
+        p[11] = channel
+        p[12:16] = payload[index * 4:index * 4 + 4].ljust(4, b'\0')
+        result.append(bytes(p))
+    return result
+
+
+def decode_can_fd_fragment(p):
+    if type(p) is not bytes or len(p) != 20 or p[0] != 1 or p[1] not in (CAN_FD_COMMAND, CAN_FD_EVENT):
+        raise ValueError('CAN FD 分片格式错误')
+    flags, dlc, identifier = p[2], p[3], u32(p, 4)
+    if not flags & 4 or (p[1] == CAN_FD_COMMAND and flags & 0xc0) or p[8] >= p[9] or not 1 <= p[9] <= 16 or p[10] > 64:
+        raise ValueError('CAN FD 分片字段无效')
+    if dlc >= len(CAN_FD_LENGTHS) or CAN_FD_LENGTHS[dlc] != p[10] or p[11] not in (1, 2):
+        raise ValueError('CAN FD DLC/长度无效')
+    if identifier > (0x1fffffff if flags & 1 else 0x7ff):
+        raise ValueError('CAN FD ID 无效')
+    return {'kind': p[1], 'flags': flags, 'ext': bool(flags & 1), 'rtr': bool(flags & 2),
+            'fd': True, 'brs': bool(flags & 8), 'esi': bool(flags & 16),
+            'channel': p[11], 'dlc': dlc, 'id': identifier, 'index': p[8],
+            'count': p[9], 'length': p[10], 'data': bytes(p[12:16]), 'token': u32(p, 16)}
 
 
 def setting_command(value):

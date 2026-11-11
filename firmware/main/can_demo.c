@@ -22,6 +22,8 @@
 #include "dual_can_retry.h"
 #include "network_link.h"
 #include "can_monitor.h"
+#include "device_info.h"
+#include "esp_app_desc.h"
 _Static_assert((unsigned)DUAL_CAN_RETRY_ARB==(unsigned)POLL_ERR_ARB,
                "Dual retry requires the CAN owner's pure arbitration bit");
 static void publish_local_and_ble(const bridge_packet_t *packet)
@@ -35,6 +37,11 @@ static void poll_wake(void *arg) { xTaskNotifyGive(owner_task); }
 #include "board_pins.h"
 #define CAN_TX_GPIO BOARD_CAN_TX
 #define CAN_RX_GPIO BOARD_CAN_RX
+#if CONFIG_IDF_TARGET_ESP32C5
+#define CAN_NODE_COUNT 2
+#else
+#define CAN_NODE_COUNT 1
+#endif
 #if CONFIG_IDF_TARGET_ESP32C5
 #define CAN_CLOCK_SOURCE TWAI_CLK_SRC_PLL_F80M
 #else
@@ -52,6 +59,7 @@ void can_monitor_drop_counters(uint32_t counters[3])
     counters[2] = dual_link_dropped();
 }
 static can_load_t bus_load;
+static unsigned can_fd_len(uint16_t dlc){return dlc<=8?dlc:dlc<=12?(dlc-8)*4+8:dlc==13?32:dlc==14?48:64;}
 static _Atomic uint32_t inflight_frame_bits;
 static uint32_t tx_count, tx_failed, tx_arbitration;
 // Only pure arbitration loss is excluded. Mixed/unknown errors remain failures.
@@ -63,6 +71,14 @@ static void count_tx(bool success, uint8_t errors)
 }
 static atomic_uint active_tx_errors;
 static atomic_bool tx_inflight;
+static uint8_t fd_data[64], fd_count, fd_index, fd_len, fd_dlc, fd_flags, fd_channel;
+static uint32_t fd_id, fd_token;
+static bool fd_tx_active;
+/* Classic result reason bits share bits 5..6 with the v2 channel selector.
+ * Keep the selector across a failure->completion pair so a stuffing/driver
+ * reason cannot be mistaken for a channel on the subsequent success event. */
+static uint8_t tx_result_channel;
+static bool tx_result_channel_pending;
 typedef struct { bool success; uint8_t errors; } tx_result_t;
 static bool on_error(twai_node_handle_t node, const twai_error_event_data_t *event, void *ctx)
 {
@@ -74,23 +90,20 @@ static bool on_error(twai_node_handle_t node, const twai_error_event_data_t *eve
     }
     return false;
 }
-typedef struct { uint32_t timestamp; twai_frame_header_t header; uint8_t data[8]; } rx_message_t;
+typedef struct { uint32_t timestamp; uint8_t channel; twai_frame_header_t header; uint8_t data[64]; } rx_message_t;
 
 static bool on_rx(twai_node_handle_t node, const twai_rx_done_event_data_t *event, void *ctx)
 {
     rx_message_t message = {0};
     twai_frame_t frame = {.buffer = message.data, .buffer_len = sizeof(message.data)};
     BaseType_t wake = pdFALSE;
+    frame.buffer_len = sizeof(message.data);
     if (twai_node_receive_from_isr(node, &frame) == ESP_OK) {
-#if CONFIG_IDF_TARGET_ESP32C5
-        // C5 hardware also receives CAN FD. The v1 protocol carries Classic
-        // CAN only; never publish a truncated FD frame as a Classic frame.
-        if(frame.header.fdf)return false;
-#endif
         if(uart_bridge_selected())return false;
         atomic_fetch_add(&rx_count, 1);
         can_load_rx(&bus_load, frame.header.ide, frame.header.rtr, frame.header.dlc);
         message.header = frame.header;message.timestamp=(uint32_t)(esp_timer_get_time()/1000);
+        message.channel=(uint8_t)(uintptr_t)ctx;
         if (xQueueSendFromISR(rx_queue, &message, &wake) != pdTRUE)
             atomic_fetch_add(&rx_dropped, 1);
     }
@@ -114,23 +127,59 @@ static void rx_task(void *arg)
     for (;;) {
         if (xQueueReceive(rx_queue, &message, portMAX_DELAY) != pdTRUE) continue;
         if(uart_bridge_selected())continue;
-        bridge_packet_t packet = {.bytes = {1, 1}};
-        packet.bytes[2] = (message.header.ide ? 1 : 0) | (message.header.rtr ? 2 : 0);
-        packet.bytes[3] = message.header.dlc;
-        wire_put_u32(packet.bytes + 4, message.header.id);
-        unsigned len = message.header.rtr ? 0 : message.header.dlc;
-        if (len > 8) len = 8;
-        memcpy(packet.bytes + 8, message.data, len);
-        wire_put_u32(packet.bytes + 16, message.timestamp);
-        if(network_dual_mode())dual_link_can_rx(packet.bytes);
-        publish_local_and_ble(&packet);
+        unsigned len = message.header.rtr ? 0 : (message.header.fdf ? can_fd_len(message.header.dlc) : message.header.dlc);
+        if (len > 64) len = 64;
+        if(message.header.fdf){
+            unsigned count=(len+3)/4;if(!count)count=1;
+            for(unsigned i=0;i<count;i++){
+                bridge_packet_t packet={.bytes={1,0x1d}};
+                packet.bytes[2]=(message.header.ide?1:0)|(message.header.rtr?2:0)|4|((message.channel-1)<<5);
+#if CONFIG_IDF_TARGET_ESP32C5
+                packet.bytes[2]|=(message.header.brs?8:0)|(message.header.esi?16:0);
+#endif
+                packet.bytes[3]=message.header.dlc;wire_put_u32(packet.bytes+4,message.header.id);
+                packet.bytes[8]=i;packet.bytes[9]=count;packet.bytes[10]=len;packet.bytes[11]=message.channel;
+                memcpy(packet.bytes+12,message.data+i*4,(len>i*4?((len-i*4)>4?4:len-i*4):0));wire_put_u32(packet.bytes+16,message.timestamp);
+                if(network_dual_mode()) dual_link_can_rx(packet.bytes);
+                publish_local_and_ble(&packet);
+            }
+        }else{
+            bridge_packet_t packet={.bytes={1,1}};
+            packet.bytes[2]=(message.header.ide?1:0)|(message.header.rtr?2:0)|((message.channel-1)<<5);packet.bytes[3]=message.header.dlc;wire_put_u32(packet.bytes+4,message.header.id);
+            memcpy(packet.bytes+8,message.data,message.header.rtr?0:message.header.dlc);wire_put_u32(packet.bytes+16,message.timestamp);
+            if(network_dual_mode()) dual_link_can_rx(packet.bytes);
+            publish_local_and_ble(&packet);
+        }
     }
 }
 static void report_tx(bridge_packet_t *packet, bool success, uint8_t errors, bool log_frame)
 {
+    if(fd_tx_active){
+        unsigned count=(fd_len+3)/4;if(!count)count=1;
+        for(unsigned i=0;i<count;i++){
+            bridge_packet_t event={.bytes={1,0x1d}};event.bytes[2]=fd_flags|0x80|(success?0:0x40);event.bytes[3]=fd_dlc;wire_put_u32(event.bytes+4,fd_id);
+            event.bytes[8]=i;event.bytes[9]=count;event.bytes[10]=fd_len;event.bytes[11]=fd_channel;memcpy(event.bytes+12,fd_data+i*4,(fd_len>i*4?((fd_len-i*4)>4?4:fd_len-i*4):0));wire_put_u32(event.bytes+16,fd_token);publish_local_and_ble(&event);
+        }
+        count_tx(success,errors);
+        /* A completion is terminal for the reassembled FD command.  Clear
+         * this before the next owner-loop iteration so a direct completion
+         * (and the host test harness) cannot accidentally classify a later
+         * classic result as FD. */
+        fd_tx_active=false;
+        return;
+    }
     packet->bytes[1] = success ? 2 : 3;
     count_tx(success,errors);
-    packet->bytes[2]&=3; // Preserve EXT/RTR; never retain stale outcome flags.
+    if(!success){
+        tx_result_channel = packet->bytes[2] & 0x60;
+        tx_result_channel_pending = true;
+    }
+    packet->bytes[2] &= 0x03; // Rebuild flags without stale outcome bits.
+    if(success && tx_result_channel_pending){
+        packet->bytes[2] |= tx_result_channel;
+        tx_result_channel_pending = false;
+    }
+    else if(!success) packet->bytes[2] |= tx_result_channel;
     if(!success){
         if(errors==POLL_ERR_ARB)packet->bytes[2]|=0x80; // contention only; hidden by monitor UI
         else packet->bytes[2]|=(errors&(POLL_ERR_ACK|POLL_ERR_BIT|POLL_ERR_FORM|POLL_ERR_STUFF|POLL_ERR_DRIVER))<<1;
@@ -190,7 +239,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_timer_create(&timer_args,&poll_timer));
     bool timer_running=false;
     feedback_poll_t polls={0};uint32_t active_query=0;int64_t last_poll_report=esp_timer_get_time();
-    rx_queue = xQueueCreate(64, sizeof(rx_message_t));
+    rx_queue = xQueueCreate(32, sizeof(rx_message_t));
     tx_done_queue = xQueueCreate(1, sizeof(tx_result_t));
     command_queue = xQueueCreate(16, sizeof(bridge_packet_t));
     query_command_queue = xQueueCreate(16, sizeof(bridge_packet_t));
@@ -198,20 +247,33 @@ void app_main(void)
     ble_bridge_init(command_queue, query_command_queue);
     uart_bridge_init();
     device_settings_init();
-    twai_node_handle_t node;
+    twai_node_handle_t nodes[CAN_NODE_COUNT];
     twai_onchip_node_config_t config = {
-        .io_cfg = {.tx = CAN_TX_GPIO, .rx = CAN_RX_GPIO,
+        .io_cfg = {.tx =
+#if CONFIG_IDF_TARGET_ESP32C5
+                   BOARD_CAN1_TX, .rx = BOARD_CAN1_RX,
+#else
+                   CAN_TX_GPIO, .rx = CAN_RX_GPIO,
+#endif
                    .quanta_clk_out = GPIO_NUM_NC, .bus_off_indicator = GPIO_NUM_NC},
         .clk_src = CAN_CLOCK_SOURCE,
         // Use hardware single-shot on all targets; poll_result bounds retries in software.
-        .bit_timing.bitrate = CAN_BITRATE, .fail_retry_cnt = 0, .tx_queue_depth = 1,
+        .bit_timing.bitrate = CAN_BITRATE,
+#if CONFIG_IDF_TARGET_ESP32C5
+        .data_timing = {.bitrate = 2000000, .sp_permill = 750, .ssp_permill = 800},
+#endif
+        .fail_retry_cnt = 0, .tx_queue_depth = 1,
     };
-    ESP_ERROR_CHECK(twai_new_node_onchip(&config, &node));
+    ESP_ERROR_CHECK(twai_new_node_onchip(&config, &nodes[0]));
+#if CONFIG_IDF_TARGET_ESP32C5
+    config.io_cfg.tx=BOARD_CAN2_TX;config.io_cfg.rx=BOARD_CAN2_RX;
+    ESP_ERROR_CHECK(twai_new_node_onchip(&config, &nodes[1]));
+#endif
     twai_event_callbacks_t callbacks = {.on_rx_done = on_rx, .on_tx_done = on_tx, .on_error = on_error};
-    ESP_ERROR_CHECK(twai_node_register_event_callbacks(node, &callbacks, NULL));
+    for(unsigned i=0;i<CAN_NODE_COUNT;i++)ESP_ERROR_CHECK(twai_node_register_event_callbacks(nodes[i], &callbacks, (void *)(uintptr_t)(i+1)));
     ESP_ERROR_CHECK(xTaskCreate(rx_task, "can_rx", 4096, NULL, 5, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     can_load_reset(&bus_load, CAN_BITRATE, esp_timer_get_time());
-    ESP_ERROR_CHECK(twai_node_enable(node));
+    for(unsigned i=0;i<CAN_NODE_COUNT;i++)ESP_ERROR_CHECK(twai_node_enable(nodes[i]));
     board_ui_start();
     // app_main starts at priority 1. CAN completion/query work must run ahead
     // of TLS (3), notification delivery (4) and RX forwarding (5); the owner
@@ -283,13 +345,13 @@ void app_main(void)
             else ble_bridge_set_motor_busy(false);
         }
         twai_node_status_t status;
-        ESP_ERROR_CHECK(twai_node_get_info(node, &status, NULL));
+        ESP_ERROR_CHECK(twai_node_get_info(nodes[0], &status, NULL));
         if (status.state == TWAI_ERROR_BUS_OFF) {
             poll_bus_off(&polls);
             if (pulse) ending = 4;
             if (!recovering) {
                 ESP_LOGW(TAG, "Bus-off: starting recovery");
-                ESP_ERROR_CHECK(twai_node_recover(node));
+                ESP_ERROR_CHECK(twai_node_recover(nodes[0]));
                 recovering = true;
             }
         } else if (recovering) {
@@ -309,7 +371,7 @@ void app_main(void)
         }
         if (!pending) {
             bridge_packet_t command;
-            bool have_frame = false;active_dual=false;
+            bool have_frame = false;active_dual=false;fd_tx_active=false;
             bool waiting_dual_retry=dual_retry.waiting;
             bool retry_dual=dual_can_retry_take(&dual_retry,(uint32_t)now,!recovering&&!pulse&&network_dual_mode()&&dual_link_connected(),dual_link_generation());
             if(waiting_dual_retry&&!retry_dual)dual_link_can_tx_failed();
@@ -339,7 +401,8 @@ void app_main(void)
                     poll_clear(&polls,1);
                     uint32_t requested = wire_u32(command.bytes + 4);
                     demo = false;
-                    esp_err_t err = recovering ? ESP_ERR_INVALID_STATE : set_bitrate(node, requested);
+                    unsigned requested_channel = ((command.bytes[2] >> 5) & 1u);
+                    esp_err_t err = recovering ? ESP_ERR_INVALID_STATE : set_bitrate(nodes[requested_channel < CAN_NODE_COUNT ? requested_channel : 0], requested);
                     if (err == ESP_OK) {
                         bitrate = requested;
                         can_load_reset(&bus_load, bitrate, esp_timer_get_time());
@@ -359,6 +422,10 @@ void app_main(void)
                     pulse_deadline = now + 500;
                     next_pulse = now;
                     publish_pulse(1, &pulse_command, 0, 0);
+                } else if(command.bytes[1]==0x1e) {
+                    if(command.bytes[8]==0){ fd_count=command.bytes[9];fd_index=0;fd_len=command.bytes[10];fd_dlc=command.bytes[3];fd_flags=command.bytes[2];fd_channel=command.bytes[11];fd_id=wire_u32(command.bytes+4);fd_token=wire_u32(command.bytes+16);memset(fd_data,0,sizeof(fd_data)); }
+                    if(command.bytes[8]==fd_index && command.bytes[9]==fd_count && command.bytes[10]==fd_len){ unsigned off=fd_index*4; if(off<64)memcpy(fd_data+off,command.bytes+12,(fd_len-off)>4?4:fd_len-off);fd_index++; }
+                    if(fd_index==fd_count){ active=command;active.bytes[1]=0x10;active.bytes[2]=fd_flags;active.bytes[3]=fd_dlc;wire_put_u32(active.bytes+4,fd_id);wire_put_u32(active.bytes+16,fd_token);fd_tx_active=true;have_frame=true; }
                 } else { active = command; have_frame = true; }
             } else if (!pulse && demo && now >= next_demo && !recovering) {
                 active = (bridge_packet_t){.bytes = {1, 0x10, 0, 8}};
@@ -381,11 +448,17 @@ void app_main(void)
                 have_frame=false;dual_retry.waiting=false;dual_link_can_tx_failed();
             }
             if (have_frame) {
+                twai_node_handle_t node=nodes[((active.bytes[2]>>5)&1u) < CAN_NODE_COUNT ? ((active.bytes[2]>>5)&1u) : 0];
                 frame = (twai_frame_t){
                     .header = {.id = wire_u32(active.bytes + 4), .dlc = active.bytes[3],
-                               .ide = !!(active.bytes[2] & 1), .rtr = !!(active.bytes[2] & 2)},
-                    .buffer = active.bytes + 8, .buffer_len = active.bytes[3],
+                               .ide = !!(active.bytes[2] & 1), .rtr = !!(active.bytes[2] & 2),
+                               .fdf = !!(active.bytes[2] & 4)},
+                    .buffer = (active.bytes[2]&4) ? fd_data : active.bytes + 8,
+                    .buffer_len = (active.bytes[2]&4) ? fd_len : active.bytes[3],
                 };
+#if CONFIG_IDF_TARGET_ESP32C5
+                frame.header.brs=!!(active.bytes[2]&8);frame.header.esi=!!(active.bytes[2]&16);
+#endif
                 atomic_store(&active_tx_errors,0);
                 atomic_store(&inflight_frame_bits,
                              can_load_frame_bits(frame.header.ide, frame.header.rtr, frame.header.dlc));
@@ -410,6 +483,9 @@ void app_main(void)
             }
         }
         if (now >= next_status) {
+            bridge_packet_t identity;
+            device_info_packet(&identity,esp_app_get_description()->version);
+            ble_bridge_publish(&identity);
             bridge_packet_t packet = {.bytes = {1, 4, status.state, demo}};
             wire_put_u32(packet.bytes + 4, atomic_load(&rx_count));
             wire_put_u32(packet.bytes + 8, tx_count);
