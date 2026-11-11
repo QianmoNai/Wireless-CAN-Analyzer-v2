@@ -68,10 +68,14 @@ window.uartMode=false;
   for(const [id,block] of rendered)if(!next.has(id))block.node.remove();
   rendered=next;log.scrollTop=log.scrollHeight;
  }
+ function modeHint(){
+  $('uartModeHint').textContent=window.uartMode?`UART 已启用 · ${window.deviceUartWiring||'接线未确认，请核对设备信息'} · ${baud} baud，8N1。波特率在设备屏幕设置，须与外部单片机一致。`:'当前为 CAN。请在设备屏幕「设置 → 数据选择」选择 UART；两种数据互斥。';
+ }
+ window.uartIdentityChanged=()=>{if(reported)modeHint();};
  function mode(enabled){const previous=window.uartMode;window.uartMode=enabled;
   document.querySelector('[data-tab="live"]').hidden=enabled;document.querySelector('[data-tab="motor"]').hidden=enabled;
   if(previous!==enabled){stop('数据类型已改变，已停止后续发送');lastSequence=null;resetWatchedFeedback();if(window.uartWaveformReset)window.uartWaveformReset();if(enabled)showTab('uart');else if(!panel.hidden)showTab('motor');}
-  $('uartModeHint').textContent=enabled?`UART 已启用 · TX=GPIO43，RX=GPIO44 · ${baud} baud，8N1。波特率在设备屏幕设置，须与外部单片机一致。`:'当前为 CAN。请在设备屏幕「设置 → 数据选择」选择 UART；两种数据互斥。';
+  modeHint();
   document.body.classList.toggle('uart-mode',enabled);
   document.querySelector('.hero .overline').textContent=enabled?'WIRELESS UART MONITOR':'WIRELESS CAN MONITOR';
   watchSettings();

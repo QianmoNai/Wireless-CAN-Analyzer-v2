@@ -7,6 +7,9 @@ from . import __version__
 
 def run(app, window, output):
     checks = {}
+    # Schema v2 reports the C5 dual-controller / TJA1051T/3 CAN-FD
+    # capability used by the offline acceptance data.
+    identity=bytes([1,28,2,3,2,0,2,2,2,0,0,1,3,7,1,3,0xe8,3,0x88,0x13]).hex()
     finished = False
     def js(source, callback=lambda _:None):
         window.views[1].page().runJavaScript(source, callback)
@@ -24,10 +27,11 @@ def run(app, window, output):
         frame[1]=1
         source="""
         commitWatch({profile:'c620',name:'底盘电机 · 演示',id:1,feedbackId:513});
-        onNative('state',{value:'ready',name:'ESP32-CAN · 模拟设备',message:'离线界面测试 · 模拟数据'});
-        onNative('packets',{items:[CONFIG,FRAME],dropped:0});publishDashboard();
+        onNative('state',{value:'ready',name:'ESP32-C5 · v2 模拟设备',message:'离线界面测试 · 模拟数据'});
+        onNative('packets',{items:[CONFIG,FRAME,IDENTITY],dropped:0});publishDashboard();
+        setInterval(()=>onNative('packets',{items:[IDENTITY],dropped:0}),1000);
         JSON.stringify({cards:document.querySelectorAll('#desktopMotors button').length,bridge:!!window.CanAndroid,version:window.CAN_SCOPE_VERSION,versionLabel:document.querySelector('.desktop-title').textContent,send:!!document.getElementById('sendOnce')});
-        """.replace('CONFIG',json.dumps(packet(5,b=0xc9,x=1000000,z=1000).hex())).replace('FRAME',json.dumps(frame.hex()))
+        """.replace('CONFIG',json.dumps(packet(5,b=0xc9,x=1000000,z=1000).hex())).replace('FRAME',json.dumps(frame.hex())).replace('IDENTITY',json.dumps(identity))
         def done(value):
             checks['overview'] = json.loads(value or '{}')
             QTimer.singleShot(600, detail)
@@ -42,6 +46,7 @@ def run(app, window, output):
         onNative('detailSupport',{supported:true,maxHz:1000,channel:'模拟设备'});
         onNative('telemetryMode',{mode:2,hz:100});
         for(let n=0;n<50;n++){let a=parsePacket(SAMPLE);put32(a,16,1000+n*10);a[8]=Math.floor(16+n/3);onNative('motorSample',{key:JSON.stringify(watchedMotors[0].config),hex:hexOf(a),age:0});}
+        detailTogglePause();
         document.getElementById('detailPlots').scrollIntoView();
         const sample=$('detailSampleHz').closest('.panel'),boxes=[sample.querySelector('.query-frequency'),$('detailSampleSave'),$('detailCanRate').parentElement,$('detailAppRate').parentElement].map(e=>e.getBoundingClientRect());
         JSON.stringify({detail:!!detailMotor,ready:detailReady,samples:detailSamples.length,connectionHidden:!$('connectionMode').getClientRects().length,toolsHidden:!document.querySelector('.desktop-bar').getClientRects().length,sampleCompact:sample.getBoundingClientRect().height<180&&boxes.every((r,i)=>r.width>0&&(!i||boxes[i-1].right<=r.left))});
@@ -77,9 +82,17 @@ def run(app, window, output):
         js("showTab('live');document.getElementById('sendOnce').scrollIntoView();JSON.stringify({visible:!document.getElementById('view-live').hidden,send:document.getElementById('sendOnce').textContent})",done)
     def settings():
         capture('-live')
-        js("showTab('settings');document.getElementById('view-settings').scrollIntoView();true",lambda _:QTimer.singleShot(600,uart))
-    def uart():
+        js("showTab('settings');document.getElementById('view-settings').scrollIntoView();JSON.stringify({identity:$('deviceIdentity').textContent,port:$('deviceCanPort').textContent,compatibility:$('deviceCompatibility').textContent})", settings_checked)
+    def settings_checked(value):
+        checks['identity']=json.loads(value or '{}')
+        QTimer.singleShot(600,wifi)
+    def wifi():
         capture('-settings')
+        code="""onNative('wifiScan',{rows:[['4c61622d3547',-42,3,36],['4c61622d3247',-58,3,6]]});
+        $('wifiNetworks').selectedIndex=1;wifiSelect();$('wifiState').scrollIntoView();JSON.stringify({networks:$('wifiNetworks').textContent})"""
+        js(code,lambda value:(checks.update(wifi=json.loads(value or '{}')),QTimer.singleShot(600,uart)))
+    def uart():
+        capture('-wifi')
         code = """
         onNative('packets',{items:[STATUS,RX],dropped:0});
         document.getElementById('view-uart').scrollIntoView();
@@ -91,7 +104,7 @@ def run(app, window, output):
         code = """
         JSON.stringify({visible:!$('view-uart').hidden,canHidden:$('view-live').hidden,
          motorsHidden:document.querySelector('[data-tab="motor"]').hidden,
-         binary:$('uartLog').textContent,sendEnabled:!$('uartSend').disabled,
+         wiring:$('uartModeHint').textContent,binary:$('uartLog').textContent,sendEnabled:!$('uartSend').disabled,
          bitrateDisabled:$('saveBitrate').disabled,csvDisabled:$('desktopCsv').disabled});
         """
         def done(value):
@@ -161,6 +174,10 @@ def run(app, window, output):
         ok=ok and checks.get('native_fullscreen') and checks.get('fullscreen_state_restored')
         uart=checks.get('uart',{})
         ok=ok and all(uart.get(k) for k in ('visible','canHidden','motorsHidden','sendEnabled','bitrateDisabled','csvDisabled')) and uart.get('binary')=='00 FF 41 E4 B8 AD' and '中' in checks.get('uart_text','') and all(checks.get('uart_restored',{}).get(k) for k in ('can','motorsVisible'))
+        info=checks.get('identity',{})
+        ok=ok and 'ESP32-C5' in info.get('identity','') and '2.0.0' in info.get('identity','') and 'CAN2 · CN5' in info.get('port','') and 'v2 C5' in info.get('compatibility','')
+        ok=ok and '5 GHz · CH 36' in checks.get('wifi',{}).get('networks','')
+        ok=ok and 'TX=GPIO11，RX=GPIO12' in uart.get('wiring','')
         usb=checks.get('usb',{})
         ok=ok and usb.get('mode')=='usb' and usb.get('badge')=='USB直连' and usb.get('manualHidden') and usb.get('port')
         chooser=checks.get('usb_chooser',{})

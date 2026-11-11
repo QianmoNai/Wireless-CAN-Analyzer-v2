@@ -1,0 +1,62 @@
+// Exercise the production shared UI on phone + Linux/Windows desktop layout.
+const assert=require('node:assert/strict');
+const {resolve}=require('node:path');
+const {chromium}=require('playwright');
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,args:['--no-sandbox']});
+ try{
+  for(const desktop of [false,true]){
+   const page=await browser.newPage({viewport:desktop?{width:1320,height:920}:{width:412,height:915}}),errors=[];
+   page.on('pageerror',e=>errors.push(String(e)));
+   await page.route('https://app.local/**',r=>r.fulfill({path:resolve(__dirname,'../android/app/src/main/assets',new URL(r.request().url()).pathname.slice(1))}));
+   await page.addInitScript(()=>{window.CanAndroid={networkState(){},dashboard(){},setMonitorVisible(){},leaveDetail(){}};window.CAN_SCOPE_VERSION='2.0.0';});
+   await page.goto('https://app.local/index.html');
+   if(desktop)await page.addScriptTag({path:resolve(__dirname,'../desktop/can_scope/desktop.js')});
+   await page.evaluate(()=>{onNative('state',{value:'ready'});showTab('settings');});
+   assert((await page.locator('#deviceCompatibility').innerText()).includes('身份未知'));
+   const identity=[1,28,2,3,2,0,1,2,2,0,0,1,3,7,1,3,0xe8,3,0x88,0x13];
+   const send=async bytes=>page.evaluate(a=>processPacket(hexOf(new Uint8Array(a))),bytes);
+   // UART status can precede the optional identity on any transport.
+   await page.evaluate(()=>{const a=new Uint8Array(20);a.set([1,21,1,0]);put32(a,4,115200);processPacket(hexOf(a));showTab('settings');});
+   assert(!(await page.locator('#uartModeHint').innerText()).includes('GPIO43'));
+   await send(identity);
+   assert((await page.locator('#uartModeHint').innerText()).includes('TX=GPIO11，RX=GPIO12'));
+   assert((await page.locator('#deviceIdentity').innerText()).includes('ESP32-C5 · 硬件配置 v2.0 · 固件 2.0.0 · 协议 v1'));
+   assert((await page.locator('#deviceCanPort').innerText()).includes('CAN1 · CN6'));
+   assert((await page.locator('#deviceCompatibility').innerText()).includes('已识别 v2 C5'));
+   assert((await page.locator('#deviceRadio').innerText()).includes('2.4 / 5 GHz'));
+   assert((await page.locator('#deviceWiring').innerText()).includes('TX GPIO11 / RX GPIO12'));
+   assert.equal(await page.locator('#firmwareUpgrade input,#firmwareUpgrade button').count(),0);
+   assert((await page.locator('#firmwareUpgrade').innerText()).includes('禁止使用 v1'));
+   identity[6]=2;await send(identity);
+   assert((await page.locator('#deviceIdentitySummary').innerText()).includes('CAN2 · CN5'));
+   // Invalid schema, reserved bytes and impossible port never overwrite identity.
+   for(const [index,value] of [[2,1],[15,0],[6,3],[7,0]]){const bad=[...identity];bad[index]=value;await send(bad);assert((await page.locator('#deviceCanPort').innerText()).includes('CAN2 · CN5'));}
+   // Future / mismatched firmware is explicit, never silently labelled v2 ready.
+   identity[11]=2;await send(identity);assert((await page.locator('#deviceCompatibility').innerText()).includes('协议版本不兼容'));
+   identity[11]=1;identity[8]=1;await send(identity);assert((await page.locator('#deviceCompatibility').innerText()).includes('不匹配'));
+   Object.assign(identity,{3:2,4:1,6:1,7:1,8:2,12:1});await send(identity);
+   assert((await page.locator('#deviceCompatibility').innerText()).includes('旧目标兼容模式'));
+   assert((await page.locator('#uartModeHint').innerText()).includes('TX=GPIO43，RX=GPIO44'));
+   assert((await page.locator('#deviceRadio').innerText()).includes('STA：2.4 GHz'));
+   assert(!(await page.locator('#deviceWiring').innerText()).includes('GPIO3/4'));
+   await page.evaluate(()=>onNative('wifiScan',{rows:[['4c6162',-42,3,36],['4c6162',-58,3,6],['4f6c64',-60,0],['556e6b6e6f776e',-65,3,255]]}));
+   const options=await page.locator('#wifiNetworks option').allTextContents();
+   assert(options[1].includes('5 GHz · CH 36')&&options[2].includes('2.4 GHz · CH 6'));
+   assert(!options[3].includes('GHz')&&!options[4].includes('GHz'));
+   await page.waitForTimeout(4100);assert((await page.locator('#deviceCompatibility').innerText()).includes('已超时'));
+   assert((await page.locator('#deviceIdentitySummary').innerText()).includes('端口未知'));
+   assert(!await page.evaluate(()=>!!window.deviceUartWiring));
+   await send(identity);await page.evaluate(()=>onNative('state',{value:'idle'}));
+   await send(identity); // A delayed batch from a closed connection stays unknown.
+   assert(!(await page.locator('#deviceIdentity').innerText()).includes('ESP32-S3'));
+   assert((await page.locator('#deviceCanPort').innerText()).includes('端口未知'));
+   // Old devices need no new command or packet to retain capability-based UI.
+   await page.evaluate(()=>{onNative('state',{value:'ready'});const a=new Uint8Array(20);a.set([1,5,0,255]);put32(a,4,500000);processPacket(hexOf(a));});
+   assert(await page.locator('#saveBitrate').isEnabled());
+   assert((await page.locator('#deviceCompatibility').innerText()).includes('身份未知'));
+   assert.deepEqual(errors,[]);await page.close();
+  }
+  console.log('Device identity UI: C5 CAN1/CAN2, versions, compatibility, legacy/malformed/expiry/disconnect, dual-band scan labels PASS');
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

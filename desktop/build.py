@@ -22,9 +22,10 @@ if sys.platform == 'linux':
     for helper in output.rglob('QtWebEngineProcess'):
         helper.chmod(0o755)
 shutil.copy(ROOT.parent/'LICENSE', output/'LICENSE')
-(output/'README.md').write_text((ROOT/'README.md').read_text('utf-8').replace('../docs/UART.md','UART.md').replace('../docs/USB.md','USB.md'), encoding='utf-8')
+(output/'README.md').write_text((ROOT/'README.md').read_text('utf-8').replace('../docs/UART.md','UART.md').replace('../docs/USB.md','USB.md').replace('../docs/V2_HOSTS.md','V2_HOSTS.md'), encoding='utf-8')
 shutil.copy(ROOT.parent/'docs/UART.md', output/'UART.md')
 shutil.copy(ROOT.parent/'docs/USB.md', output/'USB.md')
+shutil.copy(ROOT.parent/'docs/V2_HOSTS.md', output/'V2_HOSTS.md')
 # Archive preserves execute bits even on filesystems that ignore chmod.
 if sys.platform == 'linux':
     archive = ROOT/f'dist/CAN-Scope-Desktop-{__version__}-Linux-x64.tar.gz'

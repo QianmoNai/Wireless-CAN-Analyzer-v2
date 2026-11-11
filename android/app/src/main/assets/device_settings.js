@@ -1,5 +1,5 @@
 'use strict';
-window.devicePollingSupported=false;window.bridgeBitrate=0;window.nameSaving=false;window.deviceSettingsBusy=false;
+window.deviceUartWiring='';window.devicePollingSupported=false;window.bridgeBitrate=0;window.nameSaving=false;window.deviceSettingsBusy=false;
 let capabilities=0,currentBleName='',settingsRequest=null,nameEdited=false,settingsToken=1;
 function watchSettings(){window.deviceSettingsBusy=!!settingsRequest;window.nameSaving=!!settingsRequest&&settingsRequest.kind==='name';$('saveBleName').disabled=!connected||!(capabilities&4)||!!settingsRequest;$('saveBitrate').disabled=!!window.uartMode||!connected||!(capabilities&1)||!!settingsRequest;$('busBitrate').disabled=!!window.uartMode||!!settingsRequest}
 function finishSettings(message){if(!settingsRequest)return;const kind=settingsRequest.kind;clearTimeout(settingsRequest.timer);settingsRequest=null;$(kind==='name'?'bleNameResult':'rateResult').textContent=message;watchSettings()}
@@ -15,6 +15,7 @@ function saveBitrate(){try{if(window.uartMode)throw Error('请先在设备屏幕
  const a=new Uint8Array(20);a[0]=1;a[1]=0x12;put32(a,4,rate);const seq=settingsToken++;put32(a,16,seq);startSettings('rate',{seq,rate},a);
  }catch(e){$('rateResult').textContent=e.message}}
 function devicePacket(a){
+ if(a[1]===28){receiveDeviceIdentity(a);return;}
  if(a[1]===5){const reportedRate=u32(a,4);if(bridgeBitrate&&bridgeBitrate!==reportedRate){clearDeviceLoad();clearDeviceRates();}bridgeBitrate=reportedRate;capabilities=a[3];window.cleanTxCounters=!!(capabilities&32);renderFailureCount();window.devicePollingSupported=!!(capabilities&8);$('bitrateValue').textContent=bridgeBitrate/1000;$('settingsBitrate').textContent=bridgeBitrate/1000+' kbit/s';$('rateCurrent').textContent='当前速率：'+bridgeBitrate/1000+' kbit/s';
   if(!(capabilities&4))$('bleNameResult').textContent='当前 ESP32 固件需更新后才能永久保存蓝牙名称';
   if(settingsRequest&&settingsRequest.kind==='rate'&&u32(a,16)===settingsRequest.seq)finishSettings(a[2]===0?'波特率已应用':'修改失败，请检查设备状态');watchSettings();return;
@@ -28,6 +29,35 @@ function devicePacket(a){
 }
 function deviceConnection(){
  if(settingsRequest)finishSettings('连接变化，设置结果未知；重连后确认');
+ resetDeviceIdentity();
  window.devicePollingSupported=false;bridgeBitrate=0;capabilities=0;currentBleName='';nameEdited=false;$('bleNameInput').value='';$('bleNameCurrent').textContent='连接后读取设备名称';$('bitrateValue').textContent='—';$('settingsBitrate').textContent='等待报告';$('rateCurrent').textContent='等待设备报告';watchSettings();
 }
 watchSettings();
+
+// Optional type28 control telemetry is shared by Android and both desktop OSes.
+let identityTimer=null;
+function resetDeviceIdentity(message){
+ clearTimeout(identityTimer);identityTimer=null;window.deviceUartWiring='';if(window.uartIdentityChanged)uartIdentityChanged();
+ $('deviceIdentity').textContent=connected?'等待设备身份报告；旧固件可能不支持':'连接后读取芯片、硬件配置与固件版本';
+ $('deviceCompatibility').textContent=message||'身份未知；旧固件仍可使用已报告的 v1 协议功能。';
+ $('deviceCanPort').textContent='本地 CAN 端口未知；不按设备名称推断硬件。';
+ $('deviceIdentitySummary').textContent='设备身份待报告 · 本地 CAN 端口未知';
+ $('deviceRadio').textContent='C5 支持 BLE 与 2.4 / 5 GHz Wi-Fi；实际能力以设备报告为准。';
+ $('deviceWiring').textContent='请先确认硬件：v2 C5 的 CAN1 为 GPIO3/4（CN6），CAN2 为 GPIO6/7（CN5）；H1 UART1 为 TX11 / RX12。';
+}
+function receiveDeviceIdentity(a){
+ if(!connected||a.length!==20||a[0]!==1||![1,2].includes(a[2])||a[2]===1&&a.slice(14).some(x=>x)||a[2]===2&&(a[14]>1||(a[15]&~3)||a[16]!==0xe8||a[17]!==3||a[18]!==0x88||a[19]!==0x13)||!a[6]||a[6]>a[7]||a[7]>2||(a[12]&~3)||(a[13]&~7))return;
+ const chip=({1:'ESP32',2:'ESP32-S3',3:'ESP32-C5'})[a[3]]||'未知芯片 '+a[3],hardware=a[4]+'.'+a[5],firmware=a[8]+'.'+a[9]+'.'+a[10];
+ window.deviceUartWiring=a[3]===3?'H1 · TX=GPIO11，RX=GPIO12':a[3]===2?'TX=GPIO43，RX=GPIO44':'';if(window.uartIdentityChanged)uartIdentityChanged();
+ const c5=a[3]===3,port='CAN'+a[6]+(c5?(a[6]===1?' · CN6':' · CN5'):'');
+ $('deviceIdentity').textContent=chip+' · 硬件配置 v'+hardware+' · 固件 '+firmware+' · 协议 v'+a[11];
+ $('deviceIdentitySummary').textContent=chip+' · HW '+hardware+' · FW '+firmware+' · '+port;
+ const fd=a[2]>=2&&a[14]===1,channels=a[2]>=2?(a[15]&3):a[7]>=2;
+ $('deviceCompatibility').textContent=(a[11]!==1?'协议版本不兼容，请核对配套固件。':c5&&a[4]===2&&a[8]===2?'已识别 v2 C5 · v1 通信协议兼容':c5?'C5 的硬件或固件主版本与本客户端不匹配，请核对版本。':a[3]===1||a[3]===2?'旧目标兼容模式 · 请使用对应芯片的固件，不能使用 C5 镜像。':'未知硬件；仅按已报告的 v1 协议能力使用，升级前确认目标.')+' · '+(channels?'双路 CAN':'单路 CAN')+' · '+(fd?'支持 CAN FD':'此硬件不支持 CAN FD');
+ const arb=(a[16]|a[17]<<8)*1000,data=(a[18]|a[19]<<8)*1000;
+ $('deviceCanPort').textContent='当前本地端口：'+port+' · 板上 '+a[7]+' 路，支持两路同时监控；'+(fd?'CAN FD，仲裁段上限 '+(arb/1000)+' kbit/s，数据段上限 '+(data/1000000)+' Mbit/s':'经典 CAN')+(c5?'；每路可独立配置':'');
+ const bands=a[12]===3?'2.4 / 5 GHz':a[12]===1?'2.4 GHz':a[12]===2?'5 GHz':'未报告';
+ $('deviceRadio').textContent='Wi-Fi STA：'+bands+' · '+((a[13]&1)?'BLE 低功耗蓝牙':'BLE 未报告')+' · ESP-NOW 固定 2.4 GHz';
+ $('deviceWiring').textContent=c5?'CAN1：TX GPIO3 / RX GPIO4 → CN6；CAN2：TX GPIO6 / RX GPIO7 → CN5。H1 UART1：TX GPIO11 / RX GPIO12，3.3 V TTL。屏幕、拨轮与 LED 由设备固件管理。':a[3]===2?'v1 S3：CAN TX GPIO4 / RX GPIO5；UART1 TX GPIO43 / RX GPIO44。按实际板型核对收发器与供电。':a[3]===1?'旧 ESP32 配置：CAN TX GPIO21 / RX GPIO22；无原生 USB / UART1 桥。':'未知硬件，请核对设备文档。';
+ clearTimeout(identityTimer);identityTimer=setTimeout(()=>resetDeviceIdentity('设备身份报告已超时，请重连确认；不使用旧端口信息。'),4000);
+}

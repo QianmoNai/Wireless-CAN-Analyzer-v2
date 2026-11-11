@@ -30,9 +30,12 @@ public class TelemetryInboxTest{
   check(q.pending(true,true)&&!q.pending(false,true));
   check(q.drain(128,true,true).get(0).data[8]==61);q.clear();
   check(q.offer(packet(5,62),12,402));q.clear();check(q.drain(128,true,true).isEmpty());
-  for(int type:new int[]{4,5,12,13,14,16})check(!TelemetryInbox.ordinary(packet(type,0)));
+  for(int type:new int[]{4,5,12,13,14,16,28})check(!TelemetryInbox.ordinary(packet(type,0)));
   check(q.offer(packet(13,20),8,300));for(int i=0;i<100;i++)check(q.offer(packet(1,i),8,301+i));
   check(q.drain(1,false).get(0).data[1]==13);q.clear();
+  check(q.offer(packet(28,2),9,500));q.discardData();
+  List<TelemetryInbox.Frame> identity=q.drain(1,false,true);
+  check(identity.size()==1&&identity.get(0).data[1]==28&&identity.get(0).data[8]==2);
   TelemetryInbox concurrent=new TelemetryInbox(512,64);
   Thread writer=new Thread(()->{for(int i=0;i<20000;i++)check(concurrent.offer(packet(1,i),9,i));});writer.start();
   int received=0;while(writer.isAlive()||concurrent.pending(true))received+=concurrent.drain(128,true).size();writer.join();
