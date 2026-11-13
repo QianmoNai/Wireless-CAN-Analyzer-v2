@@ -14,6 +14,15 @@
 #include "freertos/task.h"
 #include "esp_timer.h"
 #include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5
+// Host USB unit tests link this worker without the full BLE bridge. Firmware
+// supplies the strong implementation from ble_bridge.c.
+__attribute__((weak)) int ble_bridge_pairing_command(const uint8_t p[20],bridge_packet_t *reply){(void)p;(void)reply;return 0x13;}
+__attribute__((weak)) int network_config_write_usb(const uint8_t p[20]){(void)p;return 0x13;}
+__attribute__((weak)) void network_usb_status(uint8_t out[20],uint32_t token){memset(out,0,20);out[0]=1;out[1]=23;usb_put32(out+16,token);}
+#endif
 
 typedef struct {uint32_t session;bridge_packet_t packet;} queued_t;
 static QueueHandle_t raw_out,control_out;
@@ -27,6 +36,15 @@ static void input_ready(usj_select_notif_t event,int *task_woken){
 static atomic_uint session_id,last_ping;
 static usb_decoder_t decoder;
 static uint32_t millis(void){return (uint32_t)(esp_timer_get_time()/1000);}
+static bool network_usb_packet_like(const uint8_t p[20]){
+ if(p[0]==1&&p[1]==0){for(unsigned i=2;i<20;i++)if(p[i])return false;return true;}
+ if(p[0]==2&&p[1]==0)return true;
+ if(p[0]==3&&p[2]<=32&&p[3]<=64&&p[1]&&p[2]+p[3]<=64){for(unsigned i=4+p[2]+p[3];i<20;i++)if(p[i])return false;return true;}
+ if(p[0]==4&&p[1]&&p[3]<=16){for(unsigned i=4+p[3];i<20;i++)if(p[i])return false;return true;}
+ if(p[0]==5&&p[1])return true;
+ if(p[0]==6&&p[1]==0)return true;
+ return p[0]==7&&p[1]==0&&p[2]<12;
+}
 bool usb_link_connected(void){return network_usb_mode()&&atomic_load(&session_id)&&
     (uint32_t)(millis()-atomic_load(&last_ping))<4000&&usb_serial_jtag_is_connected();}
 static void discard_queue(QueueHandle_t queue,bool failed){
@@ -59,6 +77,10 @@ static bool send_packet(uint32_t session,const uint8_t payload[20]){
     return usb_serial_jtag_write_bytes(frame,sizeof(frame),pdMS_TO_TICKS(20))==sizeof(frame);
 }
 static bool incoming(uint32_t session,uint8_t p[20]){
+    if(network_usb_mode()&&network_usb_packet_like(p)){
+        int status=network_config_write_usb(p);uint8_t ack[20]={1,18,(uint8_t)status,p[0]};usb_put32(ack+4,session);if(!send_packet(session,ack))return false;
+        uint8_t state[20];network_usb_status(state,session);return send_packet(session,state);
+    }
     if(!session||p[0]!=1)return true;
     if(p[1]==CAN_MONITOR_USB_QUERY){
         // A physical read never claims a data session or changes mode. An
@@ -88,7 +110,14 @@ static bool incoming(uint32_t session,uint8_t p[20]){
         network_display(&state,ip,&pin);
         uint8_t reply[20]={1,24,pin<=999999,state};
         wire_put_u32(reply+4,pin);memcpy(reply+16,p+16,4);
+        unsigned a,b,c,d;if(sscanf(ip,"%u.%u.%u.%u",&a,&b,&c,&d)==4&&a<256&&b<256&&c<256&&d<256){reply[8]=a;reply[9]=b;reply[10]=c;reply[11]=d;}
         return send_packet(session,reply);
+    }
+    if(p[1]==0x1f){
+        if(atomic_load(&session_id)&&session!=atomic_load(&session_id))return true;
+        bridge_packet_t reply;int status=ble_bridge_pairing_command(p,&reply);
+        uint8_t ack[20]={1,18,(uint8_t)status,0x1f};memcpy(ack+4,p+16,4);
+        return send_packet(session,ack)&&(status||send_packet(session,reply.bytes));
     }
     if(p[1]==DUAL_USB_COMMAND){
         if(atomic_load(&session_id)&&session!=atomic_load(&session_id))return true;

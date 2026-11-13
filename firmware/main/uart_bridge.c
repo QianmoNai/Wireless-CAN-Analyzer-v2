@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "board_pins.h"
+#include "board_status_led.h"
 // UART1 uses the board GPIO matrix; console output stays disabled.
 enum { PORT=UART_NUM_1, TX_PIN=BOARD_UART_TX, RX_PIN=BOARD_UART_RX };
 typedef struct { bridge_packet_t packet; uint32_t generation,config; } uart_command_t;
@@ -127,6 +128,7 @@ static bool tx_advance(bool dual,unsigned wait) {
             if(done==ESP_OK){
                 if(tx_offset==tx_size){
                     atomic_fetch_add(&tx_total,tx_size);
+                    board_status_led_activity(BOARD_ACTIVITY_UART);
                     if(tx_app)result(&tx_command,0);
                     tx_size=tx_offset=0;tx_app=false;
                 }
@@ -188,6 +190,7 @@ static void step(void) {
         if(n<=0){ud_add(UD_READ_ERRORS,n<0);if(n<0)wifi_diag_add(WD_UART_READ_ERRORS,1,WD_NOW_SEQUENCE);break;}
         ud_add(UD_READ_BYTES,n);
         atomic_fetch_add(&rx_total,n);
+        board_status_led_activity(BOARD_ACTIVITY_UART);
         wifi_diag_add(WD_UART_RX_BYTES,n,WD_NOW_SEQUENCE);
         if(!connected){ud_add(UD_DISCONNECTED_BYTES,n);count_drop(n,WD_DISCONNECTED_BYTES);continue;}
         if(dual){ud_add(UD_DUAL_BYTES,n);if(!dual_link_uart_rx(data,n))count_drop(n,WD_FIELDS);}

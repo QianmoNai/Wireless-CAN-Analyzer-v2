@@ -4,6 +4,23 @@ final class MonitorCommands {
     static boolean allowed(byte[] data) {
         if(data==null||data.length!=20||data[0]!=1)return false;
         int command=data[1]&255;
+        if(command==0x19){
+            // Existing remote settings only: match firmware's complete validation.
+            java.nio.ByteBuffer b=java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            if(data[6]!=0||data[7]!=0||b.getInt(12)!=0||b.getInt(16)==0)return false;
+            int action=data[2]&255,mask=data[3]&255,network=data[4]&255,kind=data[5]&255,baud=b.getInt(8);
+            if(action==0)return mask==0&&network==0&&kind==0&&baud==0;
+            if(action!=1||mask==0||(mask&~7)!=0||((mask&1)!=0?network>4:network!=0)||((mask&2)!=0?kind>1:kind!=0))return false;
+            if((mask&4)==0)return baud==0;
+            for(int rate:new int[]{9600,19200,38400,57600,115200,230400,460800,921600})if(baud==rate)return true;
+            return false;
+        }
+        if(command==0x1f){
+            int op=data[2]&255;
+            if(op<1||op>4||data[3]!=0)return false;
+            for(int i=4;i<16;i++)if(data[i]!=0)return false;
+            return data[16]!=0||data[17]!=0||data[18]!=0||data[19]!=0;
+        }
         if(command==0x18){
             int n=data[2]&255;if(n<1||n>12||data[3]!=0)return false;
             for(int i=4+n;i<16;i++)if(data[i]!=0)return false;

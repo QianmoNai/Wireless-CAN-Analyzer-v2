@@ -162,7 +162,7 @@ class LanTransport:
             self.writer.write(b'CAN1' + key)
             await self.writer.drain()
             if await asyncio.wait_for(reader.readexactly(4), 5) != b'OK01':
-                raise ValueError('设备拒绝连接，请确认屏幕已切换到 Wi-Fi 模式')
+                raise ValueError('设备拒绝连接，请确认设备已切换到 Wi-Fi 模式')
             self.tasks = [asyncio.create_task(self.read(reader)), asyncio.create_task(self.heartbeat())]
         except BaseException:
             await self.close()

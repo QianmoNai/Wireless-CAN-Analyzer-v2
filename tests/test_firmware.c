@@ -19,7 +19,11 @@ bool uart_bridge_selected(void){return simulated_uart;}
 void uart_bridge_stats(uart_bridge_stats_t *s){memset(s,0,sizeof(*s));}
 void board_ui_start(void) {}
 void board_ui_observe(const bridge_packet_t *packet) { (void)packet; }
-esp_err_t board_io_init(void) {return ESP_OK;}
+#if CONFIG_IDF_TARGET_ESP32C5
+void board_keys_init(void) {}
+void board_status_led_activity(unsigned channel) {(void)channel;}
+void board_status_led_alert(void) {}
+#endif
 esp_err_t board_can_prepare(void) {return ESP_OK;}
 void board_status_led_init(void) {}
 void board_status_led_update(bool connected,uint32_t rx_count,uint32_t tx_count,uint32_t now_ms)
@@ -133,7 +137,7 @@ int esp_timer_start_periodic(esp_timer_handle_t t,uint64_t us){assert(us==250);t
 int esp_timer_stop(esp_timer_handle_t t){timer_active=false;return 0;}
 int twai_new_node_onchip(const twai_onchip_node_config_t*c,twai_node_handle_t*n){
 #if CONFIG_IDF_TARGET_ESP32C5
- if((node_creates++&1)==0)assert(c->io_cfg.tx==3&&c->io_cfg.rx==4);else assert(c->io_cfg.tx==6&&c->io_cfg.rx==7);
+ if((node_creates++&1)==0)assert(c->io_cfg.tx==3&&c->io_cfg.rx==4);else assert(c->io_cfg.tx==9&&c->io_cfg.rx==10);
 #elif CONFIG_IDF_TARGET_ESP32S3
  assert(c->io_cfg.tx==4&&c->io_cfg.rx==5);
 #else

@@ -3,7 +3,7 @@ import asyncio
 from collections import deque
 import json
 import time
-from .protocol import packet, u32, setting_command, can_command, secret, device_settings_command, device_settings_status
+from .protocol import packet, u32, setting_command, can_command, secret, device_settings_command, device_settings_status, ble_pairing_command, ble_pairing_status, wifi_commands
 from .transports import BleTransport, LanTransport, scan_ble, discover
 from .usb_transport import UsbTransport, scan_usb, usb_identity, resolve_usb
 from .polling_status import message as polling_message
@@ -59,6 +59,7 @@ class Channel:
         self.busy = False
         self.current = None
         self.wifi_diagnostics = None
+        self.usb_wifi_waiter = None
 
     def enable_wifi_diagnostics(self, log, slot=1):
         from .wifi_diagnostics import WifiDiagnostics
@@ -278,6 +279,15 @@ class Channel:
             if result['status'] not in (0, 1):
                 raise ValueError('设备未保存设置，状态码 '+str(result['status']))
             return result
+        elif name == 'blePair':
+            if len(args) != 1 or type(args[0]) is not int or args[0] not in (1, 2, 3, 4):
+                raise ValueError('蓝牙授权操作无效')
+            token = self.next_token()
+            result = ble_pairing_status(await self.acknowledge(ble_pairing_command(args[0], token), 25, token))
+            self.emit('blePairing', result)
+            if result['status']:
+                raise ValueError('设备未接受蓝牙授权操作，状态码 '+str(result['status']))
+            return result
         elif name == 'uartSend':
             if (len(args) != 2 or type(args[0]) is not int or not 0 < args[0] <= 0x7fffffff
                     or not isinstance(args[1], str) or not 2 <= len(args[1]) <= 8192):
@@ -304,7 +314,7 @@ class Channel:
             self.query_metrics.clear()
             command = setting_command(args[0])
             if command[1] == 0x18 and not self.uart:
-                raise ValueError('请先在设备屏幕选择 UART 数据')
+                raise ValueError('请先在远程设置选择 UART 数据')
             if command[1] == 0x12 and self.uart:
                 raise ValueError('UART 模式不支持设置 CAN 波特率')
             if command[1] == 0x18 and self.uart_job:
@@ -312,7 +322,7 @@ class Channel:
             await self.write(command)
             self.emit('writeDone', dict(success=True))
         elif name == 'manual':
-            if self.uart:raise ValueError('当前为 UART 数据，请在设备屏幕切回 CAN')
+            if self.uart:raise ValueError('当前为 UART 数据，请在远程设置切回 CAN')
             if len(self.pending_tx) >= 16:
                 raise ValueError('待确认发送过多，请等待结果')
             token = self.next_token()
@@ -386,15 +396,29 @@ class Channel:
         elif name == 'subscribe':
             await self.subscribe()
         elif name == 'wifiConfigure':
-            if not self.ready or not isinstance(self.transport, BleTransport):
-                raise ValueError('请先通过蓝牙连接设备')
+            if not self.ready or not isinstance(self.transport, (BleTransport, UsbTransport)):
+                raise ValueError('请先通过 BLE 或 USB 连接设备')
+            if isinstance(self.transport, UsbTransport):
+                if args[0] == 2: raise ValueError('USB 直连暂不扫描 Wi-Fi，请手动输入名称')
+                self.polls.clear();self.query_metrics.clear();self.busy=True
+                self.emit('wifiResult',dict(busy=True,message='正在通过可信 USB 直连配置 Wi-Fi'))
+                self.usb_wifi_waiter=asyncio.get_running_loop().create_future()
+                try:
+                    commands=[bytes([1])+bytes(19)] if args[0]==1 else [bytes([6])+bytes(19)] if args[0]==6 else wifi_commands(args[0],args[1],args[2],int(time.monotonic_ns()%255)+1)
+                    for command in commands: await self.transport.write(command)
+                    result=await asyncio.wait_for(self.usb_wifi_waiter,105)
+                    message='Wi-Fi 已更新；当前 IP '+result['ip'] if result['ip'] else 'Wi-Fi 设置已完成'
+                    self.emit('wifiResult',dict(busy=False,message=message))
+                finally:
+                    self.usb_wifi_waiter=None;self.busy=False;self.network_state()
+                return
             self.polls.clear()
             self.query_metrics.clear()
             self.busy = True
-            self.emit('wifiResult', dict(busy=True, message='请在系统蓝牙配对提示中输入 ESP32 屏幕上的六位码'))
+            self.emit('wifiResult', dict(busy=True, message='首次 BLE 配对需先由 USB 直连或已认证主机开启授权窗口；临时码只在系统配对窗口输入'))
             try:
                 await asyncio.wait_for(self.transport.provision(*args, self.network_status, lambda rows: self.emit('wifiScan', dict(rows=rows))), 105)
-                self.emit('wifiResult', dict(busy=False, message='操作完成；局域网使用前请在设备屏幕切换到 Wi-Fi 模式'))
+                self.emit('wifiResult', dict(busy=False, message='操作完成；局域网使用前请在远程设置切换到 Wi-Fi 模式'))
             finally:
                 self.busy = False
                 self.network_state()
@@ -495,6 +519,19 @@ class Channel:
         if self.wifi_diagnostics and self.mode == 'wifi':
             if self.wifi_diagnostics.receive(p):return
         if kind == 26:return # Diagnostic extension never enters the GUI/data queues.
+        if kind == 24:
+            if p[2] <= 1 and p[3] <= 4 and not any(p[12:16]):
+                ip='.'.join(str(x) for x in p[8:12]) if any(p[8:12]) else ''
+                if ip:self.saved['ip']=ip;self.persist()
+                self.emit('networkMode',dict(mode=self.mode,busy=self.busy,paired=bool(self.saved.get('token')),ip=ip))
+            return
+        if kind == 23:
+            if p[2] <= 9 and p[3] <= 4 and not any(p[5:8]) and not any(p[12:16]):
+                ip='.'.join(str(x) for x in p[8:12]) if any(p[8:12]) else ''
+                value=dict(state=p[3],error=p[2],busy=bool(p[4]),ip=ip)
+                self.emit('wifiStatus',value)
+                if self.usb_wifi_waiter and not value['busy'] and not self.usb_wifi_waiter.done():self.usb_wifi_waiter.set_result(value)
+            return
         waiter = self.waiters.get((kind, u32(p, 16)))
         if waiter and not waiter.done():
             waiter.set_result(p)

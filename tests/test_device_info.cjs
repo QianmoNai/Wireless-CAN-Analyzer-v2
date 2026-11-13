@@ -9,19 +9,19 @@ const {chromium}=require('playwright');
    const page=await browser.newPage({viewport:desktop?{width:1320,height:920}:{width:412,height:915}}),errors=[];
    page.on('pageerror',e=>errors.push(String(e)));
    await page.route('https://app.local/**',r=>r.fulfill({path:resolve(__dirname,'../android/app/src/main/assets',new URL(r.request().url()).pathname.slice(1))}));
-   await page.addInitScript(()=>{window.CanAndroid={networkState(){},dashboard(){},setMonitorVisible(){},leaveDetail(){}};window.CAN_SCOPE_VERSION='2.0.0';});
+   await page.addInitScript(()=>{window.sentSettings=[];window.CanAndroid={send(hex){window.sentSettings.push(hex);},networkState(){},dashboard(){},setMonitorVisible(){},leaveDetail(){}};window.CAN_SCOPE_VERSION='2.0.2';});
    await page.goto('https://app.local/index.html');
    if(desktop)await page.addScriptTag({path:resolve(__dirname,'../desktop/can_scope/desktop.js')});
    await page.evaluate(()=>{onNative('state',{value:'ready'});showTab('settings');});
    assert((await page.locator('#deviceCompatibility').innerText()).includes('身份未知'));
-   const identity=[1,28,2,3,2,0,1,2,2,0,0,1,3,7,1,3,0xe8,3,0x88,0x13];
+   const identity=[1,28,2,3,2,0,1,2,2,0,2,1,3,7,1,3,0xe8,3,0x88,0x13];
    const send=async bytes=>page.evaluate(a=>processPacket(hexOf(new Uint8Array(a))),bytes);
    // UART status can precede the optional identity on any transport.
    await page.evaluate(()=>{const a=new Uint8Array(20);a.set([1,21,1,0]);put32(a,4,115200);processPacket(hexOf(a));showTab('settings');});
    assert(!(await page.locator('#uartModeHint').innerText()).includes('GPIO43'));
    await send(identity);
    assert((await page.locator('#uartModeHint').innerText()).includes('TX=GPIO11，RX=GPIO12'));
-   assert((await page.locator('#deviceIdentity').innerText()).includes('ESP32-C5 · 硬件配置 v2.0 · 固件 2.0.0 · 协议 v1'));
+   assert((await page.locator('#deviceIdentity').innerText()).includes('ESP32-C5 · 硬件配置 v2.0 · 固件 2.0.2 · 协议 v1'));
    assert((await page.locator('#deviceCanPort').innerText()).includes('CAN1 · CN6'));
    assert((await page.locator('#deviceCompatibility').innerText()).includes('已识别 v2 C5'));
    assert((await page.locator('#deviceRadio').innerText()).includes('2.4 / 5 GHz'));
@@ -30,6 +30,26 @@ const {chromium}=require('playwright');
    assert((await page.locator('#firmwareUpgrade').innerText()).includes('禁止使用 v1'));
    identity[6]=2;await send(identity);
    assert((await page.locator('#deviceIdentitySummary').innerText()).includes('CAN2 · CN5'));
+   // v2mini has a distinct hardware profile; never show the old CAN2 wiring.
+   identity[5]=1;identity[10]=1;await send(identity);
+   assert((await page.locator('#deviceIdentity').innerText()).includes('v2mini'));
+   assert((await page.locator('#deviceWiring').innerText()).includes('TX GPIO9 / RX GPIO10'));
+   assert((await page.locator('#uartModeHint').innerText()).includes('TX=GPIO11，RX=GPIO12'));
+   assert((await page.locator('#deviceWiring').innerText()).includes('K1 GPIO0 / K2 GPIO1'));
+   await page.evaluate(()=>{ $('remoteData').value='1';$('remoteBaud').value='230400';remoteDeviceSettings(true); });
+   const command=await page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
+   assert.deepEqual(command.slice(0,8),[1,0x19,1,6,0,1,0,0]);
+   const reply=[...command];reply[1]=22;reply[2]=1;reply[3]=0;reply[4]=1;reply[5]=0;
+   const stale=[...reply];stale[16]++;await send(stale);
+   assert((await page.locator('#remoteResult').innerText()).includes('正在保存'));
+   await send(reply);assert((await page.locator('#remoteResult').innerText()).includes('已保存到设备'));
+   await page.evaluate(()=>remoteDeviceSettings(false));
+   const query=await page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
+   assert.deepEqual(query.slice(2,16),Array(14).fill(0));
+   reply[2]=0;reply.splice(16,4,...query.slice(16));await send(reply);
+   assert((await page.locator('#remoteResult').innerText()).includes('已读取设备设置'));
+   await page.screenshot({path:desktop?'/tmp/v2mini-desktop-settings.png':'/tmp/v2mini-android-settings.png',fullPage:true});
+   identity[5]=0;identity[10]=0;await send(identity);
    // Invalid schema, reserved bytes and impossible port never overwrite identity.
    for(const [index,value] of [[2,1],[15,0],[6,3],[7,0]]){const bad=[...identity];bad[index]=value;await send(bad);assert((await page.locator('#deviceCanPort').innerText()).includes('CAN2 · CN5'));}
    // Future / mismatched firmware is explicit, never silently labelled v2 ready.

@@ -53,7 +53,7 @@ async def read_passkey(timeout=60):
 
     try:
         termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
-        print('ESP32 六位配对码（在本终端输入，不回显；回车取消，60 秒超时）：', end='', flush=True)
+        print('输入主机显示的临时 BLE 配对码（不回显；回车取消，60 秒超时）：', end='', flush=True)
         loop.add_reader(fd, ready)
         return await asyncio.wait_for(future, timeout)
     finally:

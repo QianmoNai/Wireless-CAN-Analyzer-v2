@@ -9,6 +9,7 @@
 #include "wifi_uart_diag.h"
 #include "device_settings.h"
 #include "ack_delivery.h"
+#include "board_status_led.h"
 #include "esp_wifi.h"
 #include "esp_netif.h"
 #include "esp_event.h"
@@ -30,7 +31,7 @@
 #define SCAN_MAX 12
 static atomic_uint transport_mode;
 static atomic_bool linked, online, identity_ready, started, radio_on;
-static atomic_bool apply_pending, apply_acknowledged;
+static atomic_bool apply_pending, apply_acknowledged, local_clear_pending;
 static atomic_uint pairing=UINT32_MAX,pairing_until,station_ip,disconnect_reason,network_epoch,disconnect_events;
 static SemaphoreHandle_t lock;
 static QueueHandle_t requests,raw_out,control_out;
@@ -45,9 +46,10 @@ static char device_id[13];
 typedef struct { uint8_t op; network_credentials_t credentials; } request_t;
 static uint32_t millis(void){return esp_timer_get_time()/1000;}
 static void hex_bytes(char *out,const uint8_t *p,size_t n){const char *h="0123456789abcdef";for(size_t i=0;i<n;i++){out[2*i]=h[p[i]>>4];out[2*i+1]=h[p[i]&15];}out[n*2]=0;}
-static void set_status(uint8_t s,uint8_t error){xSemaphoreTake(lock,portMAX_DELAY);state=s;error_code=error;xSemaphoreGive(lock);}
+static void set_status(uint8_t s,uint8_t error){xSemaphoreTake(lock,portMAX_DELAY);state=s;error_code=error;xSemaphoreGive(lock);board_status_led_network(s);}
 void network_pairing_code(uint32_t code){atomic_store(&pairing_until,millis()+60000);atomic_store(&pairing,code);}
-void network_pairing_end(void){atomic_store(&pairing,UINT32_MAX);}
+void network_pairing_end(void){atomic_store(&pairing,UINT32_MAX);board_status_led_pairing(false);}
+bool network_pairing_active(uint32_t *code){uint32_t until=atomic_load(&pairing_until),now=millis();if((int32_t)(until-now)<=0){network_pairing_end();return false;}uint32_t value=atomic_load(&pairing);if(value>999999)return false;if(code)*code=value;return true;}
 void network_display(uint8_t *s,char ip[16],uint32_t *pin){
  *s=0;ip[0]=0;*pin=UINT32_MAX;if(!lock)return;
  xSemaphoreTake(lock,portMAX_DELAY);*s=state;xSemaphoreGive(lock);
@@ -154,19 +156,35 @@ static bool begin_station(const network_credentials_t *c,bool capture){
  if(err!=ESP_OK)return false;
  station_api(capture,NET_STAGE_WAIT_IP,ESP_OK);return true;
 }
-int network_config_write(const uint8_t p[20]){
- if(network_dual_mode()||network_usb_mode())return 3;
+static int network_config_write_impl(const uint8_t p[20],bool physical_usb){
+ if(network_dual_mode()||(!physical_usb&&network_usb_mode()))return 3;
  if(!atomic_load(&started)||!atomic_load(&identity_ready))return 14;
  request_t r={.op=p[0]};int result=0;
  xSemaphoreTake(lock,portMAX_DELAY);
  if(p[0]==NET_STATUS){scan_reply=false;if(atomic_load(&apply_pending))atomic_store(&apply_acknowledged,true);}
  else if(p[0]==NET_SCAN_PAGE){scan_reply=true;scan_page=p[2]<SCAN_MAX?p[2]:0;}
- else if(busy){result=17;}
+ else if(busy||atomic_load(&local_clear_pending)){result=17;}
  else if(p[0]==NET_BEGIN||p[0]==NET_DATA){if(!network_assembly_packet(&assembly,p,millis(),&r.credentials))result=19;}
- else if(p[0]==NET_APPLY){if(!network_assembly_packet(&assembly,p,millis(),&r.credentials))result=19;else if(xQueueSend(requests,&r,0)!=pdTRUE)result=17;else{atomic_store(&apply_acknowledged,false);atomic_store(&apply_pending,true);busy=true;scan_reply=false;state=1;error_code=0;}}
+ else if(p[0]==NET_APPLY){if(!network_assembly_packet(&assembly,p,millis(),&r.credentials))result=19;else if(xQueueSend(requests,&r,0)!=pdTRUE)result=17;else{atomic_store(&apply_acknowledged,false);atomic_store(&apply_pending,true);busy=true;scan_reply=false;state=1;error_code=0;board_status_led_network(1);}}
  else if(p[0]==NET_SCAN||p[0]==NET_CLEAR){if(xQueueSend(requests,&r,0)!=pdTRUE)result=17;else{busy=true;scan_reply=false;error_code=0;}}
  else result=19;
  xSemaphoreGive(lock);memset(&r,0,sizeof(r));return result;
+}
+bool network_factory_clear_local(void) {
+ if(!atomic_load(&started))return false;
+ xSemaphoreTake(lock,portMAX_DELAY);
+ bool accepted=!busy && !atomic_load(&local_clear_pending);
+ if(accepted){busy=true;atomic_store(&local_clear_pending,true);}
+ xSemaphoreGive(lock);return accepted;
+}
+int network_config_write(const uint8_t p[20]){return network_config_write_impl(p,false);}
+int network_config_write_usb(const uint8_t p[20]){return network_config_write_impl(p,true);}
+void network_usb_status(uint8_t out[20],uint32_t token){
+ memset(out,0,20);out[0]=1;out[1]=23;
+ if(!lock){out[2]=9;wire_put_u32(out+16,token);return;}
+ xSemaphoreTake(lock,portMAX_DELAY);out[2]=error_code;out[3]=state;out[4]=busy?1:0;xSemaphoreGive(lock);
+ struct in_addr a={.s_addr=atomic_load(&station_ip)};if(a.s_addr){uint8_t *q=(uint8_t*)&a.s_addr;memcpy(out+8,q,4);}
+ wire_put_u32(out+16,token);
 }
 void network_config_disconnect(void){if(!lock)return;xSemaphoreTake(lock,portMAX_DELAY);network_assembly_reset(&assembly);scan_reply=false;xSemaphoreGive(lock);network_pairing_end();}
 size_t network_config_read(char *out,size_t size){
@@ -362,6 +380,18 @@ static bool can_wifi_power_update(bool streaming){
 static void manager_task(void *arg){
  bool credentials_ok=network_credentials_valid(&saved);uint32_t retry=0,keep_until=0,dual_retry=0;request_t r;unsigned dual_role=0;
  for(;;){
+  if(atomic_exchange(&local_clear_pending,false)){
+   bool wifi_ok=save_credentials(NULL)==ESP_OK;
+   if(wifi_ok){
+    xSemaphoreTake(lock,portMAX_DELAY);memset(&saved,0,sizeof(saved));network_assembly_reset(&assembly);xSemaphoreGive(lock);
+    credentials_ok=false;keep_until=0;esp_wifi_disconnect();atomic_store(&online,false);atomic_store(&station_ip,0);
+    atomic_store(&linked,false);atomic_fetch_add(&network_epoch,1);ble_bridge_reset_session();
+   }
+   bool bonds_ok=ble_bridge_pairing_local(3);
+   set_status(wifi_ok?0:4,wifi_ok?0:5);
+   board_status_led_feedback(wifi_ok&&bonds_ok?BOARD_FEEDBACK_CLEAR:BOARD_FEEDBACK_ERROR);
+   xSemaphoreTake(lock,portMAX_DELAY);busy=false;xSemaphoreGive(lock);
+  }
   unsigned wanted=atomic_load(&transport_mode);
   if(dual_role&&dual_role!=wanted){dual_link_stop();esp_wifi_stop();atomic_store(&radio_on,false);esp_wifi_set_ps(WIFI_PS_MIN_MODEM);dual_role=0;}
   if(wanted==4){

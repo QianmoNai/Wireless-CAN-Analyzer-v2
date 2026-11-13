@@ -18,7 +18,7 @@ b16的全新CMake缓存用于验证两个默认值；b32/b64也必须核对NODEL
 
 阶段与用户检查点：
 
-1. 先交付b16的路径、大小、SHA256、仅app@0x10000命令，停下给用户看。确认后才烧录，校验成功后核对10.42.0.226经enp3s0、已有固定证书认证、Wi-Fi/UART/115200与NODELAY=0，再测最大连续供给60秒。与此前P0-only结果比较，未达恢复水平则先查明，不混入批次实验。
+1. 先交付b16的路径、大小、SHA256、仅app@0x10000命令，停下给用户看。确认后才烧录，校验成功后核对10.42.0.126经enp3s0、已有固定证书认证、Wi-Fi/UART/115200与NODELAY=0，再测最大连续供给60秒。与此前P0-only结果比较，未达恢复水平则先查明，不混入批次实验。
 2. 再交付b32，同样先停下确认；之后各测8,000 B/s和最大连续供给60秒。
 3. 再交付b64，同样先停下确认；之后重复两档。
 
@@ -36,7 +36,7 @@ UART115200/8N1、120 B随机块、相同种子、同一电脑页面和10.42/enp3
 
 仅烧录 `wifi-uart-p5-b16-b852aa9-app.bin`（1129488 B，SHA256 `11cb9e42655bd8f98a154c4cce96343e00efc6e24641a0b4c4eb91d220bf9374`）到app@0x10000。esptool退出0，写后hash校验通过；没有擦NVS、写其他分区、修改网络或配网。已烧16帧及NODELAY=0由构建定义和镜像校验证明；在线快照未取得，不能冒称NODELAY已实时读回。
 
-独立USB QUERY前后均为result=0/network_mode=1/data_mode=1/baudrate=115200。到10.42.0.226的路由仍是enp3s0/src10.42.0.1；启动初期两次UDP发现无回复，之后发现目标；5次ping全部回复，RTT min/avg/max=33.362/81.800/153.588 ms。检查程序随后10次TLS认证阶段超时。一次只存在一个目标TLS客户端，所有检查顺序执行。
+独立USB QUERY前后均为result=0/network_mode=1/data_mode=1/baudrate=115200。到10.42.0.126的路由仍是enp3s0/src10.42.0.1；启动初期两次UDP发现无回复，之后发现目标；5次ping全部回复，RTT min/avg/max=33.362/81.800/153.588 ms。检查程序随后10次TLS认证阶段超时。一次只存在一个目标TLS客户端，所有检查顺序执行。
 
 沿用真实Qt/Channel/LanTransport的恢复门槛程序也在连接阶段TimeoutError，独立恢复连接同样超时。没有到达UART打开、120 B同步标记或FixtureWriter供给步骤；cases为空、无P0快照、JS错误数0。不是“最大供给跑了0秒丢0字节”，也不是一个完整60秒负载结果。按恢复门槛停止，未烧32/64。
 
@@ -50,7 +50,7 @@ UART115200/8N1、120 B随机块、相同种子、同一电脑页面和10.42/enp3
 
 ## 2026-11-04：旧P0-only可连接，最大供给被CH340错误阻塞
 
-用户批准回烧旧P0-only排除回归。仅将`wifi-uart-ab-p0-0a1f3c1-app.bin`（1129472 B，SHA256 `c533b413e031e2d92321763eb4f9549ca203ae9fb4a1672e04c4cc825fc1b66a`）写入app@0x10000，写后hash校验通过，不擦NVS。设备仍是10.42.0.226经enp3s0/src10.42.0.1，USB QUERY前后均为Wi-Fi/UART/115200。
+用户批准回烧旧P0-only排除回归。仅将`wifi-uart-ab-p0-0a1f3c1-app.bin`（1129472 B，SHA256 `c533b413e031e2d92321763eb4f9549ca203ae9fb4a1672e04c4cc825fc1b66a`）写入app@0x10000，写后hash校验通过，不擦NVS。设备仍是10.42.0.126经enp3s0/src10.42.0.1，USB QUERY前后均为Wi-Fi/UART/115200。
 
 同一Qt/Channel/LanTransport测量程序完成了旧版TLS认证与QUERY，并连续收到54份P0快照，NODELAY=0。但打开唯一CH340供给口时SerialException/EIO(5)，内核ch341-uart报告failed to read modem status: -32；无同步标记或负载供给，因此没有最大供给60秒结果。供给口设备文件和用户uucp权限仍在，无其他占用。没有sudo或重置USB/驱动；已请用户保持板子独立供电及原生USB连接，重新插拔CH340后继续。
 
@@ -64,7 +64,7 @@ UART115200/8N1、120 B随机块、相同种子、同一电脑页面和10.42/enp3
 
 用户撤销Horco指令，恢复CH340。sysfs确认ttyUSB0位于USB3-1.1；没有打开Horco口，没有无线串口负载结果。旧P0-only在此前完整只读app核验中digest匹配，随后没有新烧录；本轮独立USB QUERY前后均Wi-Fi/UART/115200。
 
-原10.42.0.226的路由仍经enp3s0/src10.42.0.1，但6轮UDP无回复、3次ping全丢，原Qt程序connectLan及独立重连均OSError；没有到达CH340打开/同步标记/负载步骤，不是CH340再次EIO，也没有有效60秒数据。
+原10.42.0.126的路由仍经enp3s0/src10.42.0.1，但6轮UDP无回复、3次ping全丢，原Qt程序connectLan及独立重连均OSError；没有到达CH340打开/同步标记/负载步骤，不是CH340再次EIO，也没有有效60秒数据。
 
 随后只读UDP发现同一ID在192.168.1.221，已有证书固定TLS认证、QUERY和P0均通过：经wlan0/src192.168.1.119，NODELAY=0、Wi-Fi/UART/115200、RSSI=-65 dBm。这证明当前旧地址不可达不能直接归因TLS或硬件故障；实际SSID/BSSID及DHCP网段变化原因未实读，不能单凭IP断言换了AP。没有在备用路径发送负载或改写信任缓存。
 

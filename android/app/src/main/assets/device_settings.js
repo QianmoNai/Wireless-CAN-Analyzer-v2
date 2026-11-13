@@ -2,19 +2,42 @@
 window.deviceUartWiring='';window.devicePollingSupported=false;window.bridgeBitrate=0;window.nameSaving=false;window.deviceSettingsBusy=false;
 let capabilities=0,currentBleName='',settingsRequest=null,nameEdited=false,settingsToken=1;
 function watchSettings(){window.deviceSettingsBusy=!!settingsRequest;window.nameSaving=!!settingsRequest&&settingsRequest.kind==='name';$('saveBleName').disabled=!connected||!(capabilities&4)||!!settingsRequest;$('saveBitrate').disabled=!!window.uartMode||!connected||!(capabilities&1)||!!settingsRequest;$('busBitrate').disabled=!!window.uartMode||!!settingsRequest}
-function finishSettings(message){if(!settingsRequest)return;const kind=settingsRequest.kind;clearTimeout(settingsRequest.timer);settingsRequest=null;$(kind==='name'?'bleNameResult':'rateResult').textContent=message;watchSettings()}
+function finishSettings(message){if(!settingsRequest)return;const kind=settingsRequest.kind;clearTimeout(settingsRequest.timer);settingsRequest=null;$(kind==='name'?'bleNameResult':kind==='remote'||kind==='pair'?'remoteResult':'rateResult').textContent=message;watchSettings()}
 function deviceWriteFailed(message){finishSettings(message)}
 function nameInputChanged(){nameEdited=true;$('bleNameResult').textContent=new TextEncoder().encode($('bleNameInput').value.trim()).length+' / 16 字节'}
-function startSettings(kind,request,a){if(!connected)throw Error('请先连接设备');if(settingsRequest)throw Error('请等待当前设置完成');settingsRequest={kind,...request,timer:setTimeout(()=>finishSettings('未收到设置结果；状态未知，请重连确认'),7000)};watchSettings();$(kind==='name'?'bleNameResult':'rateResult').textContent='正在保存到 ESP32…';invoke('send',hexOf(a))}
+function startSettings(kind,request,a){if(!connected)throw Error('请先连接设备');if(settingsRequest)throw Error('请等待当前设置完成');settingsRequest={kind,...request,timer:setTimeout(()=>finishSettings('未收到设置结果；状态未知，请重连确认'),7000)};watchSettings();$(kind==='name'?'bleNameResult':kind==='remote'?'remoteResult':'rateResult').textContent='正在保存到 ESP32…';invoke('send',hexOf(a))}
 function saveBleName(){try{
  if(!(capabilities&4))throw Error('当前固件不支持永久保存名称，请更新固件');const name=$('bleNameInput').value.trim(),bytes=new TextEncoder().encode(name);
  if(!bytes.length||bytes.length>16||/[\u0000-\u001f\u007f-\u009f]/.test(name))throw Error('名称须为 1–16 个 UTF-8 字节，不能包含控制字符');
  const a=new Uint8Array(20);a[0]=1;a[1]=0x13;a[2]=bytes.length;a.set(bytes,4);startSettings('name',{name},a);
  }catch(e){$('bleNameResult').textContent=e.message}}
-function saveBitrate(){try{if(window.uartMode)throw Error('请先在设备屏幕切回 CAN 数据');if(!(capabilities&1))throw Error('固件不支持设置波特率');const rate=Number($('busBitrate').value);if(![125000,250000,500000,1000000].includes(rate))throw Error('无效波特率');
+function saveBitrate(){try{if(window.uartMode)throw Error('请先在远程设置切回 CAN 数据');if(!(capabilities&1))throw Error('固件不支持设置波特率');const rate=Number($('busBitrate').value);if(![125000,250000,500000,1000000].includes(rate))throw Error('无效波特率');
  const a=new Uint8Array(20);a[0]=1;a[1]=0x12;put32(a,4,rate);const seq=settingsToken++;put32(a,16,seq);startSettings('rate',{seq,rate},a);
  }catch(e){$('rateResult').textContent=e.message}}
+function remoteDeviceSettings(save){try{
+ const a=new Uint8Array(20);a[0]=1;a[1]=0x19;
+ if(save){
+  const network=$('remoteNetwork').value,data=$('remoteData').value,baud=$('remoteBaud').value;
+  if(network!==''){a[3]|=1;a[4]=Number(network);}
+  if(data!==''){a[3]|=2;a[5]=Number(data);}
+  if(baud!==''){a[3]|=4;put32(a,8,Number(baud));}
+  if(!a[3])throw Error('请选择要修改的设置');a[2]=1;
+ }
+ const seq=settingsToken++;put32(a,16,seq);startSettings('remote',{seq},a);
+ }catch(e){$('remoteResult').textContent=e.message}}
+function blePairing(operation){try{
+ const a=new Uint8Array(20);a.set([1,0x1f,operation,0]);const seq=settingsToken++;put32(a,16,seq);startSettings('pair',{seq},a);
+ }catch(e){$('remoteResult').textContent=e.message}}
 function devicePacket(a){
+ if(a[1]===22){
+  if(!connected||!settingsRequest||settingsRequest.kind!=='remote'||u32(a,16)!==settingsRequest.seq||a[2]>2||a[3]>4||a[4]>1||a.slice(5,8).some(x=>x)||a.slice(12,16).some(x=>x)||![9600,19200,38400,57600,115200,230400,460800,921600].includes(u32(a,8)))return;
+  $('remoteNetwork').value=String(a[3]);$('remoteData').value=String(a[4]);$('remoteBaud').value=String(u32(a,8));
+  finishSettings(a[2]===2?'设备保存失败，显示的是原设置':a[2]===1?'已保存到设备；通信模式变化时请重新连接':'已读取设备设置');return;
+ }
+ if(a[1]===25){
+  if(!connected||!settingsRequest||settingsRequest.kind!=='pair'||u32(a,16)!==settingsRequest.seq||a[2]>0x13||a[3]>1||a.slice(12,16).some(x=>x))return;
+  const active=a[3]===1,key=u32(a,4);finishSettings(a[2]?'蓝牙授权操作失败，状态码 '+a[2]:(active?'已开启 60 秒配对窗口；请在手机系统蓝牙配对窗口输入 '+String(key).padStart(6,'0'):'已关闭配对窗口'));return;
+ }
  if(a[1]===28){receiveDeviceIdentity(a);return;}
  if(a[1]===5){const reportedRate=u32(a,4);if(bridgeBitrate&&bridgeBitrate!==reportedRate){clearDeviceLoad();clearDeviceRates();}bridgeBitrate=reportedRate;capabilities=a[3];window.cleanTxCounters=!!(capabilities&32);renderFailureCount();window.devicePollingSupported=!!(capabilities&8);$('bitrateValue').textContent=bridgeBitrate/1000;$('settingsBitrate').textContent=bridgeBitrate/1000+' kbit/s';$('rateCurrent').textContent='当前速率：'+bridgeBitrate/1000+' kbit/s';
   if(!(capabilities&4))$('bleNameResult').textContent='当前 ESP32 固件需更新后才能永久保存蓝牙名称';
@@ -43,14 +66,15 @@ function resetDeviceIdentity(message){
  $('deviceCanPort').textContent='本地 CAN 端口未知；不按设备名称推断硬件。';
  $('deviceIdentitySummary').textContent='设备身份待报告 · 本地 CAN 端口未知';
  $('deviceRadio').textContent='C5 支持 BLE 与 2.4 / 5 GHz Wi-Fi；实际能力以设备报告为准。';
- $('deviceWiring').textContent='请先确认硬件：v2 C5 的 CAN1 为 GPIO3/4（CN6），CAN2 为 GPIO6/7（CN5）；H1 UART1 为 TX11 / RX12。';
+ $('deviceWiring').textContent='请等待设备身份确认接线；v2 与 v2mini 的 CAN2 / UART 引脚不同。';
 }
 function receiveDeviceIdentity(a){
  if(!connected||a.length!==20||a[0]!==1||![1,2].includes(a[2])||a[2]===1&&a.slice(14).some(x=>x)||a[2]===2&&(a[14]>1||(a[15]&~3)||a[16]!==0xe8||a[17]!==3||a[18]!==0x88||a[19]!==0x13)||!a[6]||a[6]>a[7]||a[7]>2||(a[12]&~3)||(a[13]&~7))return;
  const chip=({1:'ESP32',2:'ESP32-S3',3:'ESP32-C5'})[a[3]]||'未知芯片 '+a[3],hardware=a[4]+'.'+a[5],firmware=a[8]+'.'+a[9]+'.'+a[10];
- window.deviceUartWiring=a[3]===3?'H1 · TX=GPIO11，RX=GPIO12':a[3]===2?'TX=GPIO43，RX=GPIO44':'';if(window.uartIdentityChanged)uartIdentityChanged();
+ const mini=a[3]===3&&a[4]===2&&a[5]===1;
+ window.deviceUartWiring=mini?'H2 · TX=GPIO11，RX=GPIO12':a[3]===3?'H1 · TX=GPIO11，RX=GPIO12':a[3]===2?'TX=GPIO43，RX=GPIO44':'';if(window.uartIdentityChanged)uartIdentityChanged();
  const c5=a[3]===3,port='CAN'+a[6]+(c5?(a[6]===1?' · CN6':' · CN5'):'');
- $('deviceIdentity').textContent=chip+' · 硬件配置 v'+hardware+' · 固件 '+firmware+' · 协议 v'+a[11];
+ $('deviceIdentity').textContent=chip+(mini?' · v2mini':'')+' · 硬件配置 v'+hardware+' · 固件 '+firmware+' · 协议 v'+a[11];
  $('deviceIdentitySummary').textContent=chip+' · HW '+hardware+' · FW '+firmware+' · '+port;
  const fd=a[2]>=2&&a[14]===1,channels=a[2]>=2?(a[15]&3):a[7]>=2;
  $('deviceCompatibility').textContent=(a[11]!==1?'协议版本不兼容，请核对配套固件。':c5&&a[4]===2&&a[8]===2?'已识别 v2 C5 · v1 通信协议兼容':c5?'C5 的硬件或固件主版本与本客户端不匹配，请核对版本。':a[3]===1||a[3]===2?'旧目标兼容模式 · 请使用对应芯片的固件，不能使用 C5 镜像。':'未知硬件；仅按已报告的 v1 协议能力使用，升级前确认目标.')+' · '+(channels?'双路 CAN':'单路 CAN')+' · '+(fd?'支持 CAN FD':'此硬件不支持 CAN FD');
@@ -58,6 +82,6 @@ function receiveDeviceIdentity(a){
  $('deviceCanPort').textContent='当前本地端口：'+port+' · 板上 '+a[7]+' 路，支持两路同时监控；'+(fd?'CAN FD，仲裁段上限 '+(arb/1000)+' kbit/s，数据段上限 '+(data/1000000)+' Mbit/s':'经典 CAN')+(c5?'；每路可独立配置':'');
  const bands=a[12]===3?'2.4 / 5 GHz':a[12]===1?'2.4 GHz':a[12]===2?'5 GHz':'未报告';
  $('deviceRadio').textContent='Wi-Fi STA：'+bands+' · '+((a[13]&1)?'BLE 低功耗蓝牙':'BLE 未报告')+' · ESP-NOW 固定 2.4 GHz';
- $('deviceWiring').textContent=c5?'CAN1：TX GPIO3 / RX GPIO4 → CN6；CAN2：TX GPIO6 / RX GPIO7 → CN5。H1 UART1：TX GPIO11 / RX GPIO12，3.3 V TTL。屏幕、拨轮与 LED 由设备固件管理。':a[3]===2?'v1 S3：CAN TX GPIO4 / RX GPIO5；UART1 TX GPIO43 / RX GPIO44。按实际板型核对收发器与供电。':a[3]===1?'旧 ESP32 配置：CAN TX GPIO21 / RX GPIO22；无原生 USB / UART1 桥。':'未知硬件，请核对设备文档。';
+ $('deviceWiring').textContent=mini?'v2mini：CAN1 TX GPIO3 / RX GPIO4 → CN6；CAN2 TX GPIO9 / RX GPIO10 → CN5。H2 UART：TX GPIO11 / RX GPIO12，3.3 V TTL。K1 GPIO0 / K2 GPIO1；GPIO7 设置灯。无本地显示或背光。':c5?'CAN1：TX GPIO3 / RX GPIO4 → CN6；CAN2：TX GPIO6 / RX GPIO7 → CN5。H1 UART1：TX GPIO11 / RX GPIO12，3.3 V TTL。本地显示、拨轮与 LED 由设备固件管理。':a[3]===2?'v1 S3：CAN TX GPIO4 / RX GPIO5；UART1 TX GPIO43 / RX GPIO44。按实际板型核对收发器与供电。':a[3]===1?'旧 ESP32 配置：CAN TX GPIO21 / RX GPIO22；无原生 USB / UART1 桥。':'未知硬件，请核对设备文档。';
  clearTimeout(identityTimer);identityTimer=setTimeout(()=>resetDeviceIdentity('设备身份报告已超时，请重连确认；不使用旧端口信息。'),4000);
 }

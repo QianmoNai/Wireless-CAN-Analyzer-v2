@@ -7,11 +7,13 @@ int main(void) {
     bridge_packet_t packet;
     device_info_packet(&packet,"2.3.4");
     const uint8_t *p=packet.bytes;
-    assert(p[0]==1 && p[1]==28 && p[2]==2 && p[5]==0);
+    assert(p[0]==1 && p[1]==28 && p[2]==2);
     assert(p[8]==2 && p[9]==3 && p[10]==4 && p[11]==1);
 #if CONFIG_IDF_TARGET_ESP32C5
+    assert(p[5]==1);
     assert(p[14]==1 && p[15]==3 && p[16]==0xe8 && p[17]==3 && p[18]==0x88 && p[19]==0x13);
 #else
+    assert(p[5]==0);
     for(unsigned i=14;i<20;i++)assert(p[i]==0);
 #endif
     assert(!bridge_packet_is_raw(&packet) && !bridge_packet_is_ack(&packet));

@@ -9,32 +9,34 @@ compile_run() {
     "$test_build_dir/$name"
 }
 python3 tests/test_board_pins.py
+python3 tests/test_local_clear.py
+QT_QPA_PLATFORM=offscreen python3 tests/test_usb_pairing_display.py
+compile_run test_key_debounce -Wall -Wextra -Werror
+cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_ESP32C5=1 -Itests/key_stubs -Itests/status_led_stubs -Itests/settings_stubs -Itests/usb_stubs -Ifirmware/main tests/test_board_keys.c -o "$test_build_dir/test_board_keys"
+"$test_build_dir/test_board_keys"
 for identity_config in "ESP32C5 1" "ESP32C5 2" "ESP32S3 1" "ESP32 1"; do
     read -r identity_target identity_port <<< "$identity_config"
     cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_$identity_target=1 -DCONFIG_CAN_LOCAL_PORT="$identity_port" \
         -Itests/stubs -Ifirmware/main tests/test_device_info.c firmware/main/ack_delivery.c -o "$test_build_dir/test_device_info"
     "$test_build_dir/test_device_info"
 done
-for io_features in "1 1" "0 1" "1 0"; do
-    read -r io_panel io_led <<< "$io_features"
-    cc -std=c11 -Wall -Wextra -Werror -DCONFIG_CAN_LOCAL_PANEL="$io_panel" -DCONFIG_CAN_STATUS_LED="$io_led" \
-        -Itests/board_io_stubs -Ifirmware/main tests/test_board_io.c -o "$test_build_dir/test_board_io"
-    "$test_build_dir/test_board_io"
-done
 for can_port in 1 2; do
     cc -std=c11 -Wall -Wextra -Werror -DCONFIG_CAN_LOCAL_PORT="$can_port" \
         -Itests/board_io_stubs -Ifirmware/main tests/test_board_can.c firmware/main/board_can.c -o "$test_build_dir/test_board_can"
     "$test_build_dir/test_board_can"
 done
-compile_run test_board_ui firmware/main/board_ui_model.c firmware/main/board_ui_render.c firmware/main/board_ui_font.c firmware/main/board_ui_data.c
-compile_run test_board_ui_animation -Wall -Wextra -Werror firmware/main/board_ui_animation.c firmware/main/board_ui_model.c firmware/main/board_ui_render.c firmware/main/board_ui_font.c
-for led_config in "1 1 0" "1 0 0" "0 1 0" "1 0 1" "0 0 1"; do
+compile_run test_board_ui firmware/main/board_ui_model.c firmware/main/settings_model.c firmware/main/board_ui_render.c firmware/main/board_ui_font.c firmware/main/board_ui_data.c
+compile_run test_board_ui_animation -Wall -Wextra -Werror firmware/main/board_ui_animation.c firmware/main/board_ui_model.c firmware/main/settings_model.c firmware/main/board_ui_render.c firmware/main/board_ui_font.c
+for led_config in "1 1 0" "1 0 0" "0 1 0"; do
     read -r led_enabled led_s3 led_c5 <<< "$led_config"
     cc -std=c11 -Wall -Wextra -Werror -DCONFIG_CAN_STATUS_LED="$led_enabled" -DCONFIG_IDF_TARGET_ESP32S3="$led_s3" -DCONFIG_IDF_TARGET_ESP32C5="$led_c5" \
         -Itests/status_led_stubs -Ifirmware/main tests/test_board_status_led.c firmware/main/board_status_led.c \
         -o "$test_build_dir/test_board_status_led"
     "$test_build_dir/test_board_status_led"
 done
+cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_ESP32C5=1 -DCONFIG_CAN_STATUS_LED=1 \
+    -Itests/mini_status_stubs -Itests/status_led_stubs -Ifirmware/main tests/test_board_mini_status.c -o "$test_build_dir/test_board_mini_status"
+"$test_build_dir/test_board_mini_status"
 for buzzer_target in ESP32S3 ESP32C5; do
     cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_$buzzer_target=1 -Itests/buzzer_stubs -Ifirmware/main tests/test_board_buzzer.c firmware/main/board_buzzer.c -o "$test_build_dir/test_board_buzzer"
     "$test_build_dir/test_board_buzzer"
@@ -47,7 +49,7 @@ cc -std=c11 -Wall -Wextra -Werror -Itests/usb_stubs -Ifirmware/main tests/test_u
 "$test_build_dir/test_usb_link"
 compile_run test_usb_protocol -Wall -Wextra -Werror
 python3 tests/test_usb_crc.py
-cc -std=c11 -Wall -Wextra -Werror -Itests/settings_stubs -Itests/usb_stubs -Ifirmware/main tests/test_device_settings.c firmware/main/board_ui_model.c -o "$test_build_dir/test_device_settings"
+cc -std=c11 -Wall -Wextra -Werror -Itests/settings_stubs -Itests/usb_stubs -Ifirmware/main tests/test_device_settings.c firmware/main/settings_model.c -o "$test_build_dir/test_device_settings"
 "$test_build_dir/test_device_settings"
 compile_run test_network_protocol firmware/main/network_protocol.c
 compile_run test_network_diagnostics -Wall -Wextra -Werror firmware/main/network_diagnostics.c
@@ -107,6 +109,7 @@ python3 tests/test_wifi_tx_power.py
 python3 tests/test_wifi_socket_diag.py
 python3 tests/test_wifi_batch.py
 python3 tests/test_wifi_tls_flow.py
+PYTHONPATH=desktop python3 -m unittest discover -s desktop/tests -p 'test_pairing_settings.py'
 python3 tests/test_transport_drop_ownership.py
 python3 tests/test_wifi_tls_check.py
 node tests/test_imu.js

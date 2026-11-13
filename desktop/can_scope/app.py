@@ -109,7 +109,7 @@ class Bridge(QObject):
                 if len(args) != 1 or type(args[0]) is not bool:
                     raise ValueError('全屏状态无效')
                 self.window.set_chart_fullscreen(self.slot, args[0])
-            elif name in ('setMonitorVisible', 'connectionMode', 'networkState', 'wifiConfigure', 'connectLan', 'showDetail', 'leaveDetail', 'dashboard', 'scan', 'connect', 'disconnect', 'setPolling', 'send', 'manual', 'delivered', 'reconnect', 'deviceSettings', 'uartSend', 'uartCancel'):
+            elif name in ('setMonitorVisible', 'connectionMode', 'networkState', 'wifiConfigure', 'connectLan', 'showDetail', 'leaveDetail', 'dashboard', 'scan', 'connect', 'disconnect', 'setPolling', 'send', 'manual', 'delivered', 'reconnect', 'deviceSettings', 'blePair', 'uartSend', 'uartCancel'):
                 self.window.runtime.call(self.slot, name, args)
         except Exception as e:
             self.window.deliver(self.slot, 'error', json.dumps(dict(message=str(e))))

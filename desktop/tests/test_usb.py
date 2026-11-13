@@ -118,7 +118,7 @@ class UsbTests(unittest.IsolatedAsyncioTestCase):
         with patch('can_scope.serial_port.NativeUsbSerial', return_value=port), patch('can_scope.usb_transport.HANDSHAKE_INTERVAL', .02):
             await self.link.connect('TEST')
         frames = [Decoder().feed(frame)[0] for frame in port.writes]
-        self.assertEqual([p for _,p in frames], [HELLO, HELLO])
+        self.assertEqual([p for _,p in frames], [HELLO, HELLO, bytes([1, 0x1b])+bytes(14)+(1).to_bytes(4, "little")])
         self.assertEqual({s for s,_ in frames}, {self.link.session})
         self.assertFalse(self.link.ready.cancelled())
         self.assertFalse(self.errors)

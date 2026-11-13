@@ -1,5 +1,6 @@
 #include "ble_bridge.h"
 #include "network_link.h"
+#include "board_status_led.h"
 #include "usb_link.h"
 #include "uart_bridge.h"
 #include "wifi_uart_diag.h"
@@ -82,6 +83,30 @@ static atomic_uint dropped;
 static atomic_bool motor_busy;
 static atomic_uint stop_requested;
 static void advertise(void);
+enum { BLE_PAIR_COMMAND=0x1f, BLE_PAIR_EVENT=25 };
+
+static bool pairing_packet_valid(const uint8_t p[20]) {
+    return p[0]==1 && p[1]==BLE_PAIR_COMMAND && p[2]>=1 && p[2]<=4 && p[3]==0 &&
+           !wire_u32(p+4) && !wire_u32(p+8) && !wire_u32(p+12) && wire_u32(p+16);
+}
+int ble_bridge_pairing_command(const uint8_t p[20],bridge_packet_t *reply) {
+    if(!pairing_packet_valid(p))return BLE_ATT_ERR_VALUE_NOT_ALLOWED;
+    unsigned op=p[2];uint8_t result=0;uint32_t code=0;
+    if(op==1){code=100000u+(esp_random()%900000u);network_pairing_code(code);board_status_led_pairing(true);}
+    else if(op==2){if(!network_pairing_active(&code)){board_status_led_pairing(false);result=BLE_ATT_ERR_INSUFFICIENT_RES;}}
+    else if(op==3){if(ble_store_clear()!=0)result=BLE_ATT_ERR_INSUFFICIENT_RES;network_pairing_end();board_status_led_pairing(false);if(!result){int c=atomic_load(&connection);if(c!=BLE_HS_CONN_HANDLE_NONE)ble_gap_terminate(c,BLE_ERR_REM_USER_CONN_TERM);}}
+    else{network_pairing_end();board_status_led_pairing(false);}
+    memset(reply,0,sizeof(*reply));reply->bytes[0]=1;reply->bytes[1]=BLE_PAIR_EVENT;reply->bytes[2]=result;
+    reply->bytes[3]=network_pairing_active(&code)?1:0;wire_put_u32(reply->bytes+4,code);wire_put_u32(reply->bytes+8,reply->bytes[3]?60:0);wire_put_u32(reply->bytes+16,wire_u32(p+16));return result;
+}
+bool ble_bridge_pairing_local(unsigned op) {
+    if(op!=1 && op!=3)return false;
+    uint8_t p[20]={1,BLE_PAIR_COMMAND,op};wire_put_u32(p+16,1);
+    bridge_packet_t reply;bool ok=ble_bridge_pairing_command(p,&reply)==0;
+    volatile uint8_t *wipe=reply.bytes;
+    for(unsigned i=0;i<sizeof(reply.bytes);i++)wipe[i]=0;
+    return ok;
+}
 typedef struct {
     bridge_packet_t packet;
     uint32_t generation;
@@ -215,6 +240,7 @@ int ble_bridge_command(const uint8_t bytes[20])
         if(!result)ble_bridge_publish(&reply);
         return result;
     }
+    if(p[1]==BLE_PAIR_COMMAND){bridge_packet_t reply;int result=ble_bridge_pairing_command(p,&reply);if(!result)ble_bridge_publish(&reply);return result;}
     if(p[1]==UART_SEND_COMMAND){
         if(!uart_command_valid(p) || !uart_bridge_selected())return BLE_ATT_ERR_VALUE_NOT_ALLOWED;
         return uart_bridge_send(p)?0:BLE_ATT_ERR_INSUFFICIENT_RES;
@@ -284,6 +310,7 @@ static int access_cb(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ct
     if(ctx->op!=BLE_GATT_ACCESS_OP_WRITE_CHR)return BLE_ATT_ERR_READ_NOT_PERMITTED;
     uint8_t packet[20];if(OS_MBUF_PKTLEN(ctx->om)!=20||ble_hs_mbuf_to_flat(ctx->om,packet,20,NULL))return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     if(network_wifi_mode()||network_dual_mode()||network_usb_mode())return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+    if(packet[1]==SETTINGS_COMMAND||packet[1]==BLE_PAIR_COMMAND){struct ble_gap_conn_desc desc;if(ble_gap_conn_find(conn,&desc)||!desc.sec_state.encrypted||!desc.sec_state.authenticated)return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;}
     return ble_bridge_command(packet);
 }
 static int network_access(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ctx,void *arg){
@@ -409,10 +436,10 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         break;
     case BLE_GAP_EVENT_PASSKEY_ACTION: {
         if(event->passkey.params.action!=BLE_SM_IOACT_DISP){ble_gap_terminate(event->passkey.conn_handle,BLE_ERR_AUTH_FAIL);break;}
-        struct ble_sm_io io={.action=BLE_SM_IOACT_DISP,.passkey=esp_random()%1000000};
-        network_pairing_code(io.passkey);if(ble_sm_inject_io(event->passkey.conn_handle,&io))network_pairing_end();break;
+        uint32_t passkey=0;if(!network_pairing_active(&passkey)){ble_gap_terminate(event->passkey.conn_handle,BLE_ERR_AUTH_FAIL);break;}
+        struct ble_sm_io io={.action=BLE_SM_IOACT_DISP,.passkey=passkey};if(ble_sm_inject_io(event->passkey.conn_handle,&io))network_pairing_end();break;
     }
-    case BLE_GAP_EVENT_ENC_CHANGE: network_pairing_end();break;
+    case BLE_GAP_EVENT_ENC_CHANGE: network_pairing_end();board_status_led_pairing(false);break;
     case BLE_GAP_EVENT_REPEAT_PAIRING: {
         struct ble_gap_conn_desc desc;
         if(!ble_gap_conn_find(event->repeat_pairing.conn_handle,&desc))ble_store_util_delete_peer(&desc.peer_id_addr);

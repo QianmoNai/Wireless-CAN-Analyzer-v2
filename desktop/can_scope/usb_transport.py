@@ -156,14 +156,16 @@ class UsbTransport:
                 await self.write(HELLO)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise ConnectionError('USB 握手超时，请确认固件支持 USB直连、屏幕已选择该模式，并连接原生 USB 口')
+                    raise ConnectionError('USB 握手超时，请确认固件支持 USB直连、设备已选择该模式，并连接原生 USB 口')
                 try:
                     await asyncio.wait_for(asyncio.shield(self.ready), min(HANDSHAKE_INTERVAL, remaining))
                     break
                 except asyncio.TimeoutError as exc:
                     if time.monotonic() >= deadline:
-                        raise ConnectionError('USB 握手超时，请确认固件支持 USB直连、屏幕已选择该模式，并连接原生 USB 口') from exc
+                        raise ConnectionError('USB 握手超时，请确认固件支持 USB直连、设备已选择该模式，并连接原生 USB 口') from exc
             self.last_ping = time.monotonic()
+            # Public status only; no credentials or TLS keys are returned.
+            await self.write(bytes([1, 0x1b]) + bytes(14) + (1).to_bytes(4, 'little'))
             self.tasks.append(asyncio.create_task(self.heartbeat()))
         except BaseException:
             await self.close()
@@ -203,7 +205,7 @@ class UsbTransport:
                 await self.write(PING)
                 await asyncio.sleep(1)
                 if time.monotonic()-self.last_ping > 4:
-                    raise ConnectionError('设备未响应，请确认屏幕处于 USB直连 模式')
+                    raise ConnectionError('设备未响应，请确认设备处于 USB 直连模式')
         except asyncio.CancelledError:
             pass
         except Exception as e:

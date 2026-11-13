@@ -136,7 +136,7 @@ function refreshDetail(){
  setFrameText($('detailAppRate'),rateText(connected?detailAppHz:null));
  $('detailSampleSave').disabled=!connected||!detailMaxHz||watchBusy();
  $('detailSampleHz').disabled=watchBusy();
- setFrameText($('detailRateNote'),!detailMaxHz?'当前固件固定 20 Hz，更新 ESP32 后支持可调频率。':!detailReady?'等待订阅确认…':'上报上限 '+detailAppliedHz+' Hz · '+(detailSampleCountHz===null?'等待设备统计':'设备采样 '+detailSampleCountHz.toFixed(1)+' Hz')+' · 逐帧记录，按屏幕刷新绘图');
+ setFrameText($('detailRateNote'),!detailMaxHz?'当前固件固定 20 Hz，更新 ESP32 后支持可调频率。':!detailReady?'等待订阅确认…':'上报上限 '+detailAppliedHz+' Hz · '+(detailSampleCountHz===null?'等待设备统计':'设备采样 '+detailSampleCountHz.toFixed(1)+' Hz')+' · 逐帧记录，按主机刷新绘图');
  const m=detailMotor,fresh=connected&&m.time&&Date.now()-m.time<2000;
  setFrameText($('detailState'),!connected?'通道未连接':!m.time?'等待设备反馈':fresh?'反馈在线 · '+m.feedback.state:'反馈超时 · 保留最后一次读数');const stateClass='detail-status'+(fresh?' fresh':m.time&&connected?' stale':'');if($('detailState').className!==stateClass)$('detailState').className=stateClass;
  setFrameText($('detailNotice'),!connected?'返回首页连接该通道后查看反馈。':detailSupported===false?'请更新该通道的 ESP32 固件以启用单电机订阅。':!detailReady?'正在订阅设备…':Motors.profiles[m.config.profile].family==='imu'?'仅接收主动上报；各类数据独立更新，超过 2 秒未更新显示 —。上报上限按四类数据分配；CAN 数据流显示采样后的帧。':Motors.profiles[m.config.profile].rawAngle?'GM3510 仅上报角度与转矩原始值，无速度和温度字段。':detailMotor.config.profile==='c610'?'C610 不提供温度反馈。':Motors.profiles[m.config.profile].family==='dm'?'温度曲线：绿色为电机，蓝色为 MOS。':'角度为转子单圈角度；电流显示协议原始值 raw。');

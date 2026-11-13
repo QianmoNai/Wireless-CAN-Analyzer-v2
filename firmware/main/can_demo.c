@@ -1,3 +1,4 @@
+#include "sdkconfig.h"
 #include <inttypes.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -12,10 +13,12 @@
 #include "feedback_poll.h"
 #include "can_load.h"
 #include "can_rates.h"
+#if CONFIG_CAN_LOCAL_PANEL
 #include "board_ui.h"
+#endif
 #include "device_settings.h"
 #include "board_status_led.h"
-#include "board_io.h"
+#include "board_keys.h"
 #include "board_can.h"
 #include "uart_bridge.h"
 #include "dual_link.h"
@@ -28,7 +31,9 @@ _Static_assert((unsigned)DUAL_CAN_RETRY_ARB==(unsigned)POLL_ERR_ARB,
                "Dual retry requires the CAN owner's pure arbitration bit");
 static void publish_local_and_ble(const bridge_packet_t *packet)
 {
+#if CONFIG_CAN_LOCAL_PANEL
     board_ui_observe(packet);
+#endif
     ble_bridge_publish(packet);
 }
 static TaskHandle_t owner_task;
@@ -99,6 +104,7 @@ static bool on_rx(twai_node_handle_t node, const twai_rx_done_event_data_t *even
     BaseType_t wake = pdFALSE;
     frame.buffer_len = sizeof(message.data);
     if (twai_node_receive_from_isr(node, &frame) == ESP_OK) {
+        board_status_led_activity((unsigned)(uintptr_t)ctx-1);
         if(uart_bridge_selected())return false;
         atomic_fetch_add(&rx_count, 1);
         can_load_rx(&bus_load, frame.header.ide, frame.header.rtr, frame.header.dlc);
@@ -112,6 +118,8 @@ static bool on_rx(twai_node_handle_t node, const twai_rx_done_event_data_t *even
 static bool on_tx(twai_node_handle_t node, const twai_tx_done_event_data_t *event, void *ctx)
 {
     BaseType_t wake = pdFALSE;
+    if(event->is_tx_success)board_status_led_activity((unsigned)(uintptr_t)ctx-1);
+    else board_status_led_alert();
     // All TX origins (including firmware-side queries) share this completion.
     // Consume the in-flight estimate exactly once, even if completion is late.
     can_load_tx_result(&bus_load, atomic_exchange(&inflight_frame_bits, 0), event->is_tx_success);
@@ -229,8 +237,6 @@ static esp_err_t set_bitrate(twai_node_handle_t node, uint32_t rate)
 void app_main(void)
 {
     ESP_ERROR_CHECK(board_can_prepare());
-    esp_err_t io_err=board_io_init();
-    if (io_err!=ESP_OK) ESP_LOGW(TAG,"Board I2C unavailable: %s; CAN continues",esp_err_to_name(io_err));
     board_status_led_init();
     owner_task=xTaskGetCurrentTaskHandle();
     dual_link_set_owner(owner_task);
@@ -247,6 +253,7 @@ void app_main(void)
     ble_bridge_init(command_queue, query_command_queue);
     uart_bridge_init();
     device_settings_init();
+    board_keys_init();
     twai_node_handle_t nodes[CAN_NODE_COUNT];
     twai_onchip_node_config_t config = {
         .io_cfg = {.tx =
@@ -274,12 +281,14 @@ void app_main(void)
     ESP_ERROR_CHECK(xTaskCreate(rx_task, "can_rx", 4096, NULL, 5, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     can_load_reset(&bus_load, CAN_BITRATE, esp_timer_get_time());
     for(unsigned i=0;i<CAN_NODE_COUNT;i++)ESP_ERROR_CHECK(twai_node_enable(nodes[i]));
+#if CONFIG_CAN_LOCAL_PANEL
     board_ui_start();
+#endif
     // app_main starts at priority 1. CAN completion/query work must run ahead
     // of TLS (3), notification delivery (4) and RX forwarding (5); the owner
     // blocks between events, and never waits for transport/render completion.
     vTaskPrioritySet(owner_task,6);
-    ESP_LOGI(TAG, "Classic CAN + motor panel: TX=GPIO%d RX=GPIO%d bitrate=%d", CAN_TX_GPIO, CAN_RX_GPIO, CAN_BITRATE);
+    ESP_LOGI(TAG, "CAN analyzer: TX=GPIO%d RX=GPIO%d bitrate=%d", CAN_TX_GPIO, CAN_RX_GPIO, CAN_BITRATE);
 
     static bridge_packet_t active, pulse_command;
     static twai_frame_t frame;
@@ -311,6 +320,11 @@ void app_main(void)
             }
         }
         if(uart_bridge_selected()) {
+            if(now>=next_status){
+                bridge_packet_t identity;
+                device_info_packet(&identity,esp_app_get_description()->version);
+                ble_bridge_publish(&identity);next_status=now+1000;
+            }
             if(dual_retry.waiting){dual_retry.waiting=false;dual_link_can_tx_failed();}
             poll_clear(&polls,1);demo=false;
             if(pulse){publish_pulse(3,&pulse_command,pulse_sent,pulse_failed);pulse=false;}

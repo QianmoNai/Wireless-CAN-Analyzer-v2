@@ -68,5 +68,20 @@ int main(void){
     device_settings_init();assert(current==saved&&persisted==saved&&live_mode==4&&!live_uart&&live_baud==921600);
     query(p);assert(settings_usb_bootstrap(p));command(p,1,4,0,0);assert(settings_usb_bootstrap(p));
     command(p,2,0,1,0);assert(!settings_usb_bootstrap(p));command(p,1,0,0,0);assert(!settings_usb_bootstrap(p));
+    // Local actions preserve data/rate fields and only acknowledge durable state.
+    assert(device_settings_local(DEVICE_LOCAL_CYCLE));step();assert(live_mode==0);
+    assert(device_settings_local(DEVICE_LOCAL_CYCLE));step();assert(live_mode==1);
+    assert(device_settings_local(DEVICE_LOCAL_CYCLE));step();assert(live_mode==4);
+    assert(device_settings_local(DEVICE_LOCAL_BLE));step();assert(live_mode==0);
+    assert(!live_uart&&live_baud==921600);
+    device_settings_read(&ui);bool sound=ui.sound;
+    assert(device_settings_local(DEVICE_LOCAL_MUTE));device_settings_read(&ui);assert(ui.sound!=sound);
+    saved=flash;fail_commit=true;
+    assert(!device_settings_local(DEVICE_LOCAL_CYCLE));assert(current==saved&&flash==saved);
+    assert(!device_settings_local(DEVICE_LOCAL_MUTE));assert(current==saved&&flash==saved);
+    fail_commit=false;device_settings_init();device_settings_read(&ui);assert(ui.sound!=sound);
+    command(p,1,3,0,0);apply(p);step();assert(live_mode==3);
+    assert(device_settings_local(DEVICE_LOCAL_CYCLE));step();assert(live_mode==0);
+    assert(!device_settings_local(99));
     puts("settings: complete validation, all modes/rates, transactional NVS failure, idempotence, screen CAS/debounce/retry, deferred apply and restart PASS");
 }

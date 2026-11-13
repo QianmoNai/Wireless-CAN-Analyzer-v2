@@ -12,6 +12,8 @@ PORT = 32323
 UART_BAUDRATES = (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
 SETTINGS_COMMAND = 0x19
 SETTINGS_EVENT = 22
+BLE_PAIR_COMMAND = 0x1f
+BLE_PAIR_EVENT = 25
 # Classic packets keep the old low two flag bits.  v2 FD packets use a
 # fragmentation envelope because the BLE/CUSB wire unit remains 20 bytes.
 FRAME_CHANNEL_SHIFT = 5
@@ -49,6 +51,21 @@ def device_settings_status(p):
             or u32(p, 8) not in UART_BAUDRATES or not u32(p, 16)):
         raise ValueError('设备设置响应无效')
     return dict(status=p[2], network=p[3], data=p[4], baud=u32(p, 8), token=u32(p, 16))
+
+
+def ble_pairing_command(operation, token=1):
+    if type(operation) is not int or operation not in (1, 2, 3, 4):
+        raise ValueError('无效蓝牙授权操作')
+    if type(token) is not int or not 1 <= token <= 0xffffffff:
+        raise ValueError('蓝牙授权 token 须为非零 32 位整数')
+    return struct.pack('<BBBBIIII', 1, BLE_PAIR_COMMAND, operation, 0, 0, 0, 0, token)
+
+
+def ble_pairing_status(p):
+    if (len(p) != 20 or p[:2] != bytes((1, BLE_PAIR_EVENT)) or p[2] > 0x13 or
+            p[3] > 1 or any(p[12:16]) or not u32(p, 16)):
+        raise ValueError('蓝牙授权响应无效')
+    return dict(status=p[2], active=bool(p[3]), passkey=u32(p, 4), remaining=u32(p, 8), token=u32(p, 16))
 
 
 def ipv4(value):
@@ -158,6 +175,8 @@ def setting_command(value):
             baud = u32(p, 8) in (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600) if mask & 4 else u32(p, 8) == 0
             if network and data and baud:
                 return p
+    if p[1] == BLE_PAIR_COMMAND and 1 <= p[2] <= 4 and not p[3] and not any(p[4:16]) and u32(p, 16):
+        return p
     if p[1] == 0x18 and 1 <= p[2] <= 12 and not p[3] and not any(p[4+p[2]:16]) and u32(p,16):
         return p
     if p[1] == 0x12 and p[2:4] == b'\0\0' and p[8:16] == bytes(8) and u32(p, 4) in (125000, 250000, 500000, 1000000):

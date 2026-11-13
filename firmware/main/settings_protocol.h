@@ -1,5 +1,5 @@
 #pragma once
-#include "board_ui_model.h"
+#include "settings_model.h"
 #include "ble_bridge.h"
 
 enum { SETTINGS_COMMAND=0x19, SETTINGS_EVENT=22,

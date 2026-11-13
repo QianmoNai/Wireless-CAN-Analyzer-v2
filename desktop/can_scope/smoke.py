@@ -9,7 +9,7 @@ def run(app, window, output):
     checks = {}
     # Schema v2 reports the C5 dual-controller / TJA1051T/3 CAN-FD
     # capability used by the offline acceptance data.
-    identity=bytes([1,28,2,3,2,0,2,2,2,0,0,1,3,7,1,3,0xe8,3,0x88,0x13]).hex()
+    identity=bytes([1,28,2,3,2,0,2,2,2,0,3,1,3,7,1,3,0xe8,3,0x88,0x13]).hex()
     finished = False
     def js(source, callback=lambda _:None):
         window.views[1].page().runJavaScript(source, callback)
@@ -175,7 +175,7 @@ def run(app, window, output):
         uart=checks.get('uart',{})
         ok=ok and all(uart.get(k) for k in ('visible','canHidden','motorsHidden','sendEnabled','bitrateDisabled','csvDisabled')) and uart.get('binary')=='00 FF 41 E4 B8 AD' and '中' in checks.get('uart_text','') and all(checks.get('uart_restored',{}).get(k) for k in ('can','motorsVisible'))
         info=checks.get('identity',{})
-        ok=ok and 'ESP32-C5' in info.get('identity','') and '2.0.0' in info.get('identity','') and 'CAN2 · CN5' in info.get('port','') and 'v2 C5' in info.get('compatibility','')
+        ok=ok and 'ESP32-C5' in info.get('identity','') and '2.0.3' in info.get('identity','') and 'CAN2 · CN5' in info.get('port','') and 'v2 C5' in info.get('compatibility','')
         ok=ok and '5 GHz · CH 36' in checks.get('wifi',{}).get('networks','')
         ok=ok and 'TX=GPIO11，RX=GPIO12' in uart.get('wiring','')
         usb=checks.get('usb',{})

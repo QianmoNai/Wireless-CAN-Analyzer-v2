@@ -1,4 +1,22 @@
-idf_component_register(SRCS "device_settings.c" "usb_link.c" "uart_bridge.c" "dual_crypto.c" "dual_protocol.c" "dual_session.c" "dual_link.c" "network_protocol.c" "network_diagnostics.c" "wifi_uart_diag.c" "network_identity.c" "network_link.c" "can_demo.c" "ble_bridge.c" "name_store.c" "feedback_poll.c" "home_status.c" "can_load.c" "can_rates.c" "ack_delivery.c" "notify_resource.c" "notify_schedule.c" "ble_connection_policy.c" "board_io.c" "board_can.c" "board_status_led.c" "board_ui.c" "board_buzzer.c" "board_ui_model.c" "board_ui_animation.c" "board_ui_render.c" "board_ui_font.c" "board_ui_data.c" INCLUDE_DIRS "." PRIV_REQUIRES esp_app_format REQUIRES esp_driver_usb_serial_jtag esp_driver_uart esp_wifi esp_netif esp_event esp-tls mbedtls esp_driver_twai bt nvs_flash esp_timer esp_lcd esp_driver_spi esp_driver_gpio esp_driver_ledc esp_driver_i2c)
+set(board_sources
+    "device_settings.c" "settings_model.c" "usb_link.c" "uart_bridge.c"
+    "dual_crypto.c" "dual_protocol.c" "dual_session.c" "dual_link.c"
+    "network_protocol.c" "network_diagnostics.c" "wifi_uart_diag.c" "network_identity.c" "network_link.c"
+    "can_demo.c" "ble_bridge.c" "name_store.c" "feedback_poll.c" "home_status.c" "can_load.c" "can_rates.c"
+    "ack_delivery.c" "notify_resource.c" "notify_schedule.c" "ble_connection_policy.c"
+    "board_can.c" "board_buzzer.c")
+set(board_requires esp_driver_usb_serial_jtag esp_driver_uart esp_wifi esp_netif esp_event esp-tls mbedtls esp_driver_twai bt nvs_flash esp_timer esp_driver_gpio esp_driver_ledc)
+if(IDF_TARGET STREQUAL "esp32c5")
+    list(APPEND board_sources "board_mini_status.c" "board_keys.c")
+    list(APPEND board_requires esp_driver_rmt)
+else()
+    list(APPEND board_sources "board_status_led.c")
+    if(CONFIG_CAN_LOCAL_PANEL)
+        list(APPEND board_sources "board_ui.c" "board_ui_model.c" "board_ui_animation.c" "board_ui_render.c" "board_ui_font.c" "board_ui_data.c")
+        list(APPEND board_requires esp_lcd esp_driver_spi)
+    endif()
+endif()
+idf_component_register(SRCS ${board_sources} INCLUDE_DIRS "." PRIV_REQUIRES esp_app_format REQUIRES ${board_requires})
 option(CAN_DUAL_UART_LOOPBACK_TEST "TEST ONLY: dual B echoes wireless UART without physical UART output" OFF)
 option(CAN_DUAL_RATE_6M "Experimental dual ESP-NOW 6 Mbps PHY (normally OFF)" OFF)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE CAN_DUAL_RATE_6M=$<BOOL:${CAN_DUAL_RATE_6M}>)
@@ -25,6 +43,6 @@ if(NOT CAN_WIFI_TLS_BATCH MATCHES "^(16|32|64)$")
 endif()
 target_compile_definitions(${COMPONENT_LIB} PRIVATE CAN_WIFI_TLS_BATCH=${CAN_WIFI_TLS_BATCH})
 option(CAN_PANEL_BENCHMARK "Temporarily exercise local page transitions and print frame times" OFF)
-if(CAN_PANEL_BENCHMARK)
+if(CAN_PANEL_BENCHMARK AND CONFIG_CAN_LOCAL_PANEL)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE CAN_PANEL_BENCHMARK=1)
 endif()

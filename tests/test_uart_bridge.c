@@ -1,5 +1,8 @@
 // Drive the real UART worker one turn at a time; no physical UART is claimed.
 #include "sim.h"
+#if CONFIG_IDF_TARGET_ESP32C5
+void board_status_led_activity(unsigned channel) {(void)channel;}
+#endif
 #include "../firmware/main/uart_bridge.c"
 #include <stdio.h>
 struct queue {unsigned count,limit;size_t size;uint8_t *data;};

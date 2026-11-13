@@ -8,7 +8,6 @@
 #include "board_ui_render.h"
 #include "board_ui_animation.h"
 #include "board_buzzer.h"
-#include "board_io.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "driver/spi_master.h"
@@ -65,9 +64,7 @@ static esp_err_t setup_io(void)
     esp_err_t err=gpio_config(&outputs); if (err!=ESP_OK) return err;
     err=board_buzzer_init(); if(err!=ESP_OK)return err;
     gpio_config_t buttons={.pin_bit_mask=(1ULL<<PIN_BT1)
-#if !CONFIG_IDF_TARGET_ESP32C5
         |(1ULL<<PIN_BT2)|(1ULL<<PIN_BT3)
-#endif
         ,
         .mode=GPIO_MODE_INPUT,.pull_up_en=GPIO_PULLUP_ENABLE};
     err=gpio_config(&buttons); if (err!=ESP_OK) return err;
@@ -96,15 +93,7 @@ static esp_err_t setup_panel(esp_lcd_panel_handle_t *panel, esp_lcd_panel_io_han
 #endif
         .data_endian=LCD_RGB_DATA_ENDIAN_LITTLE,.bits_per_pixel=16};
     err=esp_lcd_new_panel_st7789(*io,&device,panel); if (err!=ESP_OK) goto fail;
-#if CONFIG_IDF_TARGET_ESP32C5
-    // Hardware RESETs is on U6 P3, not an ESP GPIO. Keep SPI idle while pulsing.
-    err=board_io_lcd_reset(false); if (err!=ESP_OK) goto fail;
-    vTaskDelay(pdMS_TO_TICKS(10));
-    err=board_io_lcd_reset(true); if (err!=ESP_OK) goto fail;
-    vTaskDelay(pdMS_TO_TICKS(120));
-#else
     err=esp_lcd_panel_reset(*panel); if (err!=ESP_OK) goto fail;
-#endif
     err=esp_lcd_panel_init(*panel); if (err!=ESP_OK) goto fail;
     err=esp_lcd_panel_set_gap(*panel,CONFIG_CAN_LCD_X_GAP,CONFIG_CAN_LCD_Y_GAP); if (err!=ESP_OK) goto fail;
 #if CONFIG_CAN_LCD_INVERT
@@ -131,11 +120,7 @@ static void ui_task(void *arg)
     ui_animation_t animation;ui_animation_init(&animation,&ui);
     bool save_failed=false, panel_ready=false;
     ui_button_t keys[3]={0};
-#if CONFIG_IDF_TARGET_ESP32C5
-    ui_button_t direct_key={0};
-#else
     const int pins[]={PIN_BT1,PIN_BT2,PIN_BT3};
-#endif
     esp_lcd_panel_handle_t panel=NULL; esp_lcd_panel_io_handle_t io=NULL;
     uint16_t *pixels[2]={NULL,NULL};
     esp_err_t err=setup_io();
@@ -172,20 +157,8 @@ static void ui_task(void *arg)
             printf("PANEL_ACTION %u at=%"PRIu32" page=%u\n",benchmark_action,now,ui.page);
         }
 #endif
-#if CONFIG_IDF_TARGET_ESP32C5
-        uint8_t inputs=0xff;
-        bool inputs_valid=board_io_inputs(&inputs);
-        ui_key_event_t direct_event=ui_button_sample(&direct_key,gpio_get_level(PIN_BT1)==0,now);
-#endif
         for (unsigned i=0;i<3;i++) {
-#if CONFIG_IDF_TARGET_ESP32C5
-            // U8 pins 3/2/1 -> P0/P1/P2: previous/action/next. BT1 duplicates
-            // the middle action key; no quadrature assumptions or GPIO23/24.
-            ui_key_event_t event=inputs_valid?ui_button_sample(&keys[i],(inputs&(1u<<i))==0,now):KEY_NONE;
-            if (i==1 && direct_event!=KEY_NONE) event=direct_event;
-#else
             ui_key_event_t event=ui_button_sample(&keys[i],gpio_get_level(pins[i])==0,now);
-#endif
             if (event==KEY_NONE) continue;
             uint8_t previous_volume=ui.volume;
             if(ui.link_menu) {

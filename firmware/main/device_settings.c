@@ -1,4 +1,9 @@
+#include "sdkconfig.h"
 #include "device_settings.h"
+#include "board_status_led.h"
+#if CONFIG_CAN_LOCAL_PANEL
+#include "board_ui_model.h"
+#endif
 #include "network_link.h"
 #include "uart_bridge.h"
 #include "freertos/semphr.h"
@@ -29,7 +34,9 @@ uint32_t device_settings_read(ui_model_t *ui) {
     ui->wifi=saved.wifi;ui->usb=saved.usb;ui->dual_role=saved.dual_role;
     ui->uart=saved.uart;ui->uart_baud=saved.uart_baud;
     // A remote mode change may remove the currently selected settings row.
+#if CONFIG_CAN_LOCAL_PANEL
     if(ui->selected>=ui_setting_count(ui)){ui->selected=0;ui->editing=false;}
+#endif
     if(!ui->dual_role)ui->link_menu=false;
     return value;
 }
@@ -59,7 +66,25 @@ int device_settings_command(const uint8_t p[20],bridge_packet_t *reply) {
     *reply=(bridge_packet_t){.bytes={1,SETTINGS_EVENT,result,ui_mode(&ui),ui.uart}};
     wire_put_u32(reply->bytes+8,ui_uart_baud(&ui));
     wire_put_u32(reply->bytes+16,wire_u32(p+16));
-    xSemaphoreGive(guard);return 0;
+    xSemaphoreGive(guard);
+    if(p[2])board_status_led_feedback(result==1?BOARD_FEEDBACK_CHANGED:BOARD_FEEDBACK_ERROR);
+    return 0;
+}
+bool device_settings_local(unsigned action) {
+    if(!atomic_load(&initialized) || action>DEVICE_LOCAL_MUTE)return false;
+    xSemaphoreTake(guard,portMAX_DELAY);
+    ui_model_t ui;ui_model_init(&ui,current);
+    if(action==DEVICE_LOCAL_MUTE)ui.sound=!ui.sound;
+    else {
+        unsigned mode=action==DEVICE_LOCAL_BLE?0:ui_mode(&ui)==0?1:ui_mode(&ui)==1?4:0;
+        ui.wifi=mode==1;ui.usb=mode==4;ui.dual_role=0;
+    }
+    uint32_t next=ui_model_settings(&ui);
+    bool ok=next==persisted || save(next);
+    if(ok){current=persisted=next;dirty=false;save_failed=false;board_status_led_sound(ui.sound);}
+    else save_failed=true;
+    xSemaphoreGive(guard);
+    return ok;
 }
 static void step(void) {
     xSemaphoreTake(guard,portMAX_DELAY);
@@ -72,6 +97,7 @@ static void step(void) {
     ui_model_t ui;ui_model_init(&ui,value);
     // Never hold the settings mutex while resetting a transport. In particular,
     // the USB parser holds its own mutex while executing a settings request.
+    board_status_led_sound(ui.sound);
     network_set_mode(ui_mode(&ui));uart_bridge_configure(ui.uart,ui_uart_baud(&ui));
 }
 static void worker(void *arg) {

@@ -4,7 +4,8 @@ function wifiNotice(message){if(message!==undefined)$('wifiResult').textContent=
 function refreshNetworkControls(){
  $('connectionMode').value=transportMode;$('transportBadge').textContent=transportMode==='usb'?'USB直连':transportMode==='wifi'?'Wi-Fi':'BLE';
  $('lanManual').hidden=transportMode!=='wifi';
- for(const id of ['wifiRefresh','wifiScan','wifiSave','wifiClear'])$(id).disabled=wifiBusy||!connected||transportMode!=='ble';
+ for(const id of ['wifiRefresh','wifiSave','wifiClear'])$(id).disabled=wifiBusy||!connected||!['ble','usb'].includes(transportMode);
+ $('wifiScan').disabled=wifiBusy||!connected||transportMode!=='ble';
  $('connectionMode').disabled=wifiBusy;$('wifiPassword').disabled=wifiBusy;$('wifiSsid').disabled=wifiBusy;$('wifiNetworks').disabled=wifiBusy;
 }
 function selectConnectionMode(value){invoke('connectionMode',value)}
@@ -13,7 +14,7 @@ function wifiRequest(op){
  const ssid=$('wifiSsid').value,password=$('wifiPassword').value;
  if(op===5){const count=new TextEncoder().encode(ssid).length;if(!count||count>32){wifiNotice('Wi-Fi 名称须为 1–32 个 UTF-8 字节');return;}if(password&&!(/^[\x20-\x7e]{8,63}$/.test(password)||/^[0-9a-fA-F]{64}$/.test(password))){wifiNotice('密码须为 8–63 个英文字符；开放网络留空');return;}}
  if(op===6&&!confirm('清除设备保存的 Wi-Fi 名称和密码？之后可通过蓝牙重新配置。'))return;
- wifiNotice('正在处理；首次配对请在系统配对窗口输入设备屏幕上的六位码。若未弹出输入框，请检查系统的蓝牙配对请求通知。');
+ wifiNotice('正在处理；首次 BLE 配对必须先由 USB 直连或已认证主机开启配对窗口。密码只在系统配对窗口输入，不会写入日志。');
  invoke('wifiConfigure',op,ssid,password);if(op===5)$('wifiPassword').value='';
 }
 function wifiChannelLabel(channel){return Number.isInteger(channel)&&channel>=1&&channel<=14?' · 2.4 GHz · CH '+channel:Number.isInteger(channel)&&channel>=32&&channel<=177?' · 5 GHz · CH '+channel:'';}

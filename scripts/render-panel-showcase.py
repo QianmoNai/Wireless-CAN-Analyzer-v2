@@ -29,7 +29,7 @@ def main():
     snapshots=[]
     with tempfile.TemporaryDirectory(prefix='can-showcase-') as temp:
         folder=Path(temp);binary=folder/'renderer'
-        subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Ifirmware/main','tests/render_board_ui_showcase.c','firmware/main/board_ui_render.c','firmware/main/board_ui_animation.c','firmware/main/board_ui_model.c','firmware/main/board_ui_font.c','-o',str(binary)],cwd=ROOT,check=True)
+        subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Ifirmware/main','tests/render_board_ui_showcase.c','firmware/main/board_ui_render.c','firmware/main/board_ui_animation.c','firmware/main/board_ui_model.c', 'firmware/main/settings_model.c','firmware/main/board_ui_font.c','-o',str(binary)],cwd=ROOT,check=True)
         subprocess.run([str(binary),str(folder)],check=True)
         process=subprocess.Popen(['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','rgb24','-s','1280x900','-r','20','-i','-','-an','-c:v','libx264','-preset','medium','-crf','18','-pix_fmt','yuv420p','-movflags','+faststart',str(args.output)],stdin=subprocess.PIPE)
         for frame in range(920):

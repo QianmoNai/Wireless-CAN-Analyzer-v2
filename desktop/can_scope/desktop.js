@@ -11,7 +11,7 @@
  document.head.append(detailLayout);
  $('connectionMode').add(new Option('USB直连','usb'));
  $('connectionMode').parentElement.classList.add('desktop-connection-field');
- const usbHint=document.createElement('p');usbHint.className='hint';usbHint.textContent='USB直连：屏幕切换到 USB直连，用数据线连接原生 USB 口，搜索并选择串口。外接单片机仍使用 TX/RX 引脚。';$('connectionMode').parentElement.append(usbHint);
+ const usbHint=document.createElement('p');usbHint.className='hint';usbHint.textContent='USB直连：在远程设置切换到 USB 直连，用数据线连接原生 USB 口，搜索并选择串口。外接单片机仍使用 TX/RX 引脚。';$('connectionMode').parentElement.append(usbHint);
  document.querySelector('.eyebrow').textContent='DESKTOP · LINUX / WINDOWS';
  const serialOptions=document.createElement('label');serialOptions.className='hint';serialOptions.style.cssText='display:flex;align-items:center;gap:8px;margin:10px 0';serialOptions.hidden=true;
  serialOptions.innerHTML='<input type="checkbox" id="desktopAllSerial" style="width:auto">显示系统串口 / 缺少 USB 描述的端口';
@@ -37,7 +37,7 @@
  $('view-live').append(panel);
  $('sendKind').onchange=()=>{$('sendData').disabled=$('sendKind').value==='rtr'};
  $('sendProtocol').onchange=()=>{$('sendDlc').max=$('sendProtocol').value==='fd'?15:8;$('sendBrs').disabled=$('sendProtocol').value!=='fd';$('sendEsi').disabled=$('sendProtocol').value!=='fd'};
- $('sendOnce').onclick=()=>{try{if(!connected)throw Error('请先连接设备');if(window.uartMode)throw Error('请先在设备屏幕切回 CAN');const id=$('sendId').value.trim().replace(/^0x/i,''),raw=$('sendData').value.trim(),remote=$('sendKind').value==='rtr',fd=$('sendProtocol').value==='fd',dlc=Number($('sendDlc').value);if(!/^[0-9a-f]{1,8}$/i.test(id))throw Error('请输入十六进制 CAN ID');if(!remote&&raw&&!/^[0-9a-f]{2}(\s+[0-9a-f]{2})*$/i.test(raw))throw Error('数据须为两位十六进制字节，以空格分隔');const data=remote?[]:raw?raw.split(/\s+/).map(x=>parseInt(x,16)):[];const lengths=fd?[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]:[0,1,2,3,4,5,6,7,8];if(!Number.isInteger(dlc)||dlc<0||dlc>=lengths.length||(!remote&&data.length!==lengths[dlc]))throw Error('DLC 与数据长度不一致');invoke('manual',{identifier:parseInt(id,16),data,extended:$('sendFormat').value==='ext',remote,dlc,channel:Number($('sendChannel').value),fd,brs:$('sendBrs').checked,esi:$('sendEsi').checked})}catch(e){toast(e.message)}};
+ $('sendOnce').onclick=()=>{try{if(!connected)throw Error('请先连接设备');if(window.uartMode)throw Error('请先在远程设置切回 CAN');const id=$('sendId').value.trim().replace(/^0x/i,''),raw=$('sendData').value.trim(),remote=$('sendKind').value==='rtr',fd=$('sendProtocol').value==='fd',dlc=Number($('sendDlc').value);if(!/^[0-9a-f]{1,8}$/i.test(id))throw Error('请输入十六进制 CAN ID');if(!remote&&raw&&!/^[0-9a-f]{2}(\s+[0-9a-f]{2})*$/i.test(raw))throw Error('数据须为两位十六进制字节，以空格分隔');const data=remote?[]:raw?raw.split(/\s+/).map(x=>parseInt(x,16)):[];const lengths=fd?[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]:[0,1,2,3,4,5,6,7,8];if(!Number.isInteger(dlc)||dlc<0||dlc>=lengths.length||(!remote&&data.length!==lengths[dlc]))throw Error('DLC 与数据长度不一致');invoke('manual',{identifier:parseInt(id,16),data,extended:$('sendFormat').value==='ext',remote,dlc,channel:Number($('sendChannel').value),fd,brs:$('sendBrs').checked,esi:$('sendEsi').checked})}catch(e){toast(e.message)}};
  // Keep one current result per request rather than leaving its old waiting line.
  const manualResultRows=new Map();
  function showManualResult(result){
@@ -87,5 +87,5 @@
   uartControls();$('desktopCsv').disabled=!!window.uartMode;$('desktopCsv').title=window.uartMode?'CSV 导出适用于 CAN 帧记录':''};
  // App lifecycle copy differs on desktop: minimizing does not disconnect.
  document.querySelectorAll('.protocol').forEach(p=>{p.textContent='CAN Scope Desktop '+version+' · 本地运行 · 关闭窗口断开连接；最小化继续监控。'});
- document.querySelectorAll('p').forEach(p=>{if(p.textContent.includes('在手机输入设备屏幕'))p.textContent=p.textContent.replace('在手机输入设备屏幕','在系统蓝牙配对窗口输入设备屏幕')});
+ document.querySelectorAll('p').forEach(p=>{if(p.textContent.includes('在手机输入临时配对码'))p.textContent=p.textContent.replace('在手机输入临时配对码','在系统蓝牙配对窗口输入主机显示的临时码')});
 })();

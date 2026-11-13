@@ -34,7 +34,7 @@ final class LanTransport implements AutoCloseable {
    Socket tcp=sockets.open(ip);rawSocket=tcp;socket=tcp;if(closed){tcp.close();return;}tcp.connect(new InetSocketAddress(ip,port),5000);tcp.setSoTimeout(5000);
    SSLSocket tls=(SSLSocket)context.getSocketFactory().createSocket(tcp,ip,port,true);socket=tls;tls.setEnabledProtocols(new String[]{"TLSv1.2"});tls.startHandshake();
    if(closed){tls.close();return;}OutputStream out=tls.getOutputStream();out.write(new byte[]{'C','A','N','1'});out.write(key);out.flush();Arrays.fill(key,(byte)0);
-   DataInputStream in=new DataInputStream(tls.getInputStream());byte[] accepted=new byte[4];in.readFully(accepted);if(!Arrays.equals(accepted,new byte[]{'O','K','0','1'}))throw new IOException("设备未接受局域网连接，请检查屏幕通信模式");
+   DataInputStream in=new DataInputStream(tls.getInputStream());byte[] accepted=new byte[4];in.readFully(accepted);if(!Arrays.equals(accepted,new byte[]{'O','K','0','1'}))throw new IOException("设备未接受局域网连接，请检查设备通信模式");
    tls.setSoTimeout(12000);listener.connected(this);
    new Thread(()->{try{while(!closed){byte[] p=writes.poll(3,TimeUnit.SECONDS);if(p==null){p=new byte[20];p[0]=1;p[1]=0x7f;}out.write(p);out.flush();}}catch(Exception e){failure(e);}},"CAN-LAN-write").start();
    readPackets(in);

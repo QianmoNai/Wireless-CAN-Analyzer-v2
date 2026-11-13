@@ -1,17 +1,11 @@
 #include "board_status_led.h"
 #include "sdkconfig.h"
 
-#if CONFIG_CAN_STATUS_LED && (CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5)
+#if CONFIG_CAN_STATUS_LED && CONFIG_IDF_TARGET_ESP32S3
 #include "board_pins.h"
-#if CONFIG_IDF_TARGET_ESP32C5
-#include "board_io.h"
-static esp_err_t led_level(bool on) {return board_io_status_led(on);}
-static esp_err_t led_output(void) {return ESP_OK;}
-#else
 #include "driver/gpio.h"
 static esp_err_t led_level(bool on) {return gpio_set_level(BOARD_STATUS_LED,on);}
 static esp_err_t led_output(void) {return gpio_set_direction(BOARD_STATUS_LED,GPIO_MODE_OUTPUT);}
-#endif
 #include "esp_log.h"
 
 enum { PULSE_MS = 50, MIN_ON_MS = 150 };
@@ -30,7 +24,7 @@ static void disable_led(void)
 void board_status_led_init(void)
 {
     ready = sampled = linked = output = pulsing = pulsed = activity_pending = false;
-    // Logical off: active-high GPIO on S3, active-low expander sink on C5.
+    // Logical off for the legacy S3 active-high GPIO.
     if (led_level(false) != ESP_OK ||
         led_output() != ESP_OK) {
         disable_led();

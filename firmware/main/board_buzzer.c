@@ -1,6 +1,6 @@
 #include "board_buzzer.h"
 #include "board_pins.h"
-#include "board_ui_model.h"
+#include "settings_model.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 
@@ -15,7 +15,13 @@ esp_err_t board_buzzer_init(void)
     err=gpio_set_direction(BUZZER_PIN,GPIO_MODE_OUTPUT);
     if(err!=ESP_OK)return err;
     ledc_timer_config_t timer={.speed_mode=LEDC_LOW_SPEED_MODE,.duty_resolution=LEDC_TIMER_10_BIT,
-        .timer_num=LEDC_TIMER_1,.freq_hz=20000,.clk_cfg=LEDC_AUTO_CLK};
+        .timer_num=LEDC_TIMER_1,.freq_hz=
+#if CONFIG_IDF_TARGET_ESP32C5
+        3000,
+#else
+        20000,
+#endif
+        .clk_cfg=LEDC_AUTO_CLK};
     err=ledc_timer_config(&timer);
     if(err!=ESP_OK)return err;
     ledc_channel_config_t channel={.gpio_num=BUZZER_PIN,.speed_mode=LEDC_LOW_SPEED_MODE,
@@ -42,7 +48,12 @@ esp_err_t board_buzzer_set(bool enabled, uint8_t volume)
     // Experimental power-gating levels, not calibrated loudness percentages.
     // Conservative low/mid duties limit oscillator interruption; high preserves
     // the original steady DC drive. Actual acoustic response needs listening tests.
+#if CONFIG_IDF_TARGET_ESP32C5
+    // Passive buzzer: never drive steady DC, including the highest volume.
+    const unsigned duties[]={PWM_FULL/8,PWM_FULL/4,PWM_FULL/2};
+#else
     const unsigned duties[]={PWM_FULL*60/100,PWM_FULL*80/100,PWM_FULL};
+#endif
     unsigned duty=enabled?duties[volume]:0;
     if(duty==applied)return ESP_OK;
     esp_err_t err;

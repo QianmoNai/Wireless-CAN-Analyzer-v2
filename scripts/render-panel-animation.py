@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory(prefix='can-panel-animation-') as temporary:
     binary = output/'render-animation'
     subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Ifirmware/main',
                     'tests/render_board_ui_animation.c', 'firmware/main/board_ui_render.c',
-                    'firmware/main/board_ui_animation.c', 'firmware/main/board_ui_model.c',
+                    'firmware/main/board_ui_animation.c', 'firmware/main/board_ui_model.c', 'firmware/main/settings_model.c',
                     'firmware/main/board_ui_font.c', '-o', str(binary)], cwd=ROOT, check=True)
     subprocess.run([str(binary), str(output)], check=True)
     font = ImageFont.load_default(size=16)

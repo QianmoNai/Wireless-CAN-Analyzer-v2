@@ -522,7 +522,7 @@ public class MainActivity extends Activity {
     private void chooseConnectionMode(String mode){
         if(!mode.equals("ble")&&!mode.equals("wifi"))return;
         if(networkBusy()){error("请先完成 Wi-Fi 配置");networkState();return;}
-        if(!connectionMode.equals(mode)){disconnectDevice();connectionMode=mode;getPreferences(MODE_PRIVATE).edit().putString("connection_mode_"+slot,mode).apply();state("idle",mode.equals("wifi")?"请把设备屏幕的通信模式切换为 Wi-Fi，再连接局域网":"请选择蓝牙设备");}
+        if(!connectionMode.equals(mode)){disconnectDevice();connectionMode=mode;getPreferences(MODE_PRIVATE).edit().putString("connection_mode_"+slot,mode).apply();state("idle",mode.equals("wifi")?"请通过远程设置把设备切换为 Wi-Fi，再连接局域网":"请选择蓝牙设备");}
         networkState();
     }
     private void scanLan(){
@@ -532,7 +532,7 @@ public class MainActivity extends Activity {
         if(!networkIp.isEmpty())emit("device",obj("address","wifi:"+networkIp,"name",deviceName,"rssi",0,"transport","wifi"));
         LanTransport.discover(networkId,new LanTransport.Discovery(){
             public void found(String ip,String id){main.post(()->{if(scan!=discoveryGeneration||closed||!foreground)return;networkIp=ip;getPreferences(MODE_PRIVATE).edit().putString("network_ip_"+slot,ip).apply();networkState();emit("device",obj("address","wifi:"+ip,"name",deviceName,"rssi",0,"transport","wifi"));});}
-            public void finished(){main.post(()->{if(scan==discoveryGeneration&&!closed&&!ready&&!lanConnecting)state("idle","搜索完成；未发现时可输入屏幕显示的 IP 地址");});}
+            public void finished(){main.post(()->{if(scan==discoveryGeneration&&!closed&&!ready&&!lanConnecting)state("idle","搜索完成；未发现时可输入设备的 IP 地址（通过 BLE 网络状态查询）");});}
         });
     }
     private void connectLan(String ip){
@@ -568,7 +568,7 @@ public class MainActivity extends Activity {
                 public void networks(JSONArray rows){if(session==generation)emit("wifiScan",obj("rows",rows));}
                 public void finished(String message){if(session==generation){emit("wifiResult",obj("message",message,"busy",false));}}
             },op,ssid,password);
-            provisioner=next;emit("wifiResult",obj("message","正在安全配对；未弹出输入框时，请打开手机通知栏的蓝牙配对请求，输入设备屏幕上的六位码","busy",true));
+            provisioner=next;emit("wifiResult",obj("message","正在安全配对；未弹出输入框时，请打开手机通知栏的蓝牙配对请求，输入主机显示的临时码；首次配对需先用 USB 直连开启窗口","busy",true));
             long until=SystemClock.elapsedRealtime()+6500;
             main.post(new Runnable(){public void run(){if(session!=generation||!next.active())return;if(writing){if(SystemClock.elapsedRealtime()>until){next.cancel();emit("wifiResult",obj("message","设备忙，请稍后重试","busy",false));}else main.postDelayed(this,50);return;}next.start();}});
         }catch(IllegalArgumentException e){error(e.getMessage());}
@@ -1038,7 +1038,7 @@ public class MainActivity extends Activity {
             }}
             synchronized(transportLock){
                 if(settingType==0x13&&data[1]==7&&data[2]!=0)settingsHoldUntil=0;
-                if(settingType==0x12&&data[1]==5){int token=(data[16]&255)|((data[17]&255)<<8)|((data[18]&255)<<16)|((data[19]&255)<<24);if(token==settingToken&&token!=0)settingsHoldUntil=0;}
+                if((settingType==0x12&&data[1]==5)||(settingType==0x19&&data[1]==22)){int token=(data[16]&255)|((data[17]&255)<<8)|((data[18]&255)<<16)|((data[19]&255)<<24);if(token==settingToken&&token!=0)settingsHoldUntil=0;}
             }
             if(data[1]==15){synchronized(transportLock){imuSupported=(data[2]&1)!=0;configureTelemetry();updateHome();}return;}
             if(data[1]==5){synchronized(transportLock){devicePolling=(data[3]&8)!=0;homeTelemetrySupported=(data[3]&64)!=0;detailSupported=(data[3]&128)!=0;int max=java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(12);detailMaxHz=detailSupported&&max>=1&&max<=1000?max:0;configureTelemetry();}}
@@ -1094,7 +1094,7 @@ public class MainActivity extends Activity {
         if(hex==null||!hex.matches("[0-9a-fA-F]{40}")){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error("指令格式错误");return;}
         byte[] data=new byte[20];for(int i=0;i<20;i++)data[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
         if(!MonitorCommands.allowed(data)){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error("监控版仅支持设备设置和达妙反馈查询");return;}
-        if(deviceUart && (data[1]==0x10||data[1]==0x12||data[1]==0x20||(data[1]==0x14&&java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(8)!=0))){error("当前为 UART 数据，请先在设备上切回 CAN");return;}
+        if(deviceUart && (data[1]==0x10||data[1]==0x12||data[1]==0x20||(data[1]==0x14&&java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(8)!=0))){error("当前为 UART 数据，请先在远程设置切回 CAN");return;}
         // Reserve the callback identity before calling Android: callbacks may
         // arrive on another thread before writeCharacteristic returns.
         writeSequence++;

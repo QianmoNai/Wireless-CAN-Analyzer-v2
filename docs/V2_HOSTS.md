@@ -1,6 +1,12 @@
-# v2 2.0.0 三端适配
+# v2 2.0.3 三端适配
 
-固件、Android、Windows / Linux Desktop 统一为 **2.0.0**；Android versionCode=20000。目标硬件档案 v2.0 / ESP32-C5。硬件版本由构建目标决定，没有读取硬件 EEPROM 或探测实物型号。
+固件、Android、Windows / Linux Desktop 统一为 **2.0.3**；Android versionCode=20003。目标硬件档案 v2.1 / ESP32-C5（无线CAN分析仪v2mini）。硬件版本由构建目标决定，没有读取硬件 EEPROM 或探测实物型号。
+
+## v2mini 接线与无屏操作
+
+引脚表与原理图/PCB 的 GPIO2、GPIO8 不一致见 [硬件说明](ESP32_C5.md)。type28 schema 2 保持 20 字节，硬件 minor=1 区分 v2mini；不新增 panel/key 能力位。主机继续识别旧 v2.0 接线，未知身份不推断型号。UART 模式也保持周期身份。
+
+共享界面新增“设备设置 → 远程设置”，复用现有 `0x19` / type22 读取和保存通信模式、CAN/UART、波特率，取消“去设备屏幕操作”的提示。连接切换/超时不冒充保存成功。UART 固定 H2 GPIO11/12，GPIO0/1 为 K1/K2；协议仍为 v1。三端版本为 2.0.3，Android versionCode=20003。
 
 ## 实现与兼容
 
@@ -8,7 +14,7 @@ Android 与两种桌面系统使用共享 WebView 资源解析可选 type28 身�
 
 BLE 保持固定 UUID、20 字节 v1 包和原批量通知，Android 使用 BluetoothLeScanner / TRANSPORT_LE，Windows/Linux 使用 Bleak WinRT/BlueZ，均不使用经典蓝牙 SPP。CUSB、session、type20、ACK/控制优先级与命令不重放策略保持不变；身份不是 ACK 或原始 CAN 数据，不写入 CAN CSV。原能力位仍决定可用设置和订阅功能。协议或 C5 硬件/固件主版本不匹配时显示核对提示；不因可选事件缺失阻断旧协议功能。
 
-设备有两路物理 CAN：CAN1=CN6 / GPIO3/4，CAN2=CN5 / GPIO6/7。C5 固件同时创建两个 TWAI node，每路独立配置经典 CAN 或 CAN FD、只听/正常、过滤和错误恢复；所有帧事件带通道号。App 多通道和桌面多标签代表独立设备连接；“双机”仍是两台 ESP-NOW 设备。
+设备有两路物理 CAN：CAN1=CN6 / GPIO3/4，CAN2=CN5 / GPIO9/10。C5 固件同时创建两个 TWAI node，每路独立配置经典 CAN 或 CAN FD、只听/正常、过滤和错误恢复；所有帧事件带通道号。App 多通道和桌面多标签代表独立设备连接；“双机”仍是两台 ESP-NOW 设备。
 
 板上 U2/U3 型号按用户确认记录为 NXP **TJA1051T/3**：VCC=5 V、VIO=3.3 V、S 接地为正常模式，支持 CAN FD 数据段最高 5 Mbit/s。身份 type28 schema 2 的 `fd_supported=1`、通道掩码 `0x03`、仲裁段上限 1 Mbit/s、数据段上限 5 Mbit/s 只对 C5 v2 报告；旧固件/旧芯片仍按单路经典 CAN 回退。
 
@@ -44,5 +50,9 @@ Windows 与 Linux 共用代码；当前本机为 Linux，未进行 Windows 打�
 - CAN1/CAN2 分别构建部署后核对 CN6/CN5、125/250/500/1000 kbit/s、STD/EXT/RTR、发送确认、错误恢复；确认未选总线不混入会话。
 - Android 手机、Windows WinRT、Linux BlueZ 的扫描、连接、MTU23/批量通知、安全配对、断线重连与后台生命周期。
 - 2.4/5 GHz AP 的扫描/自动选择、TLS/发现、跨频段局域网互访、Wi-Fi 与 2.4 GHz ESP-NOW 模式切换。
-- UART1 H1 双向字节、ST7789、TCA9534 拨轮/RESET/LED、蜂鸣器；不能把元数据支持当作外设实测。
+- H2 GPIO11/12 双向字节、三颗 GPIO 活动灯、GPIO7 设置灯、K1/K2、WS2812、3 kHz 无源蜂鸣器；不能把元数据支持当作外设实测。
 - 单核持续负载、NVS 写入/TLS 并发、队列丢弃、任务栈/heap 与物理 CAN 目的端收包。历史 v1 实测仍只属于原台架条件。
+
+## v2mini 本轮离线验证
+
+2.0.3 本轮结果见 `/home/qianmo/grokbot/v2mini-keys-summary.md`；构建/模拟均不代表实板验证。

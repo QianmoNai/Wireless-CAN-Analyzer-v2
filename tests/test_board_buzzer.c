@@ -32,7 +32,13 @@ esp_err_t gpio_set_direction(gpio_num_t pin,gpio_mode_t mode)
 esp_err_t ledc_timer_config(const ledc_timer_config_t *c)
 {
     assert(c->timer_num==LEDC_TIMER_1 && c->speed_mode==LEDC_LOW_SPEED_MODE);
-    assert(c->duty_resolution==LEDC_TIMER_10_BIT && c->freq_hz==20000);
+    assert(c->duty_resolution==LEDC_TIMER_10_BIT && c->freq_hz==
+#if CONFIG_IDF_TARGET_ESP32C5
+        3000
+#else
+        20000
+#endif
+    );
     return ESP_OK;
 }
 esp_err_t ledc_channel_config(const ledc_channel_config_t *c)
@@ -72,7 +78,11 @@ int main(void)
     unsigned previous_writes=writes;
     assert(board_buzzer_set(true,UI_VOLUME_LOW)==ESP_OK && writes==previous_writes);
     assert(board_buzzer_set(true,UI_VOLUME_MEDIUM)==ESP_OK && pwm && active_duty>low);
+    #if CONFIG_IDF_TARGET_ESP32C5
+    assert(board_buzzer_set(true,UI_VOLUME_HIGH)==ESP_OK && pwm && active_duty==512);
+#else
     assert(board_buzzer_set(true,UI_VOLUME_HIGH)==ESP_OK && !pwm && output_level==1);
+#endif
     assert(board_buzzer_set(true,UI_VOLUME_LOW)==ESP_OK && pwm && active_duty==low);
     assert(board_buzzer_set(false,255)==ESP_OK);silent();
     previous_writes=writes;

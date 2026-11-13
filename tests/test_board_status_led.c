@@ -11,7 +11,6 @@
 #if CONFIG_CAN_STATUS_LED && (CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5)
 
 #include "driver/gpio.h"
-#include "board_io.h"
 
 enum { CALL_LEVEL, CALL_DIRECTION };
 typedef struct { unsigned kind, value; } call_t;

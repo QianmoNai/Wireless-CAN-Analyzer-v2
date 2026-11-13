@@ -1,13 +1,13 @@
 #pragma once
 #include "sdkconfig.h"
 
-// Chip GPIO numbers, not U1 header positions. C5 wiring: LCEDA v2 main branch,
-// SCH_PAGE ticket 38950, 2026-11-08 14:38:55. See docs/ESP32_C5.md.
+// Chip GPIO numbers, not U1 header positions. v2mini schematic ticket 45301,
+// 2026-11-13 01:49:16. Final user pin assignment overrides the original schematic and stale PCB nets.
 #if CONFIG_IDF_TARGET_ESP32C5
 #define BOARD_CAN1_TX 3
 #define BOARD_CAN1_RX 4
-#define BOARD_CAN2_TX 6
-#define BOARD_CAN2_RX 7
+#define BOARD_CAN2_TX 9
+#define BOARD_CAN2_RX 10
 #if CONFIG_CAN_LOCAL_PORT == 2
 #define BOARD_CAN_TX BOARD_CAN2_TX
 #define BOARD_CAN_RX BOARD_CAN2_RX
@@ -17,31 +17,24 @@
 #define BOARD_CAN_RX BOARD_CAN1_RX
 #define BOARD_CAN_UNUSED_TX BOARD_CAN2_TX
 #endif
-#define BOARD_CAN_STB -1 // U2/U3 S pin 7 is wired to GND: always normal mode.
-#define BOARD_UART_TX 11
-#define BOARD_UART_RX 12
-#define BOARD_USB_DM 13 // Chip fixed; U1 module's internal USB is not drawn.
+#define BOARD_CAN_STB -1 // Both transceiver S pins are grounded.
+#define BOARD_UART_TX 11 // H2.4 TX2; also the chip's default UART0 TX pad.
+#define BOARD_UART_RX 12 // H2.3 RX2; module USB-UART wiring is not shown.
+#define BOARD_UART_PORT 2
+#define BOARD_USB_DM 13 // Fixed USB pads; module internal wiring is not shown.
 #define BOARD_USB_DP 14
-#define BOARD_STATUS_LED -1 // No direct GPIO LED; U6 P7 -> LED1, active low.
-#define BOARD_BT1 5
-#define BOARD_BT2 -1
-#define BOARD_BT3 -1
-#define BOARD_I2C_SDA 0
-#define BOARD_I2C_SCL 1
-#define BOARD_TCA9534_ADDR 0x20 // A2/A1/A0 grounded, TCA9534 (not 9534A).
-#define BOARD_TCA_INPUT_MASK 0x07
-#define BOARD_TCA_LCD_RESET 3
-#define BOARD_TCA_LED1 7
-#define BOARD_BACKLIGHT 2
-#define BOARD_LCD_RESET -1 // U6 P3 RESETs; external active-low reset.
-#define BOARD_LCD_DC 8
-#define BOARD_LCD_CS -1 // U4 pin 8 is grounded; dedicated SPI2 bus.
-#define BOARD_LCD_MOSI 9
-#define BOARD_LCD_CLOCK 10
-#define BOARD_BUZZER 15
+#define BOARD_LED_CAN1 2 // LED-C1, active-high
+#define BOARD_LED_CAN2 5 // former LED-U2, active-high
+#define BOARD_LED_UART 6 // former LED-U1; H2 activity, active-high
+#define BOARD_LED_SETTINGS 7 // former LED-C2; strapping load, output only after boot
+#define BOARD_KEY_K1 0 // active-low to GND, internal pull-up
+#define BOARD_KEY_K2 1 // active-low to GND, internal pull-up
+#define BOARD_WS2812 15
+#define BOARD_BUZZER 8 // Passive 3 kHz buzzer via AO3400A.
 #elif CONFIG_IDF_TARGET_ESP32S3
 #define BOARD_CAN_TX 4
 #define BOARD_CAN_RX 5
+#define BOARD_UART_PORT 1
 #define BOARD_UART_TX 43
 #define BOARD_UART_RX 44
 #define BOARD_USB_DM 19
@@ -64,16 +57,17 @@
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32C5
-// All routed application GPIOs are unique. Reserve both CAN ports and the
-// I2C bus even with panel/LED disabled; never shift the -1 (absent) sentinels.
 #define BOARD_PIN_BIT(pin) (1ULL << (pin))
 #define BOARD_ACTIVE_PINS (BOARD_PIN_BIT(BOARD_CAN1_TX) | BOARD_PIN_BIT(BOARD_CAN1_RX) | \
     BOARD_PIN_BIT(BOARD_CAN2_TX) | BOARD_PIN_BIT(BOARD_CAN2_RX) | \
     BOARD_PIN_BIT(BOARD_UART_TX) | BOARD_PIN_BIT(BOARD_UART_RX) | \
-    BOARD_PIN_BIT(BOARD_I2C_SDA) | BOARD_PIN_BIT(BOARD_I2C_SCL) | BOARD_PIN_BIT(BOARD_BT1) | \
-    BOARD_PIN_BIT(BOARD_BACKLIGHT) | BOARD_PIN_BIT(BOARD_LCD_DC) | BOARD_PIN_BIT(BOARD_LCD_MOSI) | \
-    BOARD_PIN_BIT(BOARD_LCD_CLOCK) | BOARD_PIN_BIT(BOARD_BUZZER))
+    BOARD_PIN_BIT(BOARD_LED_CAN1) | BOARD_PIN_BIT(BOARD_LED_UART) | \
+    BOARD_PIN_BIT(BOARD_LED_CAN2) | BOARD_PIN_BIT(BOARD_WS2812) | \
+    BOARD_PIN_BIT(BOARD_BUZZER) | BOARD_PIN_BIT(BOARD_KEY_K1) | \
+    BOARD_PIN_BIT(BOARD_KEY_K2) | BOARD_PIN_BIT(BOARD_LED_SETTINGS))
 _Static_assert(__builtin_popcountll(BOARD_ACTIVE_PINS) == 14, "Board GPIO assignments overlap");
-_Static_assert((BOARD_ACTIVE_PINS & ((0x7fULL << 16) | (3ULL << 13))) == 0 &&
-               (BOARD_ACTIVE_PINS >> 29) == 0, "Board GPIO uses flash/PSRAM, USB or invalid pads");
+_Static_assert(BOARD_ACTIVE_PINS == 0x9fffULL, "v2mini must reserve USB13/14 and storage pads");
+_Static_assert(BOARD_LED_SETTINGS == 7 && BOARD_KEY_K1 == 0 && BOARD_KEY_K2 == 1,
+               "v2mini has exactly two keys; GPIO7 is the settings LED");
+_Static_assert(BOARD_UART_TX == 11 && BOARD_UART_RX == 12, "UART is always H2");
 #endif

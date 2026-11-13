@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>CAN Scope · 在手机和电脑上，看懂你的 CAN 与 UART 数据。</strong><br>
-  ESP32-C5 固件 · Android App · Windows / Linux 桌面端 · 本机屏幕
+  ESP32-C5 固件 · Android App · Windows / Linux 桌面端 · v2mini 无屏硬件
 </p>
 
 <p align="center">
@@ -26,11 +26,11 @@
   <a href="#docs">文档导航</a>
 </p>
 
-**Wireless-CAN-Analyzer-v2（CAN Scope v2）** 的目标硬件是 **ESP32-C5**。当前 v2 2.0.0 完成固件和三端适配、编译与离线测试；引脚已按 11-08 的立创EDA工程适配，实物通信尚未验证。C5 的实际接线、芯片适配边界和构建方法见 [ESP32-C5 迁移说明](docs/ESP32_C5.md)。本仓库继承的 v1 Release、照片及 S3 实测记录不代表 C5 版本已经发布或通过验收。
+**Wireless-CAN-Analyzer-v2（CAN Scope v2）** 的目标硬件是 **ESP32-C5**。当前 v2 2.0.3 完成固件和三端适配、编译与离线测试；引脚已按 11-13 的 v2mini 原理图适配，实物通信尚未验证。C5 的实际接线、芯片适配边界和构建方法见 [ESP32-C5 迁移说明](docs/ESP32_C5.md)。本仓库继承的 v1 Release、照片及 S3 实测记录不代表 C5 版本已经发布或通过验收。
 
 **CAN Scope** 是面向机器人与嵌入式调试的 CAN / UART 工具，提供 ESP32-C5 固件、Android App 和 Windows / Linux 桌面端完整源码。通过蓝牙、局域网或 USB 查看原始报文、电机与 IMU 状态、实时曲线，也能把外部单片机的 UART 字节流带到手机和电脑上。
 
-设备带有独立屏幕和按键，可查看状态、切换通信方式及保存设置。两台设备还能通过 ESP-NOW 组成无线桥，在不连接 App 的情况下转发两端的 CAN 或 UART 数据。
+v2mini 没有屏幕、按键或背光，通过客户端远程设置切换通信/数据模式，板上保留四颗活动灯、WS2812 与蜂鸣器。两台设备还能通过 ESP-NOW 组成无线桥，在不连接 App 的情况下转发两端的 CAN 或 UART 数据。
 
 <sub>ESP32-C5 CAN &amp; UART analyzer with Android, Windows and Linux clients. Live telemetry, motor and IMU decoding, BLE / Wi-Fi / USB connectivity, and standalone ESP-NOW bridging.</sub>
 
@@ -64,18 +64,7 @@
   </tr>
 </table>
 
-<details>
-<summary>查看设备屏幕与按键界面</summary>
-
-<p align="center">
-  <img src="docs/local-panel-preview.png" width="600" alt="固件绘制代码生成的 ST7789 中文总览与设置页，使用模拟数据">
-</p>
-
-中文总览与设置页支持四方向布局、亮度、声音、通信模式和 CAN / UART 选择，设置断电保存。本机屏幕显示状态和统计，原始报文在 App 或桌面端查看。
-
-</details>
-
-<sub>桌面图为 Linux 程序实际渲染；Android 图为 App WebView 页面在浏览器中的渲染；屏幕图由固件实际绘制代码生成。均使用模拟数据，不代表手机、屏幕或真实总线的实测结果。</sub>
+<sub>桌面图为 Linux 程序实际渲染，Android 图为 App WebView 浏览器渲染，均使用模拟数据。旧版屏幕资料只适用于历史硬件与 S3 兼容目标。</sub>
 
 <a id="features"></a>
 
@@ -89,7 +78,7 @@
 | **实时曲线** | 独立设备详情、全屏曲线与采样设置；达妙电机可按设备开启 1～1000 Hz 反馈查询，默认 100 Hz |
 | **UART 字节收发** | HEX / UTF-8 显示与发送、换行追加、暂停和清空；支持八档波特率，默认 115200 / 8N1 |
 | **配置与记录** | 通道及设备配置导入 / 导出、成功连接记录与重连；桌面端可导出当前保留的 CAN 记录为 CSV |
-| **本机操作** | ST7789 中文屏幕、三个按键、四方向布局、PWM 背光、四档声音和通信指示灯 |
+| **板上指示** | CAN1/CAN2/UART GPIO 活动灯、GPIO7 设置灯、WS2812 连接状态、3 kHz 无源蜂鸣器；无屏幕，支持 K1/K2 |
 | **远程设置** | 通过现有连接查询或保存通信模式、CAN / UART 选择和串口波特率；原生 USB 支持无需按键切入 USB 模式 |
 
 ### 选择适合你的连接方式
@@ -119,15 +108,15 @@
 
 ### v2 当前版本
 
-固件、Android App、Windows / Linux Desktop 统一为 **2.0.0**，尚未发布 v2 安装套件。使用本仓库源码构建；继承的 v1 Release 镜像只适用于旧板，**禁止刷入 C5**。三端没有 OTA 或固件刷写入口；C5 只能使用 `esp32c5` 构建目录生成的镜像、分区表与 `flash_args`，不能套用 S3 的镜像或 bootloader 地址。
+固件、Android App、Windows / Linux Desktop 统一为 **2.0.3**，尚未发布 v2 安装套件。使用本仓库源码构建；继承的 v1 Release 镜像只适用于旧板，**禁止刷入 C5**。三端没有 OTA 或固件刷写入口；C5 只能使用 `esp32c5` 构建目录生成的镜像、分区表与 `flash_args`，不能套用 S3 的镜像或 bootloader 地址。
 
 | 组件 | 源码版本 | 入口 |
 | --- | --- | --- |
-| ESP32-C5 固件 | **2.0.0** | [C5 构建说明](docs/ESP32_C5.md) |
-| Android App | **2.0.0**（versionCode 20000） | [Android 使用与构建](android/README.md) |
-| Windows / Linux Desktop | **2.0.0** | [桌面使用说明](desktop/README.md) |
+| ESP32-C5 固件 | **2.0.3** | [C5 构建说明](docs/ESP32_C5.md) |
+| Android App | **2.0.3**（versionCode 20003） | [Android 使用与构建](android/README.md) |
+| Windows / Linux Desktop | **2.0.3** | [桌面使用说明](desktop/README.md) |
 
-设备设置和连接卡片显示设备报告的芯片、硬件配置、固件版本和 CAN 通道能力。C5 硬件配置标记为 **v2.0**，这是构建目标信息，不是实测板卡探测。CAN1=CN6（GPIO3/4）、CAN2=CN5（GPIO6/7）；C5 固件同时创建两路控制器，每路可独立选择经典 CAN 或 CAN FD。`CONFIG_CAN_LOCAL_PORT` 仅保留旧单路入口的默认端口选择，不会关闭 v2 的另一路。
+设备设置和连接卡片显示设备报告的芯片、硬件配置、固件版本和 CAN 通道能力。v2mini 硬件配置标记为 **v2.1**，这是构建目标信息，不是实测板卡探测。CAN1=CN6（GPIO3/4）、CAN2=CN5（GPIO9/10）；C5 固件同时创建两路控制器，每路可独立选择经典 CAN 或 CAN FD。`CONFIG_CAN_LOCAL_PORT` 仅保留旧单路入口的默认端口选择，不会关闭 v2 的另一路。
 
 BLE GATT / LE Secure Connections 沿用 v1，不使用经典蓝牙。C5 的 STA/扫描支持 2.4 / 5 GHz；扫描列表显示频段和信道，不提供锁频或锁信道设置，同一 SSID 由设备自动选择。电脑/手机与设备在同一个可互访的局域网即可，不要求同一频段。ESP-NOW 双机仍固定 2.4 GHz。
 
@@ -155,7 +144,7 @@ cd Wireless-CAN-Analyzer-v2
 
 1. **准备设备**：使用 ESP32-C5、外接 3.3 V 逻辑兼容的 CAN 收发器与本仓库构建的固件；连接 CANH / CANL、共地，并按总线两端配置终端电阻。
 2. **启动客户端**：安装 Android App，或在 Windows / Linux 运行桌面端。使用新功能时同步更新对应客户端与固件。
-3. **建立连接**：在设备屏幕选择通信模式，在客户端选择对应入口；首次使用可从蓝牙或桌面 USB 开始，具体步骤见下表。
+3. **建立连接**：在客户端远程设置选择设备通信模式，在客户端选择对应入口；首次使用可从蓝牙或桌面 USB 开始，具体步骤见下表。
 4. **选择数据**：CAN 模式下设置与总线一致的波特率，添加电机或 IMU 及其反馈 ID；UART 模式下按 3.3 V TTL 交叉接 TX / RX，选择相同串口速率。
 5. **查看与记录**：打开设备详情查看曲线，或查看原始 CAN / UART 数据；达妙电机按需开启反馈查询，IMU 使用主动上报。
 
@@ -163,7 +152,7 @@ cd Wireless-CAN-Analyzer-v2
 电机 / IMU ── CAN 收发器 ─┐                ┌── BLE ───── Android / Desktop
                          ├── ESP32-C5 ────┼── Wi-Fi ─── Android / Desktop
 外部 MCU ── 3.3 V UART ───┘       │        └── USB ───── Desktop
-                            屏幕 + 按键
+                            活动灯 + WS2812
 ```
 
 | 我想… | 下一步 |
@@ -172,23 +161,27 @@ cd Wireless-CAN-Analyzer-v2
 | 通过局域网连接 | 先通过认证 BLE 配置 2.4 / 5 GHz Wi-Fi（C5） 并保存信任信息，再切换设备和客户端模式；见 [Wi-Fi 指南](docs/WIFI.md) |
 | 用 USB 连接电脑 | 设备选 USB 直连，插入连接 GPIO13 / 14 的原生 USB 口，桌面端扫描串口；见 [USB 指南](docs/USB.md) |
 | 收发单片机串口数据 | 设备选 UART，与外部单片机交叉接线并共地；见 [UART 指南](docs/UART.md) |
-| 不用上位机做双机转发 | 两端在屏幕选择 A / B 并核对配对码；见 [双机转发](docs/DUAL_CAN.md) |
+| 不用上位机做双机转发 | 两端通过远程设置选择 A / B，配对流程仍须按双机文档确认；见 [双机转发](docs/DUAL_CAN.md) |
 
 <a id="hardware"></a>
 
 ## 硬件接线
 
-目标硬件：**ESP32-C5 + 两个 NXP TJA1051T/3 CAN FD 收发器**。默认仲裁段 **1 Mbit/s**、数据段 **2 Mbit/s**；数据段上限 5 Mbit/s。Flash 暂按 **4 MiB**，不依赖 PSRAM。LED、ST7789 面板、按键和蜂鸣器按 11-08 工程接线默认启用，尚未上板验证。
+目标硬件：**ESP32-C5 + 两个 NXP TJA1051T/3 CAN FD 收发器**。默认仲裁段 **1 Mbit/s**、数据段 **2 Mbit/s**；数据段上限 5 Mbit/s。Flash 暂按 **4 MiB**，不依赖 PSRAM。按 11-13 v2mini 原理图保留 GPIO 灯、WS2812 和无源蜂鸣器，删除 LCD/TCA9534/背光，新增 GPIO0/1 双按键；尚未上板验证。
 
-| 功能 | C5 GPIO | 状态 |
+| 功能 | C5 GPIO | 连接 |
 | --- | --- | --- |
-| CAN1 / CAN2 TX、RX | **3/4、6/7** | 可配置选 CN6/CN5；一次使用一路，v1 协议不变 |
-| UART1 TX / RX | **11 / 12** | H1.4 / H1.3，外接 MCU RX / TX |
-| 原生 USB D− / D+ | **13 / 14** | 芯片固定；必须确认开发板插座接线 |
-| 通信 LED1 | **TCA9534 P7** | 低有效；GPIO15 实际是蜂鸣器 |
-| 本机面板等 | 见板级头文件 | LCD CS 接地，RESET 经 P3，拨轮经 P0–P2 |
+| CAN1 TX / RX | **3 / 4** | U2 → CN6 |
+| CAN2 TX / RX | **9 / 10** | U3 → CN5，两路 CAN / CAN FD 保留 |
+| K1 / K2 | **0 / 1** | 低有效按键到 GND，内部上拉 |
+| H2 UART TX / RX | **11 / 12** | H2.4 / H2.3；H2.1=3V3，H2.2=GND |
+| CAN1 / CAN2 / UART / 设置 LED | **2 / 5 / 6 / 7** | 全部高有效，前三颗活动亮 50 ms |
+| WS2812 / PWMb | **15 / 8** | RGB 状态 / 3 kHz 无源蜂鸣器 |
+| 原生 USB D− / D+ | **13 / 14** | 芯片固定，模块内部未展开 |
 
-引脚统一定义在 [`board_pins.h`](firmware/main/board_pins.h)，完整引脚表、来源和电气条件见 [C5 说明](docs/ESP32_C5.md) 与 [硬件文档](hardware/README.md)。C5 有两个 TWAI 控制器，当前固件沿用 v1 的一路本地 CAN 协议；双机 ESP-NOW 不等于两路本地 CAN。
+引脚定义在 [`board_pins.h`](firmware/main/board_pins.h)，完整引脚表、旧版差异和电气条件见 [C5 说明](docs/ESP32_C5.md)。UART 固定 H2，保持原单流 v1 UART/type20 语义。K1 短按切模式、长按配对；K2 短按静音、长按超过 5 秒清 Wi-Fi/BLE 绑定。SW1/SW2 是硬件终端开关。
+
+**工程内 PCB 的 GPIO2/GPIO8 网络仍与原理图对调**，本次按原理图适配固件，没有更改 EDA 文件。须在投板/接线前核对这处差异。
 
 <a id="build"></a>
 
@@ -208,7 +201,7 @@ bash firmware/idf.sh build
 bash firmware/idf.sh size
 ```
 
-- 目标为 ESP32-C5、暂定 4 MiB Flash，不需要 PSRAM。先确认 `board_pins.h`；LED 和面板按工程默认启用，屏幕偏移、色序等通过 `bash firmware/idf.sh menuconfig` 调整。
+- 目标为 ESP32-C5、暂定 4 MiB Flash，不需要 PSRAM。先确认 `board_pins.h`；v2mini 无面板，UART 固定 H2，K1/K2 动作见硬件说明。
 - 默认构建缓存为 `${XDG_CACHE_HOME:-$HOME/.cache}/can-scope-firmware/<项目路径哈希>/esp32c5`；路径含非 ASCII 字符时回退到 `/tmp/can-scope-$UID`。可用 `CAN_IDF_BUILD_DIR` 指定纯英文路径，同一构建目录禁止并发运行。
 - 首次迁移保留对应目标的旧 `firmware/build/<target>.sdkconfig`。升级默认不全片擦除，保留 NVS；从旧分区布局升级时需烧录对应分区表，见 [Wi-Fi 构建与升级](docs/WIFI.md#构建与升级)。
 - 默认关闭应用、NimBLE、Bootloader 日志及应用控制台，芯片 ROM 启动信息仍可能输出。旧 sdkconfig 不会自动应用新默认值，需要在 `menuconfig` 检查日志与控制台设置，或使用新构建目录。

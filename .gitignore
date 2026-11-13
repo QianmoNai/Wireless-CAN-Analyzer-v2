@@ -40,3 +40,6 @@ venv/
 node_modules/
 .DS_Store
 *.log
+
+# Preserved pre-mini build snapshot; never remove during adaptation.
+firmware/build.stale-20261112/

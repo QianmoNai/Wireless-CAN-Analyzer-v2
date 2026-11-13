@@ -1,0 +1,63 @@
+// Run the real worker with a deterministic clock; no hardware or radio access.
+#include <assert.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include "../firmware/main/board_mini_status.c"
+static jmp_buf done;
+static uint32_t now,levels[16],directions[16],color;
+static unsigned starts,stops,rgb_writes,turn;
+static bool buzzer,timeout;
+static void (*task_fn)(void*);
+int64_t esp_timer_get_time(void){return (int64_t)now*1000;}
+esp_err_t gpio_set_level(gpio_num_t pin,uint32_t level){assert(pin==2||pin==5||pin==6||pin==7);levels[pin]=level;return ESP_OK;}
+esp_err_t gpio_set_direction(gpio_num_t pin,gpio_mode_t mode){assert(levels[pin]==0&&mode==GPIO_MODE_OUTPUT);directions[pin]=1;return ESP_OK;}
+esp_err_t board_buzzer_init(void){return ESP_OK;}
+esp_err_t board_buzzer_set(bool enabled,uint8_t volume){assert(enabled&&volume==0);starts++;buzzer=true;return ESP_OK;}
+void board_buzzer_stop(void){stops++;buzzer=false;}
+esp_err_t rmt_new_tx_channel(const rmt_tx_channel_config_t*c,rmt_channel_handle_t*h){assert(c->gpio_num==15&&c->resolution_hz==10000000&&c->trans_queue_depth==1&&c->mem_block_symbols==48);*h=(void*)1;return ESP_OK;}
+esp_err_t rmt_new_copy_encoder(const rmt_copy_encoder_config_t*c,rmt_encoder_handle_t*h){(void)c;*h=(void*)2;return ESP_OK;}
+esp_err_t rmt_del_encoder(rmt_encoder_handle_t h){(void)h;return ESP_OK;}
+esp_err_t rmt_del_channel(rmt_channel_handle_t h){(void)h;return ESP_OK;}
+esp_err_t rmt_enable(rmt_channel_handle_t h){assert(h==(void*)1);return ESP_OK;}
+esp_err_t rmt_tx_wait_all_done(rmt_channel_handle_t h,int ms){assert(h==(void*)1&&ms==20);return timeout?ESP_FAIL:ESP_OK;}
+esp_err_t rmt_transmit(rmt_channel_handle_t h,rmt_encoder_handle_t e,const void*p,size_t size,const rmt_transmit_config_t*c){
+ assert(h==(void*)1&&e==(void*)2&&size==25*sizeof(rmt_symbol_word_t)&&!c->loop_count);
+ const rmt_symbol_word_t *s=p;color=0;
+ for(unsigned i=0;i<24;i++){assert(s[i].level0==1&&s[i].level1==0&&s[i].duration0+s[i].duration1==13);assert(s[i].duration0==4||s[i].duration0==8);color=(color<<1)|(s[i].duration0==8);}
+ assert(!s[24].level0&&!s[24].level1&&s[24].duration0+s[24].duration1>=2800);rgb_writes++;return ESP_OK;
+}
+int xTaskCreate(void(*f)(void*),const char*n,unsigned stack,void*a,unsigned priority,void*h){(void)n;(void)a;(void)h;assert(stack==3072&&priority==1);task_fn=f;return 1;}
+void vTaskDelay(unsigned ms){
+ assert(ms==10);
+ switch(turn++){
+ case 0:
+  assert(color==8&&!buzzer&&directions[2]&&directions[5]&&directions[6]&&directions[7]);
+  board_status_led_activity(BOARD_ACTIVITY_CAN2);board_status_led_activity(BOARD_ACTIVITY_UART);now=10;break;
+ case 1:assert(!levels[2]&&levels[5]&&levels[6]&&!levels[7]);now=59;break;
+ case 2:assert(levels[5]&&levels[6]);now=60;break;
+ case 3:
+  assert(!levels[5]&&!levels[6]);board_status_led_update(true,0,0,now);
+  board_status_led_activity(BOARD_ACTIVITY_CAN1);board_status_led_activity(BOARD_ACTIVITY_UART);now=UINT32_MAX-20;break;
+ case 4:assert(levels[2]&&levels[6]&&color==0x080000);now=29;break;
+ case 5:assert(!levels[2]&&!levels[6]);board_status_led_alert();now=100;break;
+ case 6:assert(buzzer&&starts==1&&color==0x000c00);board_status_led_alert();now=199;break;
+ case 7:assert(buzzer&&starts==1);now=200;break;
+ case 8:assert(!buzzer&&stops==1);now=1100;break;
+ case 9:assert(color==0x080000&&rgb_ready);board_status_led_update(false,0,0,now);now=1110;break;
+ case 10:assert(rgb_writes==5&&!buzzer);board_status_led_pairing(true);now=1250;break;
+ case 11:assert(!levels[7]&&buzzer&&color==0x080c00);now=1500;break;
+ case 12:assert(levels[7]&&!buzzer&&color==8);now=61110;break;
+ case 13:assert(!levels[7]);board_status_led_network(1);now=62000;break;
+ case 14:assert(levels[7]&&color==8);now=62750;break;
+ case 15:assert(!levels[7]&&color==0x000c08);board_status_led_network(4);now=63000;break;
+ case 16:assert(levels[7]&&color==0x000c00);now=63125;break;
+ case 17:assert(!levels[7]);board_status_led_sound(false);board_status_led_feedback(BOARD_FEEDBACK_CLEAR);now=63200;break;
+ case 18:assert(levels[7]&&!buzzer&&color==0x080c00);now=63350;break;
+ case 19:assert(!levels[7]&&!buzzer);board_status_led_network(0);board_status_led_sound(true);board_status_led_feedback(BOARD_FEEDBACK_CHANGED);now=65000;break;
+ case 20:assert(levels[7]&&buzzer&&color==0x080008);now=65300;break;
+ case 21:assert(!levels[7]&&!buzzer);timeout=true;now=66300;break;
+ case 22:assert(!rgb_ready&&color==8);board_status_led_update(true,0,0,now);now=66400;break;
+ case 23:assert(!rgb_ready&&color==8);longjmp(done,1);
+ }
+}
+int main(void){board_status_led_init();assert(task_fn);if(!setjmp(done))task_fn(NULL);puts("v2mini status: independent active-high activity, idle/wraparound, GRB/reset timing, passive alarm coalescing, RMT timeout PASS");}

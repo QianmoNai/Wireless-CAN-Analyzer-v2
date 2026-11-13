@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory(prefix='can-panel-preview-') as temporary:
     binary = output/'render-panel'
     subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Ifirmware/main',
                     'tests/render_board_ui.c', 'firmware/main/board_ui_render.c',
-                    'firmware/main/board_ui_model.c', 'firmware/main/board_ui_font.c',
+                    'firmware/main/board_ui_model.c', 'firmware/main/settings_model.c', 'firmware/main/board_ui_font.c',
                     '-o', str(binary)], cwd=ROOT, check=True)
     subprocess.run([str(binary), str(output)], check=True)
     # Show every direction: the outer physical button numbers change at 180/270.

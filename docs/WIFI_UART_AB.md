@@ -39,7 +39,7 @@ CAN_IDF_BUILD_DIR=<p1-dir> bash firmware/idf.sh -D CAN_WIFI_TCP_NODELAY=ON build
 
 用户补充enp3s0连接原路由器，并批准仅烧P0-only。已将 `wifi-uart-ab-p0-0a1f3c1-app.bin` 写入app@0x10000，写后hash校验通过，不擦NVS。未烧P0＋P1。
 
-设备启动后重新从enp3s0共享DHCP获得10.42.0.226，已有证书固定认证及只读QUERY通过，路由为 `10.42.0.226 dev enp3s0 src 10.42.0.1`，NODELAY快照值0。初次发现尚无回复，待自动接入完成后恢复；没有重新配网或改变电脑／路由器设置。精确当前SSID/BSSID未实读：现有TLS P0不提供它们，普通固件日志等级为NONE；没有据历史SSID或电脑扫描结果冒称设备关联值。
+设备启动后重新从enp3s0共享DHCP获得10.42.0.126，已有证书固定认证及只读QUERY通过，路由为 `10.42.0.126 dev enp3s0 src 10.42.0.1`，NODELAY快照值0。初次发现尚无回复，待自动接入完成后恢复；没有重新配网或改变电脑／路由器设置。精确当前SSID/BSSID未实读：现有TLS P0不提供它们，普通固件日志等级为NONE；没有据历史SSID或电脑扫描结果冒称设备关联值。
 
 两档使用同一冻结测量脚本、真实Linux Qt/Channel/LanTransport、每秒P0及接收日志、约每0.5秒完成后再发的只读设置QUERY。每档103次QUERY，前后间64份成功快照，间隔中位数分别1.0136/1.0103秒。先120 B同步标记，再开始计数；以下不含标记。
 
@@ -65,7 +65,7 @@ CAN_IDF_BUILD_DIR=<p1-dir> bash firmware/idf.sh -D CAN_WIFI_TCP_NODELAY=ON build
 
 ## 2026-11-04 追加：同路径P0＋P1失败，建议不保留NODELAY默认优化
 
-用户继续批准后，仅将 `wifi-uart-ab-p0p1-0a1f3c1-app.bin` 写入app@0x10000，写后hash校验通过，未擦NVS。负载前UDP发现、已有证书固定认证、QUERY及P0均通过：10.42.0.226，经enp3s0/src10.42.0.1，Wi-Fi/UART/115200，NODELAY=1。
+用户继续批准后，仅将 `wifi-uart-ab-p0p1-0a1f3c1-app.bin` 写入app@0x10000，写后hash校验通过，未擦NVS。负载前UDP发现、已有证书固定认证、QUERY及P0均通过：10.42.0.126，经enp3s0/src10.42.0.1，Wi-Fi/UART/115200，NODELAY=1。
 
 两档调用与P0-only相同的冻结脚本，SHA256为 `e4a1100b79d3363dc943ae7ed68bf8b40a12594c3cd5e67c0b04cee1e529fc5f`，只改variant核对值。调度仍是每秒P0/RX日志与前次QUERY结束后约0.5秒间隔。阻塞导致后续快照不完整，实际成功频率降低，这是失败结果，没有加请求追赶或重连拼时长。
 

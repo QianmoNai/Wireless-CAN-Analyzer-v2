@@ -5,9 +5,8 @@ config CAN_LOCAL_PORT
     range 1 1 if !IDF_TARGET_ESP32C5
     default 1
     help
-        Select CAN1 GPIO3/4 or CAN2 GPIO6/7. The unchanged v1 protocol
-        carries one CAN bus per session, so ports are selected at build time.
-        The unused transceiver TX is held recessive; S is grounded in hardware.
+        Select the legacy default CAN connector: CAN1 GPIO3/4 or CAN2
+        GPIO9/10. C5 enables both controllers; S is grounded in hardware.
 endmenu
 
 menu "BLE test instrumentation"
@@ -47,20 +46,19 @@ config CAN_STATUS_LED
     default y if IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32C5
     default n
     help
-        C5: TCA9534 P7 / LED1, active low. S3: GPIO3, active high.
-        Off without a wireless client/peer, steady on when connected, and
-        short off pulses on successful CAN RX/TX (at most five per second).
+        C5: three active-high activity LEDs, one settings LED and WS2812.
+        C5 activity lights are off at idle and pulse high on success.
+        S3: GPIO3, active high; off without a client, steady on when
+        connected, with short off pulses on CAN activity.
 endmenu
 
 menu "CAN analyzer local panel"
 config CAN_LOCAL_PANEL
     bool "ST7789 screen, buttons, backlight and buzzer"
-    depends on IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32C5
-    default y if IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32C5
-    default n
+    depends on IDF_TARGET_ESP32S3
+    default y
     help
-        C5: CS grounded, reset via TCA9534 P3, inputs P0-P2 plus BT1.
-        Screen geometry and wheel orientation still require physical validation.
+        Legacy S3 panel only. v2mini has no display or buttons.
 config CAN_LCD_X_GAP
     int "ST7789 column offset"
     depends on CAN_LOCAL_PANEL
