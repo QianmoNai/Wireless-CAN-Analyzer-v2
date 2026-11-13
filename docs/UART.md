@@ -1,9 +1,9 @@
-> **v2mini 2.0.4**：唯一 UART 为 H2，TX=GPIO11（H2.4）、RX=GPIO12（H2.3），H2.1=3V3、H2.2=GND。GPIO0/1 已改 K1/K2，不再提供 H1 UART；固件统一使用 UART1。单流 v1/type20 保持不变。通过主机设置 UART/波特率；旧板屏幕操作不适用。
+> **v2mini 2.0.4**：当前 EDA 唯一 UART 连接器为 H1，TX=GPIO11（H1.1）、RX=GPIO12（H1.2），使用 UART1。GPIO0/1 为 K1/K2；单流 v1/type20 保持不变。通过主机设置 UART/波特率；旧板屏幕操作不适用。旧审查数据中的 H2 UART 编号属于历史版本。
 
 
 # 无线串口 · v2mini 固件 2.0.4 / App 2.0.4
 
-> v2 = ESP32-C5，UART 按 eprj2 接 GPIO11/12，H2.4/3，尚未上板验证。屏幕关闭时，可通过 [USB 远程设置](USB.md) 选择 UART 和波特率。完整接线见 [C5 说明](ESP32_C5.md)。
+> v2 = ESP32-C5，UART 按当前 EDA 接 GPIO11/12，H1.1/H1.2，尚未上板验证。屏幕关闭时，可通过 [USB 远程设置](USB.md) 选择 UART 和波特率。完整接线见 [C5 说明](ESP32_C5.md)。
 
 本功能用于外部单片机 ↔ ESP32-C5 ↔ 蓝牙或局域网 Wi-Fi ↔ App 的双向字节传输。原 CAN 通信保留，在 Android 或桌面端“设备设置 → 远程设置”选择 CAN 或 UART，同一时刻只转发一种数据。Android 与桌面端共用串口页面。
 

@@ -1,12 +1,12 @@
 # ESP32-C5 v2mini 硬件与构建
 
-当前目标是 **无线CAN分析仪v2mini，软件 2.0.4**。接线以用户最新双键/LED EDA 分配为准，其余依据为 **2026-11-13 18:05:01 +08:00** 的复查结果；不沿用旧 v2 的 LCD/TCA9534 接线。
+当前目标是 **无线CAN分析仪v2mini，软件 2.0.4**。接线以用户最新双键/LED EDA 分配为准，其余依据为 **2026-11-13 20:35:17 +08:00** 的复查结果；不沿用旧 v2 的 LCD/TCA9534 接线。
 
 ## 来源与一致性
 
-原工程保持只读；本次固件按复查报告中的最新 EDA 副本调整，未修改 EDA 工程或仓库网表证据。报告记录的原理图 ticket 为 **46528**，更新时间为 **2026-11-13 18:05:01 +08:00**。
+原工程保持只读；本次固件按复查报告中的最新 EDA 副本调整，未修改 EDA 工程或仓库网表证据。报告记录的原理图 ticket 为 **47739**，更新时间为 **2026-11-13 20:35:17 +08:00**。仓库中的 `hardware/v2mini-schematic-netlist.json` 是旧审查导出的历史版本，不代表当前 EDA，也不用于伪造当前网表。
 
-**PCB 数据尚未同步两处网络**：U1.12（GPIO2）在原理图接 LED-C1，PCB PAD_NET 仍是 PWMb；U1.4（GPIO8）在原理图接 PWMb，PCB 仍是 LED-C1。其余可比较的 76 个具名引脚一致。本次固件采用最终用户分配（GPIO0/1 改按键，GPIO5/7 改灯功能），其余采用原理图，不改 EDA 原件，也不代表 PCB 可投板。
+当前 EDA 复查已确认 U1.12/GPIO2=LED-C1、U1.4/GPIO8=PWMb，且 GPIO5/7 的 LED 功能为 LED-S/LED-C2。仓库历史网表仍保留旧的 PCB/LED 证据，不能代表当前 EDA；当前 PCB 有效信号布线仍未由该复查证明完成，也不代表 PCB 可投板。
 
 ```bash
 "$HOME/Documents/Project/BLE-CAN-Scope/desktop/.venv/bin/python" scripts/read-eda-pins.py \
@@ -25,11 +25,11 @@ GPIO 为芯片编号，U1.n 为自建 ESPC5_mini 模块排针编号。唯一软�
 | CAN2RX | 10 | 6 | U3.4 CRX |
 | K1（原 TX1） | 0 | 10 | 按键到 GND，低有效，内部上拉 |
 | K2（原 RX1） | 1 | 11 | 按键到 GND，低有效，内部上拉 |
-| TX2 | 11 | 8（TX11） | H2.4，UART 输出；也为芯片默认 UART0 TX 引脚 |
-| RX2 | 12 | 7（RX12） | H2.3，UART 输入；也为芯片默认 UART0 RX 引脚 |
+| TX2 | 11 | 8（TX11） | H1.1，UART1 输出；也为芯片默认 UART0 TX 引脚 |
+| RX2 | 12 | 7（RX12） | H1.2，UART1 输入；也为芯片默认 UART0 RX 引脚 |
 | LED-C1 | 2 | 12 | R4 1kΩ → LED1.A，LED1.K → GND，高亮 |
 | LED-C2（网络 LED-C2） | 7 | 3 | R5 1kΩ → LED2.A，LED2.K → GND，CAN2 活动，高有效；启动后才配置输出 |
-| LED-U（网络 LED-U） | 6 | 2 | R6 1kΩ → LED3.A，LED3.K → GND，H2 活动，高有效 |
+| LED-U（网络 LED-U） | 6 | 2 | R6 1kΩ → LED3.A，LED3.K → GND，H1 UART1 活动，高有效 |
 | LED-S（网络 LED-S） | 5 | 1 | R7 1kΩ → LED4.A，LED4.K → GND，设置状态，高有效 |
 | PWMb | 8 | 4 | Q2 AO3400A 栅极，R3 10kΩ 下拉，3 kHz 无源蜂鸣器 |
 | WS2812 | 15 | 9 | U4.4 DIN，U4.1=5V、U4.3=GND；DOUT 未连接 |
@@ -38,11 +38,11 @@ GPIO 为芯片编号，U1.n 为自建 ESPC5_mini 模块排针编号。唯一软�
 | 5V / GND | 非 GPIO | 18 / 17 | 电源 |
 | U1 的 3V3 | 非 GPIO | 16 | 短线无具名网络，图上 NC；外设 3V3 由 U9 提供 |
 
-H1 UART 已移除，GPIO0/1 不得再接外部 UART TX。K1/K2 各推荐外接 10kΩ 上拉到 3V3、100nF 到 GND；按键另一端接 GND。H2 的 1→4 固定为 **3V3、GND、RX2、TX2**。外部 TX 接本板 RX，外部 RX 接本板 TX，共地。
+当前 EDA 唯一串口连接器为 H1：H1.1=TX2（GPIO11）、H1.2=RX2（GPIO12），使用 UART1；GPIO0/1 仅接 K1/K2，不再作为外部 UART。K1/K2 各推荐外接 10kΩ 上拉到 3V3、100nF 到 GND；按键另一端接 GND。外部 TX 接本板 RX，外部 RX 接本板 TX，共地。旧审查中出现的 H2 UART 编号仅属于历史版本。
 
 U2=CAN1→CN6（2=CANH、1=CANL），U3=CAN2→CN5（2=CANH、1=CANL）。用户确认收发器为 TJA1051T/3，VCC=5V、VIO=3V3、S=GND；不分配软件 STB/EN。SW1/SW2 分别控制 120Ω 终端，仅为硬件开关。
 
-图中没有独立名为 `TX` / `RX` 的网络；`TX11` / `RX12` 是 U1 的引脚名称，实际网络是 TX2/RX2。不能从该符号断定其内部接了 USB-UART 桥。GPIO13/14 原生 USB 与 UART0 也不是同一接口。模块 ROM 的早期 UART 输出、可能板载桥与 H2 争用需要实板确认。
+图中没有独立名为 `TX` / `RX` 的网络；`TX11` / `RX12` 是 U1 的引脚名称，实际网络是 TX2/RX2。不能从该符号断定其内部接了 USB-UART 桥。GPIO13/14 原生 USB 与 UART0 也不是同一接口。模块 ROM 的早期 UART 输出、可能板载桥与 H1 争用需要实板确认。
 
 ## 与旧 v2 的逐项差异
 
@@ -50,7 +50,7 @@ U2=CAN1→CN6（2=CANH、1=CANL），U3=CAN2→CN5（2=CANH、1=CANL）。用户
 | --- | --- |
 | CAN1 TX/RX 3/4 | 不变 |
 | CAN2 TX/RX 6/7 | 改为 9/10 |
-| H1 UART TX/RX 11/12 | H1 移除；11/12 固定接 H2 |
+| 旧版 H2 UART TX/RX 11/12 | 当前 v2mini EDA 为 H1.1/H1.2；固件使用 UART1 |
 | I²C SDA/SCL 0/1 | 删除；改为 K1/K2 |
 | 背光 PWMs 2 | 删除；改为 LED-C1 |
 | BT1 5 | 改为设置状态灯（网络 LED-S） |
@@ -58,7 +58,7 @@ U2=CAN1→CN6（2=CANH、1=CANL），U3=CAN2→CN5（2=CANH、1=CANL）。用户
 | LCD MOSI/SCLK 9/10 | 删除；改为 CAN2 TX/RX |
 | 蜂鸣器 PWMb 15、有源/DC 驱动 | 改为 GPIO8、3 kHz 无源 PWM；15 改为 WS2812 |
 | U6 P7 通信灯（低有效） | 删除 TCA9534；四路 GPIO 灯高有效 |
-| GPIO5/7 | 设置灯与 CAN2 灯互换为 LED-S/LED-C2；GPIO7 保留启动绑带安全处理 |
+| 旧版 GPIO5/7 语义 | 2.0.4 固定为 GPIO5=LED-S（设置）、GPIO7=LED-C2（CAN2）；GPIO7 保留启动绑带安全处理 |
 | LCD CS、RESET、TCA P0–P2 按键 | 旧面板删除；新 K1/K2 使用 GPIO0/1 独立任务 |
 | USB13/14、无 STB、RST、电源脚 | 保留；模块内部未展开的部分仍未确认 |
 
@@ -66,7 +66,7 @@ U2=CAN1→CN6（2=CANH、1=CANL），U3=CAN2→CN5（2=CANH、1=CANL）。用户
 
 ## 状态灯与蜂鸣器
 
-三颗活动灯为 CAN1 GPIO2、CAN2 GPIO7、H2 UART GPIO6，实际 RX/硬件 TX 完成后高亮 50 ms。GPIO5 为设置状态灯；GPIO7 涉及启动绑带，仍由状态任务在启动完成后配置为输出，保留原 1kΩ + LED 到 GND 的负载。WS2812 和蜂鸣器细节见 [状态指示](STATUS_LED.md)。
+三颗活动灯为 CAN1 GPIO2、CAN2 GPIO7、H1 UART1 GPIO6，实际 RX/硬件 TX 完成后高亮 50 ms。GPIO5 为设置状态灯；GPIO7 涉及启动绑带，仍由状态任务在启动完成后配置为输出，保留原 1kΩ + LED 到 GND 的负载。WS2812 和蜂鸣器细节见 [状态指示](STATUS_LED.md)。
 
 ## 两个按键与安全配对
 
@@ -91,7 +91,7 @@ USB 首次取码：关闭主应用/其他 USB 占用程序，运行以下窗口�
 
 双 CAN 和现有 CAN FD 代码保留。`CAN_LOCAL_PORT` 仅选择旧单路协议入口默认通道。无线协议仍为 v1，type28 schema 2 的硬件档案 **2.1** 表示 v2mini，固件版本 **2.0.4**；旧 2.0 档案仍使用旧接线。身份事件在 UART 模式也每秒发送。
 
-UART 始终使用 H2：TX GPIO11、RX GPIO12，通过 UART1 外设 GPIO matrix 路由。已删除 `CAN_UART_LOCAL_PORT` 构建选项和 H1 UART。保持单流 v1、type20 完成语义及双设备无线 UART 行为，不增加端口选择协议。
+UART 始终使用 H1：TX GPIO11、RX GPIO12，通过 UART1 外设 GPIO matrix 路由。保持单流 v1、type20 完成语义及双设备无线 UART 行为，不增加端口选择协议。
 
 Android / Desktop 的“设备设置 → 远程设置”可读取/保存通信模式、CAN/UART 选择和波特率，复用原 `0x19` / type22。切换通信方式可能断线；首次配置可用现有 USB 引导流程和 USB 配对码查询，见 [USB](USB.md)。旧固件不回复时界面不报告成功。
 
@@ -108,16 +108,16 @@ Flash 默认 4 MiB / DIO / 40 MHz，无 PSRAM；分区未变。TX 功率上限�
 
 ## 实物待确认
 
-1. PCB 的 GPIO2/GPIO8 网络与原理图不一致，需在 EDA 中由用户核对同步。
+1. 当前 EDA 复查已确认 GPIO2/GPIO8 的原理图与具名 PCB 网络一致；但有效信号布线仍需在 EDA 中完成并通过未布线检查，不能据此投板。
 2. 启动绑带相关 GPIO2/3/7 在本图分别接 LED-C1、CAN1TX、LED-C2；GPIO7 的 LED 只在启动完成后配置输出，其上电采样电平仍需按实际 C5 模块确认。[Espressif C5 数据手册 v1.5](https://documentation.espressif.com/esp32-c5_datasheet_en.html) 还列有 GPIO25/26/27/28；这些引脚及模块内部绑带/下载电路未展开，不分配应用 GPIO，也不假设有外接 BOOT 按键。
 3. 模块内部 USB/UART 桥、Flash 容量、3V3 供电关系及上电次序未展开。
 4. WS2812 供电 5V、DIN 为 3.3V GPIO 且没有图示电平转换；具体灯珠版本的输入门限和可靠性待实测。
-5. CAN 收发器型号按用户确认；PCB 布线、CAN_GND、终端与物理 CAN FD / H2 UART 仍须实物验证。
+5. CAN 收发器型号按用户确认；PCB 布线、CAN_GND、终端与物理 CAN FD / H1 UART 仍须实物验证。
 
 ## EDA 必须同步
 
-1. 移除 H1 UART 接线与标注，GPIO0/1 改接 K1/K2；添加上拉与去抖电容。
+1. 当前 EDA 的唯一串口接口保持为 H1.1/H1.2（GPIO11/12，UART1）；GPIO0/1 接 K1/K2；添加上拉与去抖电容。
 2. GPIO2 保持 LED-C1；GPIO7 使用 LED-C2（CAN2）；GPIO6 使用 LED-U（UART）；GPIO5 使用 LED-S（设置），保持 LED/1kΩ；GPIO7 不接第三个按键且启动后才作输出。
-3. 同步原理图、PCB 网络与丝印；修复 U1.12/GPIO2 与 U1.4/GPIO8 的 LED-C1/PWMb 对调问题。原始 JSON 仅作旧原理图证据，不代表修改完成。
+3. 当前 EDA 已完成 GPIO2/GPIO8 与 LED-C1/PWMb 的网络方向修正；继续同步 PCB 与丝印并完成布线。仓库原始 JSON 仅作历史版本证据，不代表当前 EDA，也不在本次文档修订中伪造新网表。
 
 本轮测试/构建结果与未决项见 `/home/qianmo/grokbot/v2mini-keys-summary.md`，均为离线软件证据。

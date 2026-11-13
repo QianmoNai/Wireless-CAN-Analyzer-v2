@@ -268,7 +268,7 @@ UART 命令仅在已选择 UART 且驱动就绪时接受；长度、保留位、
 
 ### v2mini 硬件身份（软件 2.0.4）
 
-保留 type28 schema 2 / 20 字节布局与协议版本 1，硬件 `major=2, minor=1`（字节4/5）表示 v2mini；`2.0` 继续表示旧 v2。无 panel/key/backlight 能力位，无新增 UART 数据字段；CAN FD 与两通道能力字段不变。身份在 CAN 和 UART 数据模式下均每秒发布。2.0.3 起 UART 固定 H2 GPIO11/12，GPIO0/1 为本地 K1/K2；2.0.4 调整 GPIO5/GPIO7 的 LED 功能映射，不改变任何 v1 包字段或协议语义。
+保留 type28 schema 2 / 20 字节布局与协议版本 1，硬件 `major=2, minor=1`（字节4/5）表示 v2mini；`2.0` 继续表示旧 v2。无 panel/key/backlight 能力位，无新增 UART 数据字段；CAN FD 与两通道能力字段不变。身份在 CAN 和 UART 数据模式下均每秒发布。2.0.3 起 UART 固定 H1（TX/RX GPIO11/12），GPIO0/1 为本地 K1/K2；2.0.4 调整 GPIO5/GPIO7 的 LED 功能映射，不改变任何 v1 包字段或协议语义。
 
 主机远程设置界面调用已有 `0x19` / type22，不改变 reserved 字节验证、token、NVS 保存语义。BLE v1、CUSB/session、type20、控制优先级与池保留不变。
 

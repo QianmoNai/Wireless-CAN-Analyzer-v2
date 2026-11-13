@@ -153,12 +153,12 @@ python desktop/main.py --smoke desktop/build/smoke.png
 
 ### 无线串口（v2 2.0.4）
 
-最新源码共用 App 的 UART 页面。在主机“设备设置”切到 UART 后，通过原有蓝牙或 Wi-Fi 连接即可接收/发送 HEX 或 UTF-8 字节，在主机“设备设置”切回 CAN 后恢复 CAN 页面。C5 H2：TX=GPIO11、RX=GPIO12，默认 115200 / 8N1（v1 S3 的 43/44 不适用），接线和吞吐边界见 [无线串口说明](../docs/UART.md)。v2 从当前源码运行或在对应系统重新打包。
+最新源码共用 App 的 UART 页面。在主机“设备设置”切到 UART 后，通过原有蓝牙或 Wi-Fi 连接即可接收/发送 HEX 或 UTF-8 字节，在主机“设备设置”切回 CAN 后恢复 CAN 页面。C5 H1：TX=GPIO11、RX=GPIO12，默认 115200 / 8N1（v1 S3 的 43/44 不适用），接线和吞吐边界见 [无线串口说明](../docs/UART.md)。v2 从当前源码运行或在对应系统重新打包。
 
 ## v1 1.1.0 历史更新包（不作为 v2 下载）
 
 Windows：解压 `CAN-Scope-Desktop-1.1.0-Windows-x64.zip`，运行目录中的 `CAN-Scope.exe`。Linux：解压 `CAN-Scope-Desktop-1.1.0-Linux-x64.tar.gz`，运行 `CAN-Scope/CAN-Scope`。完整目录一起保留，内含运行库，无需安装 Python。先退出旧版再启动新版；用户配置仍从原位置读取。SHA-256 校验文件与压缩包一起提供。
 
-当前 v2mini 无本地显示，支持 K1/K2，通过“设备设置 → 远程设置”读取或保存通信模式、CAN/UART 和波特率。UART 固定 H2 GPIO11/12，GPIO0/1 为 K1/K2；详细针序和历史 v2 差异见 [硬件说明](../docs/ESP32_C5.md)。
+当前 v2mini 无本地显示，支持 K1/K2，通过“设备设置 → 远程设置”读取或保存通信模式、CAN/UART 和波特率。UART 固定 H1（TX GPIO11 / RX GPIO12），GPIO0/1 为 K1/K2；详细针序和历史 v2 差异见 [硬件说明](../docs/ESP32_C5.md)。
 
 K1 长按首次配对的独立 USB 取码窗口：关闭占用 USB 的主应用后，用 Python 运行 `scripts/usb-pairing-display.py --port <原生USB路径>`。不切模式、不建立数据会话、不自动配对，临时码只显示在窗口。详见 [双键与安全配对](../docs/ESP32_C5.md#两个按键与安全配对)。

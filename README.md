@@ -174,14 +174,14 @@ cd Wireless-CAN-Analyzer-v2
 | CAN1 TX / RX | **3 / 4** | U2 → CN6 |
 | CAN2 TX / RX | **9 / 10** | U3 → CN5，两路 CAN / CAN FD 保留 |
 | K1 / K2 | **0 / 1** | 低有效按键到 GND，内部上拉 |
-| H2 UART TX / RX | **11 / 12** | H2.4 / H2.3；H2.1=3V3，H2.2=GND |
-| CAN1 / CAN2 / UART / 设置 LED | **2 / 5 / 6 / 7** | 全部高有效，前三颗活动亮 50 ms |
+| H1 UART TX / RX | **11 / 12** | H1.1 / H1.2（UART1） |
+| CAN1 / CAN2 / UART / 设置 LED | **2 / 7 / 6 / 5** | 全部高有效，前三颗活动亮 50 ms |
 | WS2812 / PWMb | **15 / 8** | RGB 状态 / 3 kHz 无源蜂鸣器 |
 | 原生 USB D− / D+ | **13 / 14** | 芯片固定，模块内部未展开 |
 
-引脚定义在 [`board_pins.h`](firmware/main/board_pins.h)，完整引脚表、旧版差异和电气条件见 [C5 说明](docs/ESP32_C5.md)。UART 固定 H2，保持原单流 v1 UART/type20 语义。K1 短按切模式、长按配对；K2 短按静音、长按超过 5 秒清 Wi-Fi/BLE 绑定。SW1/SW2 是硬件终端开关。
+引脚定义在 [`board_pins.h`](firmware/main/board_pins.h)，完整引脚表、旧版差异和电气条件见 [C5 说明](docs/ESP32_C5.md)。UART 固定 H1，保持原单流 v1 UART/type20 语义。K1 短按切模式、长按配对；K2 短按静音、长按超过 5 秒清 Wi-Fi/BLE 绑定。SW1/SW2 是硬件终端开关。
 
-**工程内 PCB 的 GPIO2/GPIO8 网络仍与原理图对调**，本次按原理图适配固件，没有更改 EDA 文件。须在投板/接线前核对这处差异。
+当前 EDA 复查已确认 GPIO2/GPIO8 的具名网络与原理图一致；仓库网表为历史证据，不代表当前 EDA。PCB 有效信号布线和制造可行性仍须在投板/接线前单独核对。
 
 <a id="build"></a>
 
@@ -201,7 +201,7 @@ bash firmware/idf.sh build
 bash firmware/idf.sh size
 ```
 
-- 目标为 ESP32-C5、暂定 4 MiB Flash，不需要 PSRAM。先确认 `board_pins.h`；v2mini 无面板，UART 固定 H2，K1/K2 动作见硬件说明。
+- 目标为 ESP32-C5、暂定 4 MiB Flash，不需要 PSRAM。先确认 `board_pins.h`；v2mini 无面板，UART 固定 H1，K1/K2 动作见硬件说明。
 - 默认构建缓存为 `${XDG_CACHE_HOME:-$HOME/.cache}/can-scope-firmware/<项目路径哈希>/esp32c5`；路径含非 ASCII 字符时回退到 `/tmp/can-scope-$UID`。可用 `CAN_IDF_BUILD_DIR` 指定纯英文路径，同一构建目录禁止并发运行。
 - 首次迁移保留对应目标的旧 `firmware/build/<target>.sdkconfig`。升级默认不全片擦除，保留 NVS；从旧分区布局升级时需烧录对应分区表，见 [Wi-Fi 构建与升级](docs/WIFI.md#构建与升级)。
 - 默认关闭应用、NimBLE、Bootloader 日志及应用控制台，芯片 ROM 启动信息仍可能输出。旧 sdkconfig 不会自动应用新默认值，需要在 `menuconfig` 检查日志与控制台设置，或使用新构建目录。

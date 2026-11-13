@@ -4,9 +4,9 @@
 
 ## v2mini 接线与无屏操作
 
-引脚表与原理图/PCB 的 GPIO2、GPIO8 不一致见 [硬件说明](ESP32_C5.md)。type28 schema 2 保持 20 字节，硬件 minor=1 区分 v2mini；不新增 panel/key 能力位。主机继续识别旧 v2.0 接线，未知身份不推断型号。UART 模式也保持周期身份。
+2.0.4 的 GPIO2/7/6/5 映射与当前 EDA 复查一致；历史网表差异见 [硬件说明](ESP32_C5.md)。type28 schema 2 保持 20 字节，硬件 minor=1 区分 v2mini；不新增 panel/key 能力位。主机继续识别旧 v2.0 接线，未知身份不推断型号。UART 模式也保持周期身份。
 
-共享界面新增“设备设置 → 远程设置”，复用现有 `0x19` / type22 读取和保存通信模式、CAN/UART、波特率，取消“去设备屏幕操作”的提示。连接切换/超时不冒充保存成功。UART 固定 H2 GPIO11/12，GPIO0/1 为 K1/K2；协议仍为 v1。三端版本为 2.0.4，Android versionCode=20004。
+共享界面新增“设备设置 → 远程设置”，复用现有 `0x19` / type22 读取和保存通信模式、CAN/UART、波特率，取消“去设备屏幕操作”的提示。连接切换/超时不冒充保存成功。UART 固定 H1（TX/RX GPIO11/12），GPIO0/1 为 K1/K2；协议仍为 v1。三端版本为 2.0.4，Android versionCode=20004。
 
 ## 实现与兼容
 
@@ -50,7 +50,7 @@ Windows 与 Linux 共用代码；当前本机为 Linux，未进行 Windows 打�
 - CAN1/CAN2 分别构建部署后核对 CN6/CN5、125/250/500/1000 kbit/s、STD/EXT/RTR、发送确认、错误恢复；确认未选总线不混入会话。
 - Android 手机、Windows WinRT、Linux BlueZ 的扫描、连接、MTU23/批量通知、安全配对、断线重连与后台生命周期。
 - 2.4/5 GHz AP 的扫描/自动选择、TLS/发现、跨频段局域网互访、Wi-Fi 与 2.4 GHz ESP-NOW 模式切换。
-- H2 GPIO11/12 双向字节、三颗 GPIO 活动灯（GPIO2/7/6）、GPIO5 设置灯、K1/K2、WS2812、3 kHz 无源蜂鸣器；不能把元数据支持当作外设实测。
+- H1 GPIO11/12 双向字节、三颗 GPIO 活动灯（GPIO2/7/6）、GPIO5 设置灯、K1/K2、WS2812、3 kHz 无源蜂鸣器；不能把元数据支持当作外设实测。
 - 单核持续负载、NVS 写入/TLS 并发、队列丢弃、任务栈/heap 与物理 CAN 目的端收包。历史 v1 实测仍只属于原台架条件。
 
 ## v2mini 本轮离线验证

@@ -1,8 +1,8 @@
 #pragma once
 #include "sdkconfig.h"
 
-// Chip GPIO numbers, not U1 header positions. v2mini EDA review ticket 46528,
-// 2026-11-13 18:05:01 +08:00. LED functions follow the latest user pin assignment.
+// Chip GPIO numbers, not U1 header positions. v2mini EDA review ticket 47739,
+// 2026-11-13 20:35:17 +08:00. LED functions follow the latest user pin assignment.
 #if CONFIG_IDF_TARGET_ESP32C5
 #define BOARD_CAN1_TX 3
 #define BOARD_CAN1_RX 4
@@ -18,14 +18,14 @@
 #define BOARD_CAN_UNUSED_TX BOARD_CAN2_TX
 #endif
 #define BOARD_CAN_STB -1 // Both transceiver S pins are grounded.
-#define BOARD_UART_TX 11 // H2.4 TX2; also the chip's default UART0 TX pad.
-#define BOARD_UART_RX 12 // H2.3 RX2; module USB-UART wiring is not shown.
+#define BOARD_UART_TX 11 // H1.1 TX2; also the chip's default UART0 TX pad.
+#define BOARD_UART_RX 12 // H1.2 RX2; module USB-UART wiring is not shown.
 #define BOARD_UART_PORT 1 // The implementation uses UART1 with the GPIO matrix.
 #define BOARD_USB_DM 13 // Fixed USB pads; module internal wiring is not shown.
 #define BOARD_USB_DP 14
 #define BOARD_LED_CAN1 2 // LED-C1, active-high
 #define BOARD_LED_CAN2 7 // LED-C2, active-high; strapping-related, output only after boot
-#define BOARD_LED_UART 6 // LED-U, H2 activity, active-high
+#define BOARD_LED_UART 6 // LED-U, H1 activity, active-high
 #define BOARD_LED_SETTINGS 5 // LED-S, active-high
 #define BOARD_KEY_K1 0 // active-low to GND, internal pull-up
 #define BOARD_KEY_K2 1 // active-low to GND, internal pull-up
@@ -71,5 +71,5 @@ _Static_assert(BOARD_LED_CAN2 == 7 && BOARD_LED_SETTINGS == 5 &&
                BOARD_KEY_K1 == 0 && BOARD_KEY_K2 == 1,
                "v2mini LED-C2 uses strap GPIO7 and LED-S uses GPIO5");
 _Static_assert(BOARD_UART_PORT == 1 && BOARD_UART_TX == 11 && BOARD_UART_RX == 12,
-               "UART1 is always routed to H2");
+               "UART1 is always routed to H1");
 #endif
