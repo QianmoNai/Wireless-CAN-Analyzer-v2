@@ -1,10 +1,10 @@
-# CAN Scope Android 2.0.3
+# CAN Scope Android 2.0.4
 
-适用于 Wireless-CAN-Analyzer-v2 / ESP32-C5，Android 8.0+。应用 ID 保持 `dev.qianmo.canview`，versionName=2.0.3，versionCode=20003；配置备份格式仍为 v1。与旧 APK 签名一致时可直接升级；签名不同时先导出通道配置。
+适用于 Wireless-CAN-Analyzer-v2 / ESP32-C5，Android 8.0+。应用 ID 保持 `dev.qianmo.canview`，versionName=2.0.4，versionCode=20004；配置备份格式仍为 v1。与旧 APK 签名一致时可直接升级；签名不同时先导出通道配置。
 
 ## 使用 v2
 
-1. 设备选择 BLE 模式，App 选择“BLE 低功耗蓝牙”，扫描带原 CAN Scope service UUID 的设备并连接。扫描名称不用于判断芯片；连接后在“设备设置 → 设备信息”核对 ESP32-C5、硬件配置 v2.1（v2mini） 和固件 2.0.3。BLE GATT/LE Secure Connections 不依赖经典蓝牙 SPP；保留原 Android 版本对应的蓝牙权限。
+1. 设备选择 BLE 模式，App 选择“BLE 低功耗蓝牙”，扫描带原 CAN Scope service UUID 的设备并连接。扫描名称不用于判断芯片；连接后在“设备设置 → 设备信息”核对 ESP32-C5、硬件配置 v2.1（v2mini） 和固件 2.0.4。BLE GATT/LE Secure Connections 不依赖经典蓝牙 SPP；保留原 Android 版本对应的蓝牙权限。
 2. 查看当前 CAN 端口：CAN1 对应 CN6（TX GPIO3 / RX GPIO4），CAN2 对应 CN5（TX GPIO6 / RX GPIO7）。C5 身份事件报告两路和 `fd_supported=1`；两路可同时显示，经典 CAN/CAN FD 帧按通道着色，FD 显示 FDF/BRS/ESI、DLC 和最多 64 字节。旧固件无能力位时回退单路经典 CAN。
 3. Wi-Fi 配网仍通过安全 BLE，在系统配对窗口输入主机显示的临时六位码。C5 支持 2.4 / 5 GHz，扫描列表显示频段和信道，旧设备/旧扫描结果不猜测未知频段。相同 SSID 由设备自动选 AP，不锁频。配网后把设备与 App 切到 Wi-Fi，同一可互访的局域网即可；手机和设备可以在不同频段。ESP-NOW 双机仍固定 2.4 GHz。
 4. UART 沿用原功能；C5 的 H1 为 3.3 V TTL UART1，TX GPIO11 / RX GPIO12，外设 TX 接设备 RX。WS2812 与蜂鸣器由固件反馈状态，App 不提供未实现的外设开关。

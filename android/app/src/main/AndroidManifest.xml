@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.qianmo.canview" android:versionCode="20003" android:versionName="2.0.3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.qianmo.canview" android:versionCode="20004" android:versionName="2.0.4">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />

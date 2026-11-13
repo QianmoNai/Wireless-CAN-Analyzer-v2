@@ -175,7 +175,7 @@ def run(app, window, output):
         uart=checks.get('uart',{})
         ok=ok and all(uart.get(k) for k in ('visible','canHidden','motorsHidden','sendEnabled','bitrateDisabled','csvDisabled')) and uart.get('binary')=='00 FF 41 E4 B8 AD' and '中' in checks.get('uart_text','') and all(checks.get('uart_restored',{}).get(k) for k in ('can','motorsVisible'))
         info=checks.get('identity',{})
-        ok=ok and 'ESP32-C5' in info.get('identity','') and '2.0.3' in info.get('identity','') and 'CAN2 · CN5' in info.get('port','') and 'v2 C5' in info.get('compatibility','')
+        ok=ok and 'ESP32-C5' in info.get('identity','') and '2.0.4' in info.get('identity','') and 'CAN2 · CN5' in info.get('port','') and 'v2 C5' in info.get('compatibility','')
         ok=ok and '5 GHz · CH 36' in checks.get('wifi',{}).get('networks','')
         ok=ok and 'TX=GPIO11，RX=GPIO12' in uart.get('wiring','')
         usb=checks.get('usb',{})

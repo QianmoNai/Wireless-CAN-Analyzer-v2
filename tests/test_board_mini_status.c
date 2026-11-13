@@ -33,10 +33,10 @@ void vTaskDelay(unsigned ms){
  case 0:
   assert(color==8&&!buzzer&&directions[2]&&directions[5]&&directions[6]&&directions[7]);
   board_status_led_activity(BOARD_ACTIVITY_CAN2);board_status_led_activity(BOARD_ACTIVITY_UART);now=10;break;
- case 1:assert(!levels[2]&&levels[5]&&levels[6]&&!levels[7]);now=59;break;
- case 2:assert(levels[5]&&levels[6]);now=60;break;
+ case 1:assert(!levels[2]&&!levels[5]&&levels[6]&&levels[7]);now=59;break;
+ case 2:assert(levels[7]&&levels[6]);now=60;break;
  case 3:
-  assert(!levels[5]&&!levels[6]);board_status_led_update(true,0,0,now);
+  assert(!levels[7]&&!levels[6]);board_status_led_update(true,0,0,now);
   board_status_led_activity(BOARD_ACTIVITY_CAN1);board_status_led_activity(BOARD_ACTIVITY_UART);now=UINT32_MAX-20;break;
  case 4:assert(levels[2]&&levels[6]&&color==0x080000);now=29;break;
  case 5:assert(!levels[2]&&!levels[6]);board_status_led_alert();now=100;break;
@@ -45,19 +45,23 @@ void vTaskDelay(unsigned ms){
  case 8:assert(!buzzer&&stops==1);now=1100;break;
  case 9:assert(color==0x080000&&rgb_ready);board_status_led_update(false,0,0,now);now=1110;break;
  case 10:assert(rgb_writes==5&&!buzzer);board_status_led_pairing(true);now=1250;break;
- case 11:assert(!levels[7]&&buzzer&&color==0x080c00);now=1500;break;
- case 12:assert(levels[7]&&!buzzer&&color==8);now=61110;break;
- case 13:assert(!levels[7]);board_status_led_network(1);now=62000;break;
- case 14:assert(levels[7]&&color==8);now=62750;break;
- case 15:assert(!levels[7]&&color==0x000c08);board_status_led_network(4);now=63000;break;
- case 16:assert(levels[7]&&color==0x000c00);now=63125;break;
- case 17:assert(!levels[7]);board_status_led_sound(false);board_status_led_feedback(BOARD_FEEDBACK_CLEAR);now=63200;break;
- case 18:assert(levels[7]&&!buzzer&&color==0x080c00);now=63350;break;
- case 19:assert(!levels[7]&&!buzzer);board_status_led_network(0);board_status_led_sound(true);board_status_led_feedback(BOARD_FEEDBACK_CHANGED);now=65000;break;
- case 20:assert(levels[7]&&buzzer&&color==0x080008);now=65300;break;
- case 21:assert(!levels[7]&&!buzzer);timeout=true;now=66300;break;
+ case 11:assert(!levels[5]&&buzzer&&color==0x080c00);now=1500;break;
+ case 12:assert(levels[5]&&!buzzer&&color==8);now=61110;break;
+ case 13:assert(!levels[5]);board_status_led_network(1);now=62000;break;
+ case 14:assert(levels[5]&&color==8);now=62750;break;
+ case 15:assert(!levels[5]&&color==0x000c08);board_status_led_network(4);now=63000;break;
+ case 16:assert(levels[5]&&color==0x000c00);now=63125;break;
+ case 17:assert(!levels[5]);board_status_led_sound(false);board_status_led_feedback(BOARD_FEEDBACK_CLEAR);now=63200;break;
+ case 18:assert(levels[5]&&!buzzer&&color==0x080c00);now=63350;break;
+ case 19:assert(!levels[5]&&!buzzer);board_status_led_network(0);board_status_led_sound(true);board_status_led_feedback(BOARD_FEEDBACK_CHANGED);now=65000;break;
+ case 20:assert(levels[5]&&buzzer&&color==0x080008);now=65300;break;
+ case 21:assert(!levels[5]&&!buzzer);timeout=true;now=66300;break;
  case 22:assert(!rgb_ready&&color==8);board_status_led_update(true,0,0,now);now=66400;break;
  case 23:assert(!rgb_ready&&color==8);longjmp(done,1);
  }
 }
-int main(void){board_status_led_init();assert(task_fn);if(!setjmp(done))task_fn(NULL);puts("v2mini status: independent active-high activity, idle/wraparound, GRB/reset timing, passive alarm coalescing, RMT timeout PASS");}
+int main(void){
+  assert(BOARD_LED_CAN1==2 && BOARD_LED_CAN2==7 && BOARD_LED_UART==6 && BOARD_LED_SETTINGS==5);
+  board_status_led_init();assert(task_fn);if(!setjmp(done))task_fn(NULL);
+  puts("v2mini status: GPIO2/7/6 activity, GPIO5 settings, strap-safe startup, GRB/reset timing, alarm coalescing, RMT timeout PASS");
+}

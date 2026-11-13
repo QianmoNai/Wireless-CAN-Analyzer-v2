@@ -1,7 +1,7 @@
-# CAN Scope Desktop 2.0.3
+# CAN Scope Desktop 2.0.4
 
 
-适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。固件、Android、Desktop 统一为 2.0.3；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
+适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。固件、Android、Desktop 统一为 2.0.4；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
 
 - 设备设置显示芯片、硬件配置、固件版本、协议兼容性、当前 CAN 端口。C5 CAN1=CN6，CAN2=CN5；由固件 `CONFIG_CAN_LOCAL_PORT` 选择，不能在客户端切换，也不提供同时双路。
 - BLE 为低功耗 GATT；Linux 用 Bleak/BlueZ，Windows 用 Bleak/WinRT，不需要经典蓝牙 SPP。配网仍用 LE 安全配对。
@@ -59,13 +59,13 @@ CAN 模式的数据传输与显示优化：首页使用在线/温度摘要，非
 
 </details>
 
-Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.3 固件。Qt 桌面窗口复用 Android 的电机解析、曲线、配置与监控资源，BLE 使用系统 BlueZ / WinRT，局域网使用证书指纹绑定的 TLS 1.2。设备双机 A/B 模式不接受上位机连接。
+Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.4 固件。Qt 桌面窗口复用 Android 的电机解析、曲线、配置与监控资源，BLE 使用系统 BlueZ / WinRT，局域网使用证书指纹绑定的 TLS 1.2。设备双机 A/B 模式不接受上位机连接。
 
 ## 功能
 
-- 新增 [USB直连](../docs/USB.md)：CAN / UART 共用原生 USB 接口，免配网，v2 需 C5 2.0.3；设备红色界面。
+- 新增 [USB直连](../docs/USB.md)：CAN / UART 共用原生 USB 接口，免配网，v2 需 C5 2.0.4；设备红色界面。
 
-- 新增 UART 无线串口：通过蓝牙或 Wi-Fi 双向收发 HEX / UTF-8，在主机“设备设置”选择 CAN 或 UART；支持波特率状态、丢弃统计、分段完成确认。v2 需配套 C5 2.0.3。
+- 新增 UART 无线串口：通过蓝牙或 Wi-Fi 双向收发 HEX / UTF-8，在主机“设备设置”选择 CAN 或 UART；支持波特率状态、丢弃统计、分段完成确认。v2 需配套 C5 2.0.4。
 
 - 最多四个独立通道，每通道可选蓝牙、Wi-Fi 或 USB直连，独立保存电机配置与帧记录上限。
 - DJI / 达妙电机、DM IMU 状态、温度、实时曲线、全屏曲线及采样频率配置。
@@ -151,7 +151,7 @@ python desktop/main.py --smoke desktop/build/smoke.png
 
 参考：[Qt 桌面部署](https://doc.qt.io/qtforpython-6/deployment/index.html)、[Bleak 支持平台](https://bleak.readthedocs.io/en/stable/)。
 
-### 无线串口（v2 2.0.3）
+### 无线串口（v2 2.0.4）
 
 最新源码共用 App 的 UART 页面。在主机“设备设置”切到 UART 后，通过原有蓝牙或 Wi-Fi 连接即可接收/发送 HEX 或 UTF-8 字节，在主机“设备设置”切回 CAN 后恢复 CAN 页面。C5 H2：TX=GPIO11、RX=GPIO12，默认 115200 / 8N1（v1 S3 的 43/44 不适用），接线和吞吐边界见 [无线串口说明](../docs/UART.md)。v2 从当前源码运行或在对应系统重新打包。
 

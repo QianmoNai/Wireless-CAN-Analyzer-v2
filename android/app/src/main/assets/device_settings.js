@@ -82,6 +82,6 @@ function receiveDeviceIdentity(a){
  $('deviceCanPort').textContent='当前本地端口：'+port+' · 板上 '+a[7]+' 路，支持两路同时监控；'+(fd?'CAN FD，仲裁段上限 '+(arb/1000)+' kbit/s，数据段上限 '+(data/1000000)+' Mbit/s':'经典 CAN')+(c5?'；每路可独立配置':'');
  const bands=a[12]===3?'2.4 / 5 GHz':a[12]===1?'2.4 GHz':a[12]===2?'5 GHz':'未报告';
  $('deviceRadio').textContent='Wi-Fi STA：'+bands+' · '+((a[13]&1)?'BLE 低功耗蓝牙':'BLE 未报告')+' · ESP-NOW 固定 2.4 GHz';
- $('deviceWiring').textContent=mini?'v2mini：CAN1 TX GPIO3 / RX GPIO4 → CN6；CAN2 TX GPIO9 / RX GPIO10 → CN5。H2 UART：TX GPIO11 / RX GPIO12，3.3 V TTL。K1 GPIO0 / K2 GPIO1；GPIO7 设置灯。无本地显示或背光。':c5?'CAN1：TX GPIO3 / RX GPIO4 → CN6；CAN2：TX GPIO6 / RX GPIO7 → CN5。H1 UART1：TX GPIO11 / RX GPIO12，3.3 V TTL。本地显示、拨轮与 LED 由设备固件管理。':a[3]===2?'v1 S3：CAN TX GPIO4 / RX GPIO5；UART1 TX GPIO43 / RX GPIO44。按实际板型核对收发器与供电。':a[3]===1?'旧 ESP32 配置：CAN TX GPIO21 / RX GPIO22；无原生 USB / UART1 桥。':'未知硬件，请核对设备文档。';
+ $('deviceWiring').textContent=mini?'v2mini：CAN1 TX GPIO3 / RX GPIO4 → CN6；CAN2 TX GPIO9 / RX GPIO10 → CN5。H2 UART：TX GPIO11 / RX GPIO12，3.3 V TTL。K1 GPIO0 / K2 GPIO1；GPIO7 CAN2 灯（启动后输出），GPIO5 设置灯。无本地显示或背光。':c5?'CAN1：TX GPIO3 / RX GPIO4 → CN6；CAN2：TX GPIO6 / RX GPIO7 → CN5。H1 UART1：TX GPIO11 / RX GPIO12，3.3 V TTL。本地显示、拨轮与 LED 由设备固件管理。':a[3]===2?'v1 S3：CAN TX GPIO4 / RX GPIO5；UART1 TX GPIO43 / RX GPIO44。按实际板型核对收发器与供电。':a[3]===1?'旧 ESP32 配置：CAN TX GPIO21 / RX GPIO22；无原生 USB / UART1 桥。':'未知硬件，请核对设备文档。';
  clearTimeout(identityTimer);identityTimer=setTimeout(()=>resetDeviceIdentity('设备身份报告已超时，请重连确认；不使用旧端口信息。'),4000);
 }

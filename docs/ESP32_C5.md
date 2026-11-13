@@ -1,10 +1,10 @@
 # ESP32-C5 v2mini 硬件与构建
 
-当前目标是 **无线CAN分析仪v2mini，软件 2.0.3**。接线以用户最终双键/LED 决定为准，其余依据为用户指定的 `v2mini-schematic.png` 和 **2026-11-13 01:49:16** 的 `无线CAN分析仪v2mini.eprj2` 原理图；不沿用旧 v2 的 LCD/TCA9534 接线。
+当前目标是 **无线CAN分析仪v2mini，软件 2.0.4**。接线以用户最新双键/LED EDA 分配为准，其余依据为 **2026-11-13 18:05:01 +08:00** 的复查结果；不沿用旧 v2 的 LCD/TCA9534 接线。
 
 ## 来源与一致性
 
-原工程保持只读，先复制至 `/tmp/v2mini-schematic-readonly-copy.eprj2`，再用 [`read-eda-pins.py`](../scripts/read-eda-pins.py) 解析副本。重放 25 个祖先节点、27 条历史，原理图 ticket **45301**，提取 103 个引脚。结果为 [`v2mini-schematic-netlist.json`](../hardware/v2mini-schematic-netlist.json)。源 SHA-256：`889b1cc36f0ecd87cec52b007fe8e56ea42607b3c4990ebba4c90a4592d458e2`。
+原工程保持只读；本次固件按复查报告中的最新 EDA 副本调整，未修改 EDA 工程或仓库网表证据。报告记录的原理图 ticket 为 **46528**，更新时间为 **2026-11-13 18:05:01 +08:00**。
 
 **PCB 数据尚未同步两处网络**：U1.12（GPIO2）在原理图接 LED-C1，PCB PAD_NET 仍是 PWMb；U1.4（GPIO8）在原理图接 PWMb，PCB 仍是 LED-C1。其余可比较的 76 个具名引脚一致。本次固件采用最终用户分配（GPIO0/1 改按键，GPIO5/7 改灯功能），其余采用原理图，不改 EDA 原件，也不代表 PCB 可投板。
 
@@ -28,9 +28,9 @@ GPIO 为芯片编号，U1.n 为自建 ESPC5_mini 模块排针编号。唯一软�
 | TX2 | 11 | 8（TX11） | H2.4，UART 输出；也为芯片默认 UART0 TX 引脚 |
 | RX2 | 12 | 7（RX12） | H2.3，UART 输入；也为芯片默认 UART0 RX 引脚 |
 | LED-C1 | 2 | 12 | R4 1kΩ → LED1.A，LED1.K → GND，高亮 |
-| LED-SET（原 LED-C2） | 7 | 3 | R5 1kΩ → LED2.A，LED2.K → GND，设置状态，高有效 |
-| LED-UART（原 LED-U1） | 6 | 2 | R6 1kΩ → LED3.A，LED3.K → GND，H2 活动，高有效 |
-| LED-C2（原 LED-U2） | 5 | 1 | R7 1kΩ → LED4.A，LED4.K → GND，CAN2 活动，高有效 |
+| LED-C2（网络 LED-C2） | 7 | 3 | R5 1kΩ → LED2.A，LED2.K → GND，CAN2 活动，高有效；启动后才配置输出 |
+| LED-U（网络 LED-U） | 6 | 2 | R6 1kΩ → LED3.A，LED3.K → GND，H2 活动，高有效 |
+| LED-S（网络 LED-S） | 5 | 1 | R7 1kΩ → LED4.A，LED4.K → GND，设置状态，高有效 |
 | PWMb | 8 | 4 | Q2 AO3400A 栅极，R3 10kΩ 下拉，3 kHz 无源蜂鸣器 |
 | WS2812 | 15 | 9 | U4.4 DIN，U4.1=5V、U4.3=GND；DOUT 未连接 |
 | USB D− / D+ | 13 / 14 | 未展开 | 芯片固定功能，保留给原生 USB CUSB；模块内部接线未画 |
@@ -53,12 +53,12 @@ U2=CAN1→CN6（2=CANH、1=CANL），U3=CAN2→CN5（2=CANH、1=CANL）。用户
 | H1 UART TX/RX 11/12 | H1 移除；11/12 固定接 H2 |
 | I²C SDA/SCL 0/1 | 删除；改为 K1/K2 |
 | 背光 PWMs 2 | 删除；改为 LED-C1 |
-| BT1 5 | 改为 CAN2 活动灯（原 LED-U2） |
+| BT1 5 | 改为设置状态灯（网络 LED-S） |
 | LCD D/C 8 | 删除；改为 PWMb |
 | LCD MOSI/SCLK 9/10 | 删除；改为 CAN2 TX/RX |
 | 蜂鸣器 PWMb 15、有源/DC 驱动 | 改为 GPIO8、3 kHz 无源 PWM；15 改为 WS2812 |
 | U6 P7 通信灯（低有效） | 删除 TCA9534；四路 GPIO 灯高有效 |
-| GPIO6/7 | 原 CAN2 改为 UART 活动灯 / 设置灯 |
+| GPIO5/7 | 设置灯与 CAN2 灯互换为 LED-S/LED-C2；GPIO7 保留启动绑带安全处理 |
 | LCD CS、RESET、TCA P0–P2 按键 | 旧面板删除；新 K1/K2 使用 GPIO0/1 独立任务 |
 | USB13/14、无 STB、RST、电源脚 | 保留；模块内部未展开的部分仍未确认 |
 
@@ -66,7 +66,7 @@ U2=CAN1→CN6（2=CANH、1=CANL），U3=CAN2→CN5（2=CANH、1=CANL）。用户
 
 ## 状态灯与蜂鸣器
 
-三颗活动灯为 CAN1 GPIO2、CAN2 GPIO5、H2 UART GPIO6，实际 RX/硬件 TX 完成后高亮 50 ms。GPIO7 为设置状态灯，不显示 CAN/UART 流量。启动后才配置为输出，保留原 1kΩ + LED 到 GND 的负载；GPIO7 涉及启动绑带，上电电平与模块内部电路必须实测。WS2812 和蜂鸣器细节见 [状态指示](STATUS_LED.md)。
+三颗活动灯为 CAN1 GPIO2、CAN2 GPIO7、H2 UART GPIO6，实际 RX/硬件 TX 完成后高亮 50 ms。GPIO5 为设置状态灯；GPIO7 涉及启动绑带，仍由状态任务在启动完成后配置为输出，保留原 1kΩ + LED 到 GND 的负载。WS2812 和蜂鸣器细节见 [状态指示](STATUS_LED.md)。
 
 ## 两个按键与安全配对
 
@@ -89,7 +89,7 @@ USB 首次取码：关闭主应用/其他 USB 占用程序，运行以下窗口�
 
 ## CAN 与 UART 范围
 
-双 CAN 和现有 CAN FD 代码保留。`CAN_LOCAL_PORT` 仅选择旧单路协议入口默认通道。无线协议仍为 v1，type28 schema 2 的硬件档案 **2.1** 表示 v2mini，固件版本 **2.0.3**；旧 2.0 档案仍使用旧接线。身份事件在 UART 模式也每秒发送。
+双 CAN 和现有 CAN FD 代码保留。`CAN_LOCAL_PORT` 仅选择旧单路协议入口默认通道。无线协议仍为 v1，type28 schema 2 的硬件档案 **2.1** 表示 v2mini，固件版本 **2.0.4**；旧 2.0 档案仍使用旧接线。身份事件在 UART 模式也每秒发送。
 
 UART 始终使用 H2：TX GPIO11、RX GPIO12，通过 UART1 外设 GPIO matrix 路由。已删除 `CAN_UART_LOCAL_PORT` 构建选项和 H1 UART。保持单流 v1、type20 完成语义及双设备无线 UART 行为，不增加端口选择协议。
 
@@ -109,7 +109,7 @@ Flash 默认 4 MiB / DIO / 40 MHz，无 PSRAM；分区未变。TX 功率上限�
 ## 实物待确认
 
 1. PCB 的 GPIO2/GPIO8 网络与原理图不一致，需在 EDA 中由用户核对同步。
-2. 启动绑带相关 GPIO2/3/7 在本图分别接 LED-C1、CAN1TX、LED-C2；其上电采样电平需按实际 C5 模块确认。[Espressif C5 数据手册 v1.5](https://documentation.espressif.com/esp32-c5_datasheet_en.html) 还列有 GPIO25/26/27/28；这些引脚及模块内部绑带/下载电路未展开，不分配应用 GPIO，也不假设有外接 BOOT 按键。
+2. 启动绑带相关 GPIO2/3/7 在本图分别接 LED-C1、CAN1TX、LED-C2；GPIO7 的 LED 只在启动完成后配置输出，其上电采样电平仍需按实际 C5 模块确认。[Espressif C5 数据手册 v1.5](https://documentation.espressif.com/esp32-c5_datasheet_en.html) 还列有 GPIO25/26/27/28；这些引脚及模块内部绑带/下载电路未展开，不分配应用 GPIO，也不假设有外接 BOOT 按键。
 3. 模块内部 USB/UART 桥、Flash 容量、3V3 供电关系及上电次序未展开。
 4. WS2812 供电 5V、DIN 为 3.3V GPIO 且没有图示电平转换；具体灯珠版本的输入门限和可靠性待实测。
 5. CAN 收发器型号按用户确认；PCB 布线、CAN_GND、终端与物理 CAN FD / H2 UART 仍须实物验证。
@@ -117,7 +117,7 @@ Flash 默认 4 MiB / DIO / 40 MHz，无 PSRAM；分区未变。TX 功率上限�
 ## EDA 必须同步
 
 1. 移除 H1 UART 接线与标注，GPIO0/1 改接 K1/K2；添加上拉与去抖电容。
-2. GPIO2 保持 LED-C1；GPIO5 原 LED-U2 改名 LED-C2；GPIO6 原 LED-U1 改名 LED-UART；GPIO7 原 LED-C2 改名 LED-SET，保持 LED/1kΩ，不接第三个按键。
+2. GPIO2 保持 LED-C1；GPIO7 使用 LED-C2（CAN2）；GPIO6 使用 LED-U（UART）；GPIO5 使用 LED-S（设置），保持 LED/1kΩ；GPIO7 不接第三个按键且启动后才作输出。
 3. 同步原理图、PCB 网络与丝印；修复 U1.12/GPIO2 与 U1.4/GPIO8 的 LED-C1/PWMb 对调问题。原始 JSON 仅作旧原理图证据，不代表修改完成。
 
 本轮测试/构建结果与未决项见 `/home/qianmo/grokbot/v2mini-keys-summary.md`，均为离线软件证据。

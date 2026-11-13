@@ -12,4 +12,4 @@
 
 发布前验证 APK 签名与版本、固件镜像/分区适配、两种桌面包的启动测试；发布后核对附件、文件大小、哈希（平台提供时）与标签提交。构建通过不等于手机安装、实板烧录或 CAN 实测通过。
 
-v2 固件、Android、Windows / Linux Desktop 统一使用 2.0.3 系列；Android versionCode 从 20000 开始递增。当前仅工作区适配和离线验收，尚未发布 v2；历史 v1 附件不作为 v2 下载。
+v2 固件、Android、Windows / Linux Desktop 统一使用 2.0.4 系列；Android versionCode 从 20000 开始递增。当前仅工作区适配和离线验收，尚未发布 v2；历史 v1 附件不作为 v2 下载。

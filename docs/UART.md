@@ -1,7 +1,7 @@
-> **v2mini 2.0.3**：唯一 UART 为 H2，TX=GPIO11（H2.4）、RX=GPIO12（H2.3），H2.1=3V3、H2.2=GND。GPIO0/1 已改 K1/K2，不再提供 H1 UART，已移除构建端口选择。单流 v1/type20 保持不变。通过主机设置 UART/波特率；旧板屏幕操作不适用。
+> **v2mini 2.0.4**：唯一 UART 为 H2，TX=GPIO11（H2.4）、RX=GPIO12（H2.3），H2.1=3V3、H2.2=GND。GPIO0/1 已改 K1/K2，不再提供 H1 UART；固件统一使用 UART1。单流 v1/type20 保持不变。通过主机设置 UART/波特率；旧板屏幕操作不适用。
 
 
-# 无线串口 · 固件 1.23.0 / App 1.21.0
+# 无线串口 · v2mini 固件 2.0.4 / App 2.0.4
 
 > v2 = ESP32-C5，UART 按 eprj2 接 GPIO11/12，H2.4/3，尚未上板验证。屏幕关闭时，可通过 [USB 远程设置](USB.md) 选择 UART 和波特率。完整接线见 [C5 说明](ESP32_C5.md)。
 

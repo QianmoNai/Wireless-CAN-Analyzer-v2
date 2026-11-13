@@ -256,7 +256,7 @@ UART 命令仅在已选择 UART 且驱动就绪时接受；长度、保留位、
 | 4–5 | 硬件配置 major/minor：C5 为 2.0，旧目标 1.0；来自构建档案，不是硬件探测 |
 | 6–7 | 当前本地 CAN 端口（1/2）、物理接口总数（C5=2，旧目标=1）；C5 两路同时可用 |
 | 8–10 | 固件 major/minor/patch，各 u8；来自 esp_app_desc 的 PROJECT_VER，非三段数字或超范围时 0.0.0 表示未知 |
-| 11 | 应用协议版本=1，与产品 2.0.3 独立 |
+| 11 | 应用协议版本=1，与产品版本独立 |
 | 12 | Wi-Fi STA 频段位：bit0=2.4 GHz，bit1=5 GHz；C5=3，旧目标=1，不代表当前连接频段 |
 | 13 | 支持位：bit0=BLE，bit1=原生 USB，bit2=UART1；没有 OTA 支持位，未定义位保留零 |
 | 14 | `fd_supported`：bit0=1 表示控制器、收发器和当前固件支持 CAN FD；C5 v2 为 1，旧目标为 0 |
@@ -266,9 +266,9 @@ UART 命令仅在已选择 UART 且驱动就绪时接受；长度、保留位、
 
 客户端检查 schema、保留位与端口范围，并按芯片/硬件/固件主版本提示兼容性；保留原有能力位功能判断。4 秒未收到有效身份或连接变化后清除身份，避免旧数据跨设备沿用。scan JSON 第四列已有主信道，不改变原 JSON 布局；旧三列扫描结果继续兼容。
 
-### v2mini 硬件身份（软件 2.0.3）
+### v2mini 硬件身份（软件 2.0.4）
 
-保留 type28 schema 2 / 20 字节布局与协议版本 1，硬件 `major=2, minor=1`（字节4/5）表示 v2mini；`2.0` 继续表示旧 v2。无 panel/key/backlight 能力位，无新增 UART 数据字段；CAN FD 与两通道能力字段不变。身份在 CAN 和 UART 数据模式下均每秒发布。2.0.3 起 UART 固定 H2 GPIO11/12，GPIO0/1 为本地 K1/K2；无新增按键状态字段。
+保留 type28 schema 2 / 20 字节布局与协议版本 1，硬件 `major=2, minor=1`（字节4/5）表示 v2mini；`2.0` 继续表示旧 v2。无 panel/key/backlight 能力位，无新增 UART 数据字段；CAN FD 与两通道能力字段不变。身份在 CAN 和 UART 数据模式下均每秒发布。2.0.3 起 UART 固定 H2 GPIO11/12，GPIO0/1 为本地 K1/K2；2.0.4 调整 GPIO5/GPIO7 的 LED 功能映射，不改变任何 v1 包字段或协议语义。
 
 主机远程设置界面调用已有 `0x19` / type22，不改变 reserved 字节验证、token、NVS 保存语义。BLE v1、CUSB/session、type20、控制优先级与池保留不变。
 

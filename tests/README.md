@@ -167,8 +167,8 @@ Android 实机报告还保留最多 128 个原生连接状态及相对 JS 观察
 `test_motor_query.cjs`：实际共享界面的查询等待状态，覆盖延迟开启/关闭确认、重复提交拦截、显式取消、拒绝/超时、两台电机隔离、配置编辑和断线清理，随主机检查运行。
 
 
-### v2 2.0.3 身份与三端适配
+### v2 2.0.4 身份与三端适配
 
 主机 runner 新增 `test_device_info.c` 的 C5 CAN1/CAN2、S3、ESP32 矩阵，实际 owner 测试核对 type28 周期身份；Android 纯 Java 队列验证它属于管理事件。`node tests/test_device_info.cjs` 在手机和桌面尺寸验证身份、端口/接线、版本兼容提示、旧固件/异常字段、过期/断线和双频扫描。桌面 `test_device_info.py` 验证三种传输、四种订阅与 UART 下的控制通道投递。Qt `--smoke desktop/dist/v2-smoke.png` 用 C5/CAN2 模拟身份生成六张截图；不访问物理硬件。完整边界见 [v2 三端说明](../docs/V2_HOSTS.md)。
 
-2.0.3 双键回归：`test_key_debounce.c` 覆盖启动按住/抖动/阈值/回绕，`test_board_keys.c` 跑实际 GPIO 轮询与动作分派，`test_device_settings.c` 验证本地持久化和失败保留，`test_local_clear.py` 注入清配置/清绑定失败。`test_board_mini_status.c` 覆盖最终 2/5/6/7 灯映射、配对超时、配网/设置/清除反馈及静音；`test_usb_pairing_display.py` 使用假 USB 验证 Qt 临时码窗口生命周期，不访问任何硬件。
+2.0.4 双键回归：`test_key_debounce.c` 覆盖启动按住/抖动/阈值/回绕，`test_board_keys.c` 跑实际 GPIO 轮询与动作分派，`test_device_settings.c` 验证本地持久化和失败保留，`test_local_clear.py` 注入清配置/清绑定失败。`test_board_mini_status.c` 覆盖最终 GPIO2/7/6/5 灯映射、GPIO7 启动后输出、配对超时、配网/设置/清除反馈及静音；`test_usb_pairing_display.py` 使用假 USB 验证 Qt 临时码窗口生命周期，不访问任何硬件。

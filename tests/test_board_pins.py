@@ -27,8 +27,10 @@ mapping = {'BOARD_CAN1_TX': 'CAN1TX', 'BOARD_CAN1_RX': 'CAN1RX',
            'BOARD_CAN2_TX': 'CAN2TX', 'BOARD_CAN2_RX': 'CAN2RX',
            'BOARD_KEY_K1': 'TX1', 'BOARD_KEY_K2': 'RX1',
            'BOARD_UART_TX': 'TX2', 'BOARD_UART_RX': 'RX2',
-           'BOARD_LED_CAN1': 'LED-C1', 'BOARD_LED_CAN2': 'LED-U2',
-           'BOARD_LED_UART': 'LED-U1', 'BOARD_LED_SETTINGS': 'LED-C2',
+           'BOARD_LED_CAN1': 'LED-C1',
+           # The checked-in netlist is historical evidence.  The latest EDA
+           # review assigns GPIO7=LED-C2 (CAN2) and GPIO5=LED-S (settings).
+           'BOARD_LED_UART': 'LED-U1',
            'BOARD_WS2812': 'WS2812', 'BOARD_BUZZER': 'PWMb'}
 checks = [f'_Static_assert({macro}=={mcu[net]},"{macro} differs from EDA {net}");' for macro, net in mapping.items()]
 for i, net in enumerate(('LED-C1','LED-C2','LED-U1','LED-U2'),1):
@@ -44,7 +46,10 @@ for macro, value in expected.items():
 for ref in ['U2', 'U3']:
     assert pin(ref, 7)['nets'] == ['GND']
 for port in [1,2]:
-    selected = checks + ['_Static_assert(BOARD_UART_TX==11 && BOARD_UART_RX==12,"H2 UART");',f'_Static_assert(BOARD_CAN_TX==BOARD_CAN{port}_TX,"selected TX");',
+    selected = checks + [
+                         '_Static_assert(BOARD_LED_CAN2==7 && BOARD_LED_SETTINGS==5,"latest LED mapping");',
+                         '_Static_assert(BOARD_UART_PORT==1,"UART1 port");',
+                         '_Static_assert(BOARD_UART_TX==11 && BOARD_UART_RX==12,"H2 UART");',f'_Static_assert(BOARD_CAN_TX==BOARD_CAN{port}_TX,"selected TX");',
                          f'_Static_assert(BOARD_CAN_RX==BOARD_CAN{port}_RX,"selected RX");']
     with tempfile.TemporaryDirectory(prefix='wca-pin-check-') as directory:
         source = Path(directory)/'pins.c'
@@ -52,4 +57,4 @@ for port in [1,2]:
         subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
                         f'-DCONFIG_CAN_LOCAL_PORT={port}', '-I'+str(ROOT/'tests/board_io_stubs'),
                         '-I'+str(ROOT/'firmware/main'), str(source), '-o', str(Path(directory)/'pins')], check=True)
-print('PASS: v2mini final overrides: two keys, three activity LEDs, settings LED, H2 UART; original LED chains/header evidence retained')
+print('PASS: v2mini latest overrides: GPIO2/7/6 activity LEDs, GPIO5 settings LED, UART1 on H2; historical LED chains/header evidence retained')
