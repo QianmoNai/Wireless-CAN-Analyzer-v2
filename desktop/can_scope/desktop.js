@@ -1,9 +1,16 @@
 // Desktop-only additions. Shared Android assets remain unchanged.
 (() => {
+ document.body.classList.add('desktop-app');
  const version=String(window.CAN_SCOPE_VERSION||'development');
- const style=document.createElement('style');
- style.textContent=`.app{max-width:1440px;padding:24px 32px}.desktop-bar{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 20px}body.motor-detail .desktop-bar,body.motor-detail .desktop-connection-field{display:none}.desktop-send{margin-top:20px}.desktop-send .form-grid{grid-template-columns:repeat(4,minmax(100px,1fr))}.desktop-result{max-height:140px;overflow:auto;font:12px monospace;white-space:pre-wrap}.manual-result[data-state="pending"]{color:var(--muted)}.manual-result[data-state="success"]{color:var(--cyan)}.manual-result[data-state="unknown"]{color:#ffbc79}.manual-result[data-state="failed"]{color:var(--red)}.desktop-title{font-size:12px;color:#91a0b7}@media(min-width:1100px){.hero{padding:24px}#detailPlots{display:grid;grid-template-columns:1fr 1fr;gap:16px}}`;
- document.head.append(style);
+ const app=document.querySelector('.app');
+ const sidebar=document.createElement('aside');sidebar.className='channel-sidebar';sidebar.setAttribute('aria-label','当前通道');
+ app.prepend(sidebar);
+ sidebar.append(app.querySelector('header'),app.querySelector('.hero'),app.querySelector('.tabs'));
+ const workspace=document.createElement('main');workspace.className='channel-workspace';
+ app.append(workspace);
+ for(const view of app.querySelectorAll('.view'))workspace.append(view);
+ const remoteSettingsPanel=[...document.querySelectorAll('#view-settings > .panel')].find(panel=>panel.querySelector('h3')?.textContent.trim()==='远程设置');
+ if(remoteSettingsPanel)remoteSettingsPanel.remove();
  const samplePanel=$('detailSampleHz').closest('.panel');samplePanel.classList.add('desktop-sample-panel');
  $('detailCanRate').parentElement.classList.add('desktop-can-rate');$('detailAppRate').parentElement.classList.add('desktop-app-rate');
  const detailLayout=document.createElement('style');
@@ -11,8 +18,6 @@
  document.head.append(detailLayout);
  $('connectionMode').add(new Option('USB直连','usb'));
  $('connectionMode').parentElement.classList.add('desktop-connection-field');
- const usbHint=document.createElement('p');usbHint.className='hint';usbHint.textContent='USB直连：在远程设置切换到 USB 直连，用数据线连接原生 USB 口，搜索并选择串口。外接单片机仍使用 TX/RX 引脚。';$('connectionMode').parentElement.append(usbHint);
- document.querySelector('.eyebrow').textContent='DESKTOP · LINUX / WINDOWS';
  const serialOptions=document.createElement('label');serialOptions.className='hint';serialOptions.style.cssText='display:flex;align-items:center;gap:8px;margin:10px 0';serialOptions.hidden=true;
  serialOptions.innerHTML='<input type="checkbox" id="desktopAllSerial" style="width:auto">显示系统串口 / 缺少 USB 描述的端口';
  serialOptions.title='默认只列出 USB 串口；开启可查看系统串口和缺少 USB 信息的设备。';$('deviceList').before(serialOptions);
@@ -20,13 +25,24 @@
  const originalScan=scan;
  window.scan=function(){if(transportMode!=='usb')return originalScan();deviceMap.clear();$('deviceList').replaceChildren();$('scanHint').textContent='正在列出 USB 串口…';invoke('scan',$('desktopAllSerial').checked)};
  $('desktopAllSerial').onchange=()=>scan();refreshUsbChooser();
- const bar=document.createElement('div');bar.className='desktop-bar';
- bar.innerHTML='<button class="secondary" id="desktopExport">导出通道配置</button><button class="secondary" id="desktopImport">导入通道配置</button><button class="secondary" id="desktopCsv">导出当前帧记录 CSV</button><span class="desktop-title">CAN Scope Desktop '+version+' · 各通道配置独立保存</span>';
- document.querySelector('.app').prepend(bar);
+ const bar=document.createElement('section');bar.className='panel desktop-bar';
+ bar.innerHTML='<h3>通道配置</h3><div class="config-actions"><button class="secondary" id="desktopImport">导入配置</button><button class="secondary" id="desktopExport">导出配置</button></div>';
+ $('view-settings').append(bar);
+ const frameActions=document.createElement('div');frameActions.className='frame-actions';
+ frameActions.innerHTML='<button type="button" class="secondary" id="desktopCompose">手动发帧</button><button type="button" class="secondary" id="desktopCsv">导出 CSV</button>';
+ $('view-live').querySelector('.toolbar').after(frameActions);
+ $('desktopCompose').onclick=()=>{panel.scrollIntoView({block:'start'});$('sendId').focus({preventScroll:true})};
  $('desktopExport').onclick=()=>{try{invoke('exportConfig',JSON.stringify({format:'can-scope-config',version:1,channels:[ConfigIO.exportChannel(1,$('deviceName').textContent,'')]}))}catch(e){toast(e.message)}};
  $('desktopImport').onclick=()=>invoke('importConfig');
  $('desktopCsv').onclick=()=>invoke('exportCsv',JSON.stringify(frames));
  window.desktopImport=text=>{try{if(connected)throw Error('请先断开当前通道，再导入配置');const backup=ConfigIO.parse(text);let c=backup.channels[0];if(backup.channels.length>1){const slot=Number(prompt('配置含多个通道，请输入要导入当前标签页的通道编号：',String(c.slot)));c=backup.channels.find(x=>x.slot===slot);if(!c)throw Error('已取消或编号无效')}const result=ConfigIO.install(c,String(Date.now()));if(!result.ok)throw Error(result.error);location.reload()}catch(e){toast(e.message)}};
+ $('uartSend').title='发送串口内容（Ctrl+Enter）';
+ $('uartInput').addEventListener('keydown',event=>{
+  if(event.ctrlKey && event.key==='Enter' && !event.repeat && !event.isComposing){
+   event.preventDefault();
+   if(!$('uartSend').disabled)$('uartSend').click();
+  }
+ });
  const cards=document.createElement('section');cards.className='panel';cards.innerHTML='<h3>设备状态与曲线</h3><p class="hint">点击设备卡片查看实时曲线和反馈；在下方添加或编辑设备。</p><div id="desktopMotors" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px"></div>';$('view-motor').prepend(cards);
  const cardMap=new Map();
  const oldDashboard=window.publishDashboard;
@@ -37,7 +53,7 @@
  $('view-live').append(panel);
  $('sendKind').onchange=()=>{$('sendData').disabled=$('sendKind').value==='rtr'};
  $('sendProtocol').onchange=()=>{$('sendDlc').max=$('sendProtocol').value==='fd'?15:8;$('sendBrs').disabled=$('sendProtocol').value!=='fd';$('sendEsi').disabled=$('sendProtocol').value!=='fd'};
- $('sendOnce').onclick=()=>{try{if(!connected)throw Error('请先连接设备');if(window.uartMode)throw Error('请先在远程设置切回 CAN');const id=$('sendId').value.trim().replace(/^0x/i,''),raw=$('sendData').value.trim(),remote=$('sendKind').value==='rtr',fd=$('sendProtocol').value==='fd',dlc=Number($('sendDlc').value);if(!/^[0-9a-f]{1,8}$/i.test(id))throw Error('请输入十六进制 CAN ID');if(!remote&&raw&&!/^[0-9a-f]{2}(\s+[0-9a-f]{2})*$/i.test(raw))throw Error('数据须为两位十六进制字节，以空格分隔');const data=remote?[]:raw?raw.split(/\s+/).map(x=>parseInt(x,16)):[];const lengths=fd?[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]:[0,1,2,3,4,5,6,7,8];if(!Number.isInteger(dlc)||dlc<0||dlc>=lengths.length||(!remote&&data.length!==lengths[dlc]))throw Error('DLC 与数据长度不一致');invoke('manual',{identifier:parseInt(id,16),data,extended:$('sendFormat').value==='ext',remote,dlc,channel:Number($('sendChannel').value),fd,brs:$('sendBrs').checked,esi:$('sendEsi').checked})}catch(e){toast(e.message)}};
+ $('sendOnce').onclick=()=>{try{if(!connected)throw Error('请先连接设备');if(window.uartMode)throw Error('请先在设备设置切回 CAN');const id=$('sendId').value.trim().replace(/^0x/i,''),raw=$('sendData').value.trim(),remote=$('sendKind').value==='rtr',fd=$('sendProtocol').value==='fd',dlc=Number($('sendDlc').value);if(!/^[0-9a-f]{1,8}$/i.test(id))throw Error('请输入十六进制 CAN ID');if(!remote&&raw&&!/^[0-9a-f]{2}(\s+[0-9a-f]{2})*$/i.test(raw))throw Error('数据须为两位十六进制字节，以空格分隔');const data=remote?[]:raw?raw.split(/\s+/).map(x=>parseInt(x,16)):[];const lengths=fd?[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]:[0,1,2,3,4,5,6,7,8];if(!Number.isInteger(dlc)||dlc<0||dlc>=lengths.length||(!remote&&data.length!==lengths[dlc]))throw Error('DLC 与数据长度不一致');invoke('manual',{identifier:parseInt(id,16),data,extended:$('sendFormat').value==='ext',remote,dlc,channel:Number($('sendChannel').value),fd,brs:$('sendBrs').checked,esi:$('sendEsi').checked})}catch(e){toast(e.message)}};
  // Keep one current result per request rather than leaving its old waiting line.
  const manualResultRows=new Map();
  function showManualResult(result){

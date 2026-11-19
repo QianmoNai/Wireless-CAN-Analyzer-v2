@@ -1,6 +1,6 @@
 # CAN Scope Android 2.0.4
 
-适用于 Wireless-CAN-Analyzer-v2 / ESP32-C5，Android 8.0+。应用 ID 保持 `dev.qianmo.canview`，versionName=2.0.4，versionCode=20004；配置备份格式仍为 v1。与旧 APK 签名一致时可直接升级；签名不同时先导出通道配置。
+适用于 Wireless-CAN-Analyzer-v2 / ESP32-C5，Android 8.0+。桌面名称为 **CAN Scope v2**，应用 ID 为 `dev.qianmo.canview.v2`，versionName=2.0.4，versionCode=20004。可与 v1（`dev.qianmo.canview`）同时安装，两者分别保存通道配置、连接记录和权限。首次安装独立 v2 会创建新的应用数据，可手动导入兼容的配置备份。
 
 ## 使用 v2
 
@@ -19,7 +19,7 @@
 bash android/build.sh
 ```
 
-输出 `android/dist/CAN-Scope-debug.apk`，dist/APK/build 均已被 `.gitignore` 忽略。构建脚本在用户目录保存开发签名；本次复用已有签名，没有生成或复制私钥。构建/签名成功不能证明手机安装、系统配对、后台生命周期或无线吞吐。
+输出 `android/dist/CAN-Scope-v2-debug.apk`，dist/APK/build 均已被 `.gitignore` 忽略。构建脚本在用户目录保存开发签名；本次复用已有签名，没有生成或复制私钥。构建/签名成功不能证明手机安装、系统配对、后台生命周期或无线吞吐。
 
 纯 Java 单元测试和共享 WebView 测试由仓库主机 runner 执行（无实体扫描、连接或串口）：
 

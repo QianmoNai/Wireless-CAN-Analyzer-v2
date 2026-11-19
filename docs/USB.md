@@ -22,7 +22,7 @@ USB 串口的 115200 参数用于打开端口，不决定 USB 链路速度；UAR
 
 20 字节命令 `0x19` 可查询或持久化修改通信模式、CAN/UART 选择和 UART 波特率，复用设备的 `local_panel/settings` NVS。完整字段与校验见 [PROTOCOL.md](PROTOCOL.md#persistent-remote-settings-firmware-1242)。
 
-原生 USB 即使当前处于蓝牙/Wi-Fi/双机模式、尚未 HELLO，也接受 CUSB 封装中的设置查询，以及明确选择 `network=4` 的设置命令；先检查 CRC、非零会话号、非零 token、全部字段与保留零字节。此时不能发送 CAN/UART 数据，也不能用该路径选择其他通信模式。成功后再按原协议 HELLO 建立数据会话；已有会话仍隔离其他会话号。没有增加外接 UART AT 解析器，板级 UART 引脚始终承载用户字节流。
+原生 USB 保留一个后台管理接口。设备处于蓝牙、Wi-Fi、双机或 USB 模式，且尚未 HELLO 时，都接受 CUSB 封装中的设置查询和设置命令。接口先检查 CRC、非零会话号、非零 token、全部字段与保留零字节，再更新网络模式、CAN/UART 数据模式和 UART 波特率。后台接口只管理设置，不发送 CAN/UART 数据。切换到 USB 后，再按原协议 HELLO 建立数据会话。已有数据会话仍隔离其他会话号。没有增加外接 UART AT 解析器，板级 UART 引脚始终承载用户字节流。
 
 从仓库根目录可自动进入 USB + UART：
 
@@ -30,7 +30,7 @@ USB 串口的 115200 参数用于打开端口，不决定 USB 链路速度；UAR
 desktop/.venv/bin/python scripts/serial-settings.py --port /dev/ttyACM0 --mode usb --data uart --baud 115200
 ```
 
-省略 `--mode/--data/--baud` 只查询，不切换模式。USB 会话中还可只设置 `--data can`、`--data uart` 或 `--baud 230400`；处于其他通信模式时，原生 USB 设置必须显式包含 `--mode usb`。请先关闭占用该端口的桌面和监视器；命令不会自动重发 SET。
+省略 `--mode/--data/--baud` 只查询，不切换模式。无论当前通信模式是什么，都可以通过后台接口设置 `--mode ble`、`--mode wifi`、`--mode usb`、`--data can`、`--data uart` 或 `--baud 230400`。请先关闭占用该端口的桌面和监视器；命令不会自动重发 SET。
 
 type18 的状态0表示受理，type22 的 result1 才表示 NVS 已保存；驱动由设置任务随后应用，UART 是否就绪仍看 type21。查询返回当前共享配置，可能包含刚修改但仍等待延迟保存的值，不会强制写入或重新读取 NVS。切换通信模式可能使旧会话的应答来不及送达，应重新连接查询；恢复 USB 后仍需 HELLO。启动初期设置尚未初始化时可能返回 type18 状态17，可稍后重试只读查询。相同的已持久化设置不会反复写 Flash。
 

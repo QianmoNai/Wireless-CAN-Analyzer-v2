@@ -9,6 +9,9 @@ import android.content.*;
 import android.content.pm.PackageManager;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.graphics.Color;
 import android.location.LocationManager;
 import android.os.*;
@@ -28,6 +31,8 @@ import android.net.Uri;
 /** Each channel owns an independent GATT, write queue, callbacks and WebView state. */
 public class MainActivity extends Activity {
     private static final int MAX_CHANNELS = 4;
+    private static final int SURFACE = Color.rgb(242, 242, 247);
+    private static final int ACCENT = Color.rgb(0, 95, 199);
     private final ArrayList<DevicePanel> panels = new ArrayList<>();
     private DevicePanel selected, permissionPanel,manualResumePanel;
     private LinearLayout tabs,rootLayout;
@@ -66,10 +71,11 @@ public class MainActivity extends Activity {
     private static final int EXPORT_CONFIG=20,IMPORT_CONFIG=21,MAX_CONFIG_BYTES=1048576;
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        getWindow().setStatusBarColor(Color.rgb(10,15,25));
-        getWindow().setNavigationBarColor(Color.rgb(10,15,25));
+        getWindow().setStatusBarColor(SURFACE);
+        getWindow().setNavigationBarColor(SURFACE);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         rootLayout=new LinearLayout(this);rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(Color.rgb(10,15,25));
+        rootLayout.setBackgroundColor(SURFACE);
         rootLayout.setOnApplyWindowInsetsListener((view,insets)->{
             if(Build.VERSION.SDK_INT>=30){
                 int types=chartFullscreen?WindowInsets.Type.displayCutout():WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout();
@@ -82,6 +88,10 @@ public class MainActivity extends Activity {
         });
         channelBar=new HorizontalScrollView(this);
         tabs=new LinearLayout(this);tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setBaselineAligned(false);
+        tabs.setGravity(Gravity.CENTER_VERTICAL);
+        channelBar.setHorizontalScrollBarEnabled(false);
+        tabs.setPadding(dp(12),dp(3),dp(12),dp(3));
         channelBar.addView(tabs);rootLayout.addView(channelBar,new LinearLayout.LayoutParams(-1,-2));
         content=new FrameLayout(this);rootLayout.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(rootLayout);
@@ -107,14 +117,19 @@ public class MainActivity extends Activity {
         StringJoiner slots=new StringJoiner(",");for(DevicePanel p:panels)slots.add(String.valueOf(p.slot));
         getPreferences(MODE_PRIVATE).edit().putString("channels",slots.toString()).apply();
     }
+    private static String assetType(String asset) {
+        if (asset.endsWith(".css")) return "text/css";
+        if (asset.endsWith(".js")) return "application/javascript";
+        return "text/html";
+    }
     private void createHome(){
-        home=new WebView(this);home.setBackgroundColor(Color.rgb(10,15,25));
+        home=new WebView(this);home.setBackgroundColor(SURFACE);
         home.getSettings().setJavaScriptEnabled(true);home.getSettings().setDomStorageEnabled(true);home.getSettings().setAllowFileAccess(false);home.getSettings().setAllowContentAccess(false);
         home.addJavascriptInterface(new HomeBridge(),"HomeAndroid");
         home.setWebViewClient(new WebViewClient(){
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();String asset=r.getUrl().getLastPathSegment();
-                if(url.equals("https://home.local/home.html")||url.equals("https://home.local/home.js")||url.equals("https://home.local/config_io.js")||url.equals("https://home.local/motors.js"))try{return new WebResourceResponse(asset.endsWith(".js")?"application/javascript":"text/html","UTF-8",getAssets().open(asset));}catch(Exception ignored){}
+                if(url.equals("https://home.local/home.html")||url.equals("https://home.local/interface.css")||url.equals("https://home.local/home.js")||url.equals("https://home.local/config_io.js")||url.equals("https://home.local/motors.js"))try{return new WebResourceResponse(assetType(asset),"UTF-8",getAssets().open(asset));}catch(Exception ignored){}
                 return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",null,null);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
@@ -231,18 +246,39 @@ public class MainActivity extends Activity {
         for(DevicePanel p:panels){p.web.setVisibility(p==panel?View.VISIBLE:View.GONE);p.configureTelemetry();}
         renderTabs();
     }
+    private int dp(int value) {
+        return Math.round(getResources().getDisplayMetrics().density * value);
+    }
+    private Button channelButton(String label, boolean active) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextSize(13);
+        button.setGravity(Gravity.CENTER);
+        button.setIncludeFontPadding(false);
+        button.setMinWidth(dp(56));
+        button.setMinimumWidth(dp(56));
+        button.setMinHeight(dp(44));
+        button.setMinimumHeight(dp(44));
+        button.setPadding(dp(12), dp(4), dp(12), dp(4));
+        button.setStateListAnimator(null);
+        button.setSelected(active);
+        button.setTextColor(active ? ACCENT : Color.rgb(80, 80, 91));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(active ? Color.WHITE : SURFACE);
+        shape.setCornerRadius(dp(13));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x19005fc7), shape, null));
+        return button;
+    }
     private void renderTabs() {
         if(tabs==null)return;
         if(chartFullscreen)channelBar.setVisibility(View.GONE);
         tabs.setVisibility(selected!=null&&!selected.detailKey.isEmpty()?View.GONE:View.VISIBLE);
         tabs.removeAllViews();
-        Button overview=new Button(this);overview.setText("首页");overview.setTextColor(selected==null?Color.rgb(101,230,203):Color.LTGRAY);overview.setOnClickListener(v->showHome());tabs.addView(overview);
+        Button overview=channelButton("首页",selected==null);overview.setOnClickListener(v->showHome());tabs.addView(overview);
         for(DevicePanel p:panels) {
-            Button tab=new Button(this);
             String suffix=p.address.isEmpty()?"": " · " + p.address.substring(Math.max(0,p.address.length()-5));
-            tab.setText("通道 "+p.slot+suffix+"\n"+p.label);
-            tab.setTextSize(11);tab.setAllCaps(false);
-            tab.setTextColor(p==selected?Color.rgb(101,230,203):Color.LTGRAY);
+            Button tab=channelButton("通道 "+p.slot+suffix+"\n"+p.label,p==selected);
             tab.setOnClickListener(v->select(p));
             tab.setOnLongClickListener(v->{
                 if(configBusy){Toast.makeText(this,"请等待配置操作结束",Toast.LENGTH_SHORT).show();return true;}
@@ -257,8 +293,8 @@ public class MainActivity extends Activity {
             });
             tabs.addView(tab,new LinearLayout.LayoutParams(-2,-2));
         }
-        add=new Button(this);add.setText("＋ 添加设备");add.setAllCaps(false);add.setTextSize(12);
-        add.setEnabled(panels.size()<MAX_CHANNELS);add.setOnClickListener(v->addChannel());tabs.addView(add);updateHome();
+        add=channelButton("＋ 添加设备",false);add.setTextColor(ACCENT);
+        add.setEnabled(panels.size()<MAX_CHANNELS);add.setAlpha(add.isEnabled()?1f:.45f);add.setOnClickListener(v->addChannel());if(selected!=null)tabs.addView(add);updateHome();
     }
     private boolean reconnectBusy(){return reconnectGate.pending()||reconnectLaunching||!reconnectAttempts.isEmpty();}
     private void publishReconnectStatus(){
@@ -718,7 +754,7 @@ public class MainActivity extends Activity {
         history=new ReconnectHistory(getPreferences(MODE_PRIVATE).getString("last_success_address_"+slot,""),getPreferences(MODE_PRIVATE).getString("last_success_name_"+slot,"ESP32-CAN"));
         origin = slot == 1 ? "https://app.local/" : "https://channel-" + slot + ".local/";
         web = new WebView(MainActivity.this);
-        web.setBackgroundColor(Color.rgb(10, 15, 25));
+        web.setBackgroundColor(SURFACE);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
@@ -727,9 +763,9 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
-                if (url.equals(origin + "uart.js") || url.equals(origin + "uart_waveform.js") || url.equals(origin + "index.html") || url.equals(origin + "motors.js") || url.equals(origin + "history.js") || url.equals(origin + "monitor.js") || url.equals(origin + "motor_roster.js") || url.equals(origin + "motor_detail.js") || url.equals(origin + "device_settings.js") || url.equals(origin + "network_settings.js") || url.equals(origin + "config_io.js")) {
+                if (url.equals(origin + "interface.css") || url.equals(origin + "uart.js") || url.equals(origin + "uart_waveform.js") || url.equals(origin + "index.html") || url.equals(origin + "motors.js") || url.equals(origin + "history.js") || url.equals(origin + "monitor.js") || url.equals(origin + "motor_roster.js") || url.equals(origin + "motor_detail.js") || url.equals(origin + "device_settings.js") || url.equals(origin + "network_settings.js") || url.equals(origin + "config_io.js")) {
                     String asset = request.getUrl().getLastPathSegment();
-                    try { return new WebResourceResponse(asset.endsWith(".js") ? "application/javascript" : "text/html", "UTF-8", getAssets().open(asset)); }
+                    try { return new WebResourceResponse(assetType(asset), "UTF-8", getAssets().open(asset)); }
                     catch (Exception e) { return new WebResourceResponse("text/plain", "UTF-8", 500, "Error", null, null); }
                 }
                 return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", null, null);
@@ -743,7 +779,7 @@ public class MainActivity extends Activity {
                 String version="";
                 try { version=getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
                 catch (PackageManager.NameNotFoundException ignored) {}
-                String about="CAN Scope "+version+" · 本地运行，无云端服务 · 退出到后台时断开监控连接，返回后可重新连接。";
+                String about="CAN Scope v2 · "+version+" · 本地运行，无云端服务 · 退出到后台时断开监控连接，返回后可重新连接。";
                 view.evaluateJavascript("document.querySelectorAll('.protocol').forEach(p=>p.textContent="+JSONObject.quote(about)+")",null);
                 applyStoredImport(DevicePanel.this);
             }

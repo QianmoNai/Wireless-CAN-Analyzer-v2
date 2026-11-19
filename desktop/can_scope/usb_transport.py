@@ -98,7 +98,7 @@ async def prepare_usb(device, data=None, baud=None, timeout=8.0):
                     if status['token'] == int.from_bytes(p[16:20], 'little'):
                         return status
             await asyncio.sleep(.005)
-        raise ConnectionError('USB 远程设置超时，请确认固件支持设置接口；设置结果可能未知')
+        raise ConnectionError('USB 设备设置超时，请确认固件支持设置接口；设置结果可能未知')
     try:
         query = device_settings_command(token=1)
         current = await request(query, retry=True)
@@ -118,14 +118,12 @@ async def prepare_usb(device, data=None, baud=None, timeout=8.0):
 async def scan_usb(found, include_all=False):
     from serial.tools import list_ports
     ports = await asyncio.to_thread(list_ports.comports)
-    def usb(port):
-        return getattr(port, 'vid', None) is not None and getattr(port, 'pid', None) is not None
     def native(port):
         return (getattr(port, 'vid', None), getattr(port, 'pid', None)) == (0x303a, 0x1001)
-    for port in sorted(ports, key=lambda p: (not native(p), not usb(p), p.device)):
-        if not include_all and not usb(port):
+    for port in sorted(ports, key=lambda p: (not native(p), p.device)):
+        if not include_all and not native(port):
             continue
-        name = 'ESP32 原生 USB（待验证）' if native(port) else port.description or '串口'
+        name = port.device
         found(dict(address='usb:'+port.device, name=name,
                    rssi=0, transport='usb'))
 

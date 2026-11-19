@@ -9,7 +9,7 @@ def run(app, window, output):
     checks = {}
     # Schema v2 reports the C5 dual-controller / TJA1051T/3 CAN-FD
     # capability used by the offline acceptance data.
-    identity=bytes([1,28,2,3,2,0,2,2,2,0,3,1,3,7,1,3,0xe8,3,0x88,0x13]).hex()
+    identity=bytes([1,28,2,3,2,0,2,2,2,0,4,1,3,7,1,3,0xe8,3,0x88,0x13]).hex()
     finished = False
     def js(source, callback=lambda _:None):
         window.views[1].page().runJavaScript(source, callback)
@@ -30,7 +30,7 @@ def run(app, window, output):
         onNative('state',{value:'ready',name:'ESP32-C5 · v2 模拟设备',message:'离线界面测试 · 模拟数据'});
         onNative('packets',{items:[CONFIG,FRAME,IDENTITY],dropped:0});publishDashboard();
         setInterval(()=>onNative('packets',{items:[IDENTITY],dropped:0}),1000);
-        JSON.stringify({cards:document.querySelectorAll('#desktopMotors button').length,bridge:!!window.CanAndroid,version:window.CAN_SCOPE_VERSION,versionLabel:document.querySelector('.desktop-title').textContent,send:!!document.getElementById('sendOnce')});
+        JSON.stringify({cards:document.querySelectorAll('#desktopMotors button').length,bridge:!!window.CanAndroid,version:window.CAN_SCOPE_VERSION,versionLabel:document.querySelector('#view-settings .protocol').textContent,send:!!document.getElementById('sendOnce')});
         """.replace('CONFIG',json.dumps(packet(5,b=0xc9,x=1000000,z=1000).hex())).replace('FRAME',json.dumps(frame.hex())).replace('IDENTITY',json.dumps(identity))
         def done(value):
             checks['overview'] = json.loads(value or '{}')

@@ -1,3 +1,9 @@
+# The TLS server reuses the device identity across client handshakes.
+config CAN_WIFI_TLS_IDENTITY
+    bool
+    default y
+    select ESP_TLS_SERVER_CERT_SELECT_HOOK
+
 menu "Local CAN connector"
 config CAN_LOCAL_PORT
     int "Physical CAN connector (1=CN6, 2=CN5 on C5)"

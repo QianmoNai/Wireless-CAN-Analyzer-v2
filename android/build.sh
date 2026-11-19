@@ -33,8 +33,8 @@ if [[ ! -f "$key_dir/debug.keystore" ]]; then
 fi
 "$tools_dir/apksigner" sign --ks "$key_dir/debug.keystore" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$build_dir/signed.apk" "$build_dir/aligned.apk"
 "$tools_dir/apksigner" verify --verbose "$build_dir/signed.apk"
-publish_apk="$(mktemp "$project_dir/dist/.CAN-Scope-XXXXXX.apk")"
+publish_apk="$(mktemp "$project_dir/dist/.CAN-Scope-v2-XXXXXX.apk")"
 trap 'rm -f -- "$publish_apk"' EXIT
 cp -- "$build_dir/signed.apk" "$publish_apk"
-mv -f -- "$publish_apk" "$project_dir/dist/CAN-Scope-debug.apk"
-printf '\nAPK: %s\n' "$project_dir/dist/CAN-Scope-debug.apk"
+mv -f -- "$publish_apk" "$project_dir/dist/CAN-Scope-v2-debug.apk"
+printf '\nAPK: %s\n' "$project_dir/dist/CAN-Scope-v2-debug.apk"

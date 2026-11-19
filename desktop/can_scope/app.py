@@ -13,7 +13,7 @@ from shiboken6 import delete, isValid
 
 from PySide6.QtCore import QObject, Signal, Slot, QTimer, QUrl, QFile, QIODevice, QStandardPaths, QEvent, Qt
 from PySide6.QtGui import QColor, QKeySequence
-from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QToolBar, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QToolBar, QToolButton, QMenu, QWidget, QSizePolicy, QFileDialog, QMessageBox
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineUrlRequestInterceptor, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -127,7 +127,7 @@ def script(name, source, point):
 class Window(QMainWindow):
     def __init__(self, folder, smoke=False, diagnostic_log=None):
         super().__init__()
-        self.setWindowTitle(f'CAN Scope Desktop {__version__} · Linux / Windows')
+        self.setWindowTitle(f'CAN Scope Desktop v2 · {__version__}')
         self.resize(1320, 920)
         self.setMinimumSize(900, 650)
         self.smoke = smoke
@@ -150,10 +150,11 @@ class Window(QMainWindow):
         toolbar = QToolBar('通道')
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
-        toolbar.addAction('＋ 添加通道', self.add_channel)
-        toolbar.addAction('重新连接', lambda: self.runtime.call(self.tabs.currentIndex()+1, 'reconnect', []))
-        toolbar.addAction('断开所有', lambda: [self.runtime.call(slot, 'disconnect', []) for slot in self.views])
-        toolbar.addSeparator()
+        self.add_channel_action = toolbar.addAction('＋ 添加通道', self.add_and_select_channel)
+        toolbar.addAction('重连当前通道', lambda: self.runtime.call(self.tabs.currentIndex()+1, 'reconnect', []))
+        space = QWidget()
+        space.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        toolbar.addWidget(space)
         smaller = toolbar.addAction('缩小', lambda: self.adjust_zoom(-1))
         smaller.setShortcuts([QKeySequence('Ctrl+-')])
         smaller.setToolTip('缩小当前通道显示（Ctrl+-）')
@@ -163,8 +164,29 @@ class Window(QMainWindow):
         larger = toolbar.addAction('放大', lambda: self.adjust_zoom(1))
         larger.setShortcuts([QKeySequence('Ctrl++'), QKeySequence('Ctrl+=')])
         larger.setToolTip('放大当前通道显示（Ctrl++ 或 Ctrl+=）')
-        self.statusBar().showMessage('USB / 蓝牙 / Wi-Fi · 最多四通道 · 关闭窗口自动断开')
-        self.setStyleSheet('QMainWindow,QTabWidget::pane{background:#0a0f19;color:#f2f5fa} QToolBar,QStatusBar{background:#111a28;color:#91a0b7;border:0;padding:7px} QToolButton{background:#172234;border:1px solid #304059;border-radius:6px;color:#e2ecf5;padding:8px 16px} QToolButton:hover{background:#29403e} QTabBar::tab{background:#172234;color:#91a0b7;padding:12px 30px} QTabBar::tab:selected{color:#65e6cb;background:#203333}')
+        menu_button = QToolButton(toolbar)
+        menu_button.setText('更多')
+        menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(menu_button)
+        menu.addAction('断开所有通道', self.disconnect_all_channels)
+        menu_button.setMenu(menu)
+        toolbar.addSeparator()
+        toolbar.addWidget(menu_button)
+        self.statusBar().showMessage('就绪')
+        self.setStyleSheet("""
+            QMainWindow, QTabWidget::pane { background: #f2f2f7; border: 0; }
+            QToolBar, QStatusBar { background: #fafafd; color: #535360; border: 0; padding: 4px; }
+            QToolBar { spacing: 5px; border-bottom: 1px solid #dedee5; }
+            QToolButton { color: #085ec5; background: transparent; border: 0; border-radius: 7px; padding: 7px 12px; }
+            QToolButton:hover, QToolButton:pressed { background: #e5edfb; }
+            QToolButton:disabled { color: #83838d; }
+            QToolButton:focus, QTabBar::tab:focus { border: 1px solid #367ed1; }
+            QTabBar::tab { background: #e8e8ef; color: #545462; padding: 9px 22px; }
+            QTabBar::tab:selected { background: #ffffff; color: #005fc7; border-bottom: 2px solid #005fc7; }
+            QMenu { background: white; color: #232328; border: 1px solid #d7d7df; padding: 4px; }
+            QMenu::item { padding: 7px 18px; }
+            QMenu::item:selected { background: #e9f2ff; color: #005fc7; }
+        """)
         count = 1
         try:
             count = max(1, min(4, int((folder/'channels.txt').read_text())))
@@ -258,6 +280,15 @@ class Window(QMainWindow):
             mode = {'usb':'USB直连', 'ble':'蓝牙', 'wifi':'Wi-Fi'}.get(state.get('transport'), '')
             self.statusBar().showMessage(f'通道 {slot} · {mode} · '+state.get('message', ''))
 
+    def disconnect_all_channels(self):
+        for slot in self.views:
+            self.runtime.call(slot, 'disconnect', [])
+
+    def add_and_select_channel(self):
+        if len(self.views) < 4:
+            self.add_channel()
+            self.tabs.setCurrentIndex(self.tabs.count() - 1)
+
     def add_channel(self):
         if len(self.views) >= 4:
             return
@@ -275,7 +306,7 @@ class Window(QMainWindow):
         view = QWebEngineView(self)
         page = Page(profile, self)
         view.setPage(page)
-        page.setBackgroundColor(QColor('#0a0f19'))
+        page.setBackgroundColor(QColor('#f2f2f7'))
         page.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
         page.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
         page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
@@ -297,6 +328,7 @@ class Window(QMainWindow):
         page.scripts().insert(script('desktop', (SOURCE/'desktop.js').read_text('utf8'), QWebEngineScript.InjectionPoint.DocumentReady))
         self.views[slot] = view
         self.tabs.addTab(view, f'通道 {slot}')
+        self.add_channel_action.setEnabled(slot < 4)
         self.runtime.call(slot, 'setChannelVisible', [slot == self.tabs.currentIndex()+1])
         view.loadStarted.connect(lambda: self.ready.discard(slot))
         view.loadFinished.connect(lambda ok: self.loaded(slot, ok))

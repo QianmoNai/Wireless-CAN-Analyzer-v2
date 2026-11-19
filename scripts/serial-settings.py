@@ -75,8 +75,6 @@ def main():
                 if r[3] == 4:
                     exchange(HELLO, lambda r: r == HELLO[:2] + b'\x01' + HELLO[3:])
                     active = True
-                elif args.mode != 'usb':
-                    raise ValueError('当前不是 USB 模式；请先指定 --mode usb（可同时指定数据/波特率）')
                 r = request(1, mask)
             print(json.dumps(dict(result=r[2], network_mode=r[3], data_mode=r[4],
                                   baudrate=struct.unpack_from('<I', r, 8)[0],

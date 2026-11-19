@@ -314,7 +314,7 @@ class Channel:
             self.query_metrics.clear()
             command = setting_command(args[0])
             if command[1] == 0x18 and not self.uart:
-                raise ValueError('请先在远程设置选择 UART 数据')
+                raise ValueError('请先在设备设置选择 UART 数据')
             if command[1] == 0x12 and self.uart:
                 raise ValueError('UART 模式不支持设置 CAN 波特率')
             if command[1] == 0x18 and self.uart_job:
@@ -322,7 +322,7 @@ class Channel:
             await self.write(command)
             self.emit('writeDone', dict(success=True))
         elif name == 'manual':
-            if self.uart:raise ValueError('当前为 UART 数据，请在远程设置切回 CAN')
+            if self.uart:raise ValueError('当前为 UART 数据，请在设备设置切回 CAN')
             if len(self.pending_tx) >= 16:
                 raise ValueError('待确认发送过多，请等待结果')
             token = self.next_token()
@@ -418,7 +418,7 @@ class Channel:
             self.emit('wifiResult', dict(busy=True, message='首次 BLE 配对需先由 USB 直连或已认证主机开启授权窗口；临时码只在系统配对窗口输入'))
             try:
                 await asyncio.wait_for(self.transport.provision(*args, self.network_status, lambda rows: self.emit('wifiScan', dict(rows=rows))), 105)
-                self.emit('wifiResult', dict(busy=False, message='操作完成；局域网使用前请在远程设置切换到 Wi-Fi 模式'))
+                self.emit('wifiResult', dict(busy=False, message='操作完成；局域网使用前请在设备设置切换到 Wi-Fi 模式'))
             finally:
                 self.busy = False
                 self.network_state()

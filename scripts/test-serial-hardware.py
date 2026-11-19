@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'desktop'))
 import serial
 from can_scope.usb_protocol import Decoder, encode, HELLO, PING, BYE
 from can_scope.protocol import packet, can_command, u32
+from can_scope.serial_port import open_native_port
 
 
 def drain_setup_bytes(peer):
@@ -41,10 +42,7 @@ def drain_setup_bytes(peer):
 
 class Probe:
     def __init__(self, port):
-        self.port = serial.Serial(port=None, baudrate=115200, timeout=0, write_timeout=1, exclusive=True)
-        self.port.dtr = self.port.rts = False
-        self.port.port = port
-        self.port.open()
+        self.port = open_native_port(port, timeout=0, write_timeout=1)
         self.decoder = Decoder()
         self.session = secrets.randbelow(0xffffffff) + 1
         self.token = 0x60000000

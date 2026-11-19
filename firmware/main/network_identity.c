@@ -5,13 +5,21 @@
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
 #include <string.h>
-char network_cert[1200],network_key[400],network_fingerprint[65];
+static char network_cert[1200],network_key[400];
+char network_fingerprint[65];
+// The single server task owns one parsed identity for the device lifetime.
+static mbedtls_x509_crt server_cert;
+static mbedtls_pk_context server_key;
+int network_select_certificate(mbedtls_ssl_context *ssl){
+ return mbedtls_ssl_set_hs_own_cert(ssl,&server_cert,&server_key);
+}
 uint8_t network_token[32];
 bool network_identity_init(void){
  nvs_handle_t nvs;if(nvs_open("can_network",NVS_READWRITE,&nvs)!=ESP_OK)return false;
  size_t cert_len=sizeof(network_cert),key_len=sizeof(network_key),token_len=sizeof(network_token);
  bool loaded=nvs_get_str(nvs,"cert",network_cert,&cert_len)==ESP_OK&&nvs_get_str(nvs,"key",network_key,&key_len)==ESP_OK&&nvs_get_blob(nvs,"token",network_token,&token_len)==ESP_OK&&token_len==32;
- bool ok=false;mbedtls_pk_context key;mbedtls_pk_init(&key);mbedtls_x509write_cert crt;mbedtls_x509write_crt_init(&crt);mbedtls_x509_crt parsed;mbedtls_x509_crt_init(&parsed);
+ bool ok=false;mbedtls_pk_context key;mbedtls_pk_init(&key);mbedtls_x509write_cert crt;mbedtls_x509write_crt_init(&crt);
+ mbedtls_x509_crt_init(&server_cert);mbedtls_pk_init(&server_key);
  psa_key_id_t id=0;psa_key_attributes_t attr=PSA_KEY_ATTRIBUTES_INIT;
  if(psa_crypto_init()!=PSA_SUCCESS)goto done;
  if(!loaded){
@@ -25,9 +33,12 @@ bool network_identity_init(void){
   esp_fill_random(network_token,sizeof(network_token));
   if(nvs_set_str(nvs,"cert",network_cert)!=ESP_OK||nvs_set_str(nvs,"key",network_key)!=ESP_OK||nvs_set_blob(nvs,"token",network_token,32)!=ESP_OK||nvs_commit(nvs)!=ESP_OK)goto done;
  }
- if(mbedtls_x509_crt_parse(&parsed,(unsigned char*)network_cert,strlen(network_cert)+1))goto done;
+ if(mbedtls_x509_crt_parse(&server_cert,(unsigned char*)network_cert,strlen(network_cert)+1))goto done;
+ if(mbedtls_pk_parse_key(&server_key,(unsigned char*)network_key,strlen(network_key)+1,NULL,0))goto done;
  uint8_t digest[32];size_t length=0;
- if(psa_hash_compute(PSA_ALG_SHA_256,parsed.raw.p,parsed.raw.len,digest,sizeof(digest),&length)!=PSA_SUCCESS||length!=32)goto done;
+ if(psa_hash_compute(PSA_ALG_SHA_256,server_cert.raw.p,server_cert.raw.len,digest,sizeof(digest),&length)!=PSA_SUCCESS||length!=32)goto done;
  static const char hex[]="0123456789abcdef";for(unsigned i=0;i<32;i++){network_fingerprint[2*i]=hex[digest[i]>>4];network_fingerprint[2*i+1]=hex[digest[i]&15];}network_fingerprint[64]=0;ok=true;
- done:mbedtls_x509_crt_free(&parsed);mbedtls_x509write_crt_free(&crt);mbedtls_pk_free(&key);if(id)psa_destroy_key(id);psa_reset_key_attributes(&attr);nvs_close(nvs);return ok;
+ done:
+ if(!ok){mbedtls_x509_crt_free(&server_cert);mbedtls_pk_free(&server_key);}
+ mbedtls_x509write_crt_free(&crt);mbedtls_pk_free(&key);if(id)psa_destroy_key(id);psa_reset_key_attributes(&attr);nvs_close(nvs);return ok;
 }

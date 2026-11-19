@@ -71,10 +71,11 @@ int device_settings_command(const uint8_t p[20],bridge_packet_t *reply) {
     return 0;
 }
 bool device_settings_local(unsigned action) {
-    if(!atomic_load(&initialized) || action>DEVICE_LOCAL_MUTE)return false;
+    if(!atomic_load(&initialized) || action>DEVICE_LOCAL_DATA)return false;
     xSemaphoreTake(guard,portMAX_DELAY);
     ui_model_t ui;ui_model_init(&ui,current);
     if(action==DEVICE_LOCAL_MUTE)ui.sound=!ui.sound;
+    else if(action==DEVICE_LOCAL_DATA)ui.uart=!ui.uart;
     else {
         unsigned mode=action==DEVICE_LOCAL_BLE?0:ui_mode(&ui)==0?1:ui_mode(&ui)==1?4:0;
         ui.wifi=mode==1;ui.usb=mode==4;ui.dual_role=0;

@@ -34,8 +34,12 @@ for source in ([old] if old else []) + [current]:
     prefix = serve.split('while(network_connected()', 1)[0]
     assert 'collect_batch(' not in prefix and 'xQueueReceive(' not in prefix
 if old:
-    assert function(old, 'static void serve_client(').split('uint8_t incoming[20]', 1)[0] == \
-           function(current, 'static void serve_client(').split('uint8_t incoming[20]', 1)[0]
+    # The server identity is now pre-parsed. Keep the historical comparison
+    # for the rest of session setup, including pin/token authentication.
+    def session_setup(source):
+        setup = function(source, 'static void serve_client(').split('uint8_t incoming[20]', 1)[0]
+        return [line for line in setup.splitlines() if 'esp_tls_cfg_server_t cfg=' not in line]
+    assert session_setup(old) == session_setup(current)
 cases = ([('old16', old)] if old else []) + [
     ('new16', current), ('new32', current), ('new64', current),
     ('new100hz16', current), ('newcan16', current)]

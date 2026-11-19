@@ -6,8 +6,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 ROOT=Path(__file__).resolve().parents[1]
+# Installing a v2 build must leave the v1 application and its data in place.
+manifest = ET.parse(ROOT / 'android/app/src/main/AndroidManifest.xml').getroot()
+assert manifest.get('package') == 'dev.qianmo.canview.v2'
+
 with tempfile.TemporaryDirectory(prefix='can-build-check-') as temp:
     base=Path(temp);project=base/'中文工程';project.mkdir()
     firmware=project/'firmware';firmware.mkdir();shutil.copy(ROOT/'firmware/idf.sh',firmware/'idf.sh')
@@ -61,7 +66,7 @@ elif name=='apksigner':
     def android_run():return subprocess.run(['bash',str(android/'build.sh')],env=env,capture_output=True,text=True)
     result=android_run();assert result.returncode==0,result.stderr
     assert not (build/'classes/Stale.class').exists() and not (build/'dex/classes2.dex').exists()
-    apk=android/'dist/CAN-Scope-debug.apk';before=apk.read_bytes();assert before
+    apk=android/'dist/CAN-Scope-v2-debug.apk';before=apk.read_bytes();assert before
     env['CAN_TEST_BAD_SIGNATURE']='1';assert android_run().returncode!=0;assert apk.read_bytes()==before
     with (build/'build.lock').open('w') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);assert android_run().returncode!=0

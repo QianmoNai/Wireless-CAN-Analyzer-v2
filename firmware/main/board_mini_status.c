@@ -1,6 +1,8 @@
 #include "board_status_led.h"
 #include "board_buzzer.h"
 #include "board_pins.h"
+#include "network_link.h"
+#include "uart_bridge.h"
 #include "driver/gpio.h"
 #include "driver/rmt_tx.h"
 #include "driver/rmt_encoder.h"
@@ -67,8 +69,7 @@ static void status_task(void *arg) {
     uint32_t feedback_at=0;unsigned feedback=0;
 #endif
 #if CONFIG_CAN_STATUS_LED
-    uint32_t seen[BOARD_ACTIVITY_COUNT]={0},started[BOARD_ACTIVITY_COUNT]={0};
-    bool enabled[BOARD_ACTIVITY_COUNT]={0},on[BOARD_ACTIVITY_COUNT]={0};
+    bool enabled[BOARD_ACTIVITY_COUNT]={0};
     for(unsigned i=0;i<BOARD_ACTIVITY_COUNT;i++)
         enabled[i]=gpio_set_level(pins[i],0)==ESP_OK && gpio_set_direction(pins[i],GPIO_MODE_OUTPUT)==ESP_OK;
     bool settings_enabled=gpio_set_level(BOARD_LED_SETTINGS,0)==ESP_OK &&
@@ -101,22 +102,27 @@ static void status_task(void *arg) {
         previous_network=wifi_state;
         if(beeping && now-beep_at>=100){board_buzzer_stop();beeping=false;}
 #if CONFIG_CAN_STATUS_LED
+        // The selected data source is shown continuously. UART mode lights LED-U,
+        // while CAN mode lights both CAN indicators.
+        bool data_uart=uart_bridge_selected();
         for(unsigned i=0;i<BOARD_ACTIVITY_COUNT;i++) {
-            unsigned count=atomic_load_explicit(&activity[i],memory_order_relaxed);
-            // Retriggered 50 ms pulse. Sustained traffic stays lit; idle is dark.
-            if(count!=seen[i]){seen[i]=count;started[i]=now;if(enabled[i]&&!on[i]){gpio_set_level(pins[i],1);on[i]=true;}}
-            if(on[i] && now-started[i]>=50){gpio_set_level(pins[i],0);on[i]=false;}
+            bool steady=i==BOARD_ACTIVITY_UART?data_uart:!data_uart;
+            if(enabled[i])gpio_set_level(pins[i],steady);
         }
         bool overlay=feedback && now-feedback_at<1200;
         bool settings_on=overlay ? (feedback==BOARD_FEEDBACK_CHANGED ? now-feedback_at<300 : ((now-feedback_at)/150)%2==0) :
             pairing ? (now/250)%2==0 : wifi_state==1 ? (now/500)%2==0 : wifi_state==4 ? (now/125)%2==0 : false;
         if(settings_enabled)gpio_set_level(BOARD_LED_SETTINGS,settings_on);
-        // Dim blue = waiting, green = client/peer, red = recent CAN TX error.
-        unsigned color=alarmed && now-alarm_at<1000?2:pairing?3:wifi_state==1?6:wifi_state==4?2:atomic_load(&linked)?1:0;
+        // Base color identifies the selected transport. Pairing, setup feedback,
+        // Wi-Fi progress, and errors temporarily take precedence below.
+        unsigned mode_color=network_usb_mode()?2:network_wifi_mode()?6:0;
+        unsigned color=alarmed && now-alarm_at<1000?2:pairing?3:wifi_state==1?6:wifi_state==4?2:mode_color;
         if(overlay)color=feedback==BOARD_FEEDBACK_ERROR?2:feedback==BOARD_FEEDBACK_CLEAR?4:8;
-        unsigned shown=color==3?(((now/250)&1)?4:5):color==6?(((now/250)&1)?6:7):color;
+        unsigned shown=color==3?(((now/250)&1)?4:5):color;
         if(shown!=previous_color){
-            rgb_set(shown==2||shown==4||shown==6?12:0,shown==1||shown==4||shown==8?8:0,shown==0||shown==5||shown==7||shown==8?8:shown==6?8:0);
+            rgb_set(shown==2||shown==4||shown==6?12:0,
+                    shown==1||shown==4||shown==8?8:0,
+                    shown==0||shown==5||shown==7||shown==8?8:shown==6?6:0);
             previous_color=shown;
         }
 #endif

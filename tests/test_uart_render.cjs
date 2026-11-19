@@ -62,6 +62,10 @@ const assert=require('assert/strict');
    clearLog();feed(new Uint8Array([...pattern,...new Uint8Array(65536-pattern.length).fill(65)]));tick();
    for(let i=0;i<=pattern.length;i++){feed(new Uint8Array([66]));tick();}
   }
+  clearLog();feed(new Uint8Array([65,66,67]));tick();
+  $('uartPause').click();clearLog();
+  if($('uartLog').textContent!=='等待串口数据…')throw Error('clear left paused data visible');
+  $('uartPause').click();
   // More than one whole window while paused, hidden by tab or document.
   for(const kind of ['pause','tab','document']){
    clearLog();feed(new TextEncoder().encode('起始🙂'));tick();const before=$('uartLog').textContent;

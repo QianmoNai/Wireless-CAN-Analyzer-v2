@@ -304,7 +304,7 @@ static void serve_client(int fd){
  if(!data_socket_options(fd)){close(fd);return;}
  unsigned epoch=atomic_load(&network_epoch);struct timeval timeout={.tv_sec=4};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
  esp_tls_t *tls=esp_tls_init();if(!tls){close(fd);return;}
- esp_tls_cfg_server_t cfg={.servercert_buf=(uint8_t*)network_cert,.servercert_bytes=strlen(network_cert)+1,.serverkey_buf=(uint8_t*)network_key,.serverkey_bytes=strlen(network_key)+1,.tls_handshake_timeout_ms=4000};
+ esp_tls_cfg_server_t cfg={.cert_select_cb=network_select_certificate,.tls_handshake_timeout_ms=4000};
  int handshake=esp_tls_server_session_create(&cfg,fd,tls);
  if(handshake){wifi_diag_add(WD_TLS_HANDSHAKE_FAILURES,1,WD_NOW_SEQUENCE);wifi_diag_set(WD_TLS_LAST_ERROR,(uint32_t)handshake,WD_NOW_SEQUENCE);goto done;}
  uint8_t auth[36];unsigned received=0;uint32_t deadline=millis()+4000;
@@ -394,6 +394,7 @@ static void manager_task(void *arg){
   }
   unsigned wanted=atomic_load(&transport_mode);
   if(dual_role&&dual_role!=wanted){dual_link_stop();esp_wifi_stop();atomic_store(&radio_on,false);esp_wifi_set_ps(WIFI_PS_MIN_MODEM);dual_role=0;}
+  if(wanted!=1)retry=0;
   if(wanted==4){
    if(atomic_load(&radio_on)){esp_wifi_disconnect();esp_wifi_stop();atomic_store(&radio_on,false);}
    atomic_store(&online,false);atomic_store(&station_ip,0);xQueueReset(requests);
@@ -456,8 +457,14 @@ static void manager_task(void *arg){
    memset(&r,0,sizeof(r));xSemaphoreTake(lock,portMAX_DELAY);busy=false;xSemaphoreGive(lock);
   }
   if(network_wifi_mode()&&credentials_ok){
-   if(!atomic_load(&online)&&(int32_t)(millis()-retry)>=0){begin_station(&saved,false);retry=millis()+10000;set_status(1,0);}
-   if(atomic_load(&online))set_status(2,0);
+   if(!atomic_load(&online)&&(int32_t)(millis()-retry)>=0){
+    // A dual-band scan, association and DHCP can exceed the retry backoff.
+    // Only a failed start should retry before that attempt has had time to finish.
+    bool begun=begin_station(&saved,false);
+    retry=millis()+(begun?30000:10000);
+    set_status(1,0);
+   }
+   if(atomic_load(&online)){retry=0;set_status(2,0);}
   }else if(atomic_load(&radio_on)){
    // Leave radio up briefly after provisioning so the App can read the DHCP address.
    xSemaphoreTake(lock,portMAX_DELAY);bool keep=state==2&&(int32_t)(keep_until-millis())>0;xSemaphoreGive(lock);

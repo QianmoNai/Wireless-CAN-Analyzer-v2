@@ -49,5 +49,28 @@ const assets=resolve(__dirname,'../android/app/src/main/assets');
  await page.screenshot({path:resolve(__dirname,'../android/dist/preview-uart-phone.png'),fullPage:true});
  await page.setViewportSize({width:1280,height:900});await page.screenshot({path:resolve(__dirname,'../android/dist/preview-uart-desktop.png'),fullPage:true});
  await page.evaluate(()=>onNative('state',{value:'idle'}));assert(await page.locator('#uartSend').isDisabled());assert(await page.locator('[data-tab="motor"]').isVisible());
+ // A matching token alone cannot confirm physically different payloads.
+ for(const field of [3,4]){
+  await status();await page.selectOption('#uartFormat','hex');await page.selectOption('#uartEnding','');
+  await page.fill('#uartInput','AA '.repeat(24));await page.click('#uartSend');
+  const before=await page.evaluate(()=>writes.length);
+  await page.evaluate(field=>{
+   const a=parsePacket(writes.at(-1));a[1]=20;a[3]=a[2];a[2]=0;a[field]^=1;
+   onNative('writeDone',{success:true});processPacket(hexOf(a));
+  },field);
+  await page.waitForFunction(()=>$('uartResult').textContent.includes('长度或内容不符'));
+  assert.equal(await page.evaluate(()=>writes.length),before);
+ }
+ await status();await page.selectOption('#uartFormat','text');await page.selectOption('#uartEnding','lf');
+ const previousWrites=await page.evaluate(()=>writes.length);
+ await page.fill('#uartInput','x'.repeat(4096));await page.click('#uartSend');
+ assert((await page.locator('#uartResult').innerText()).includes('4096'));
+ assert.equal(await page.evaluate(()=>writes.length),previousWrites,'appended LF counts toward limit');
+ await page.fill('#uartInput','x'.repeat(30));await page.click('#uartSend');await page.click('#uartCancel');
+ await page.waitForFunction(()=>$('uartResult').textContent.includes('已停止'));
+ assert.equal(await page.evaluate(()=>writes.length),previousWrites+1);
+ await status();await page.click('#uartSend');
+ await page.waitForFunction(()=>$('uartResult').textContent.includes('确认超时'));
+ assert.equal(await page.evaluate(()=>writes.length),previousWrites+2,'timeout must not replay');
  assert.deepEqual(errors,[]);await browser.close();console.log('UART UI: mode isolation, binary/UTF-8 receive/send, packet gaps, token/ACK ordering, segmentation and disconnect cancellation PASS');
 })().catch(e=>{console.error(e);process.exit(1)});

@@ -126,12 +126,13 @@ static bool incoming(uint32_t session,uint8_t p[20]){
         return send_packet(session,ack)&&(status||send_packet(session,reply));
     }
     if(p[1]==SETTINGS_COMMAND){
-        // A physical bootstrap can only query or select USB. It never grants
-        // a data session, and an existing session still excludes other IDs.
+        // The physical USB management path stays available regardless of the
+        // selected data transport. It never grants a data session, and an
+        // existing session still excludes other IDs.
         if(atomic_load(&session_id)&&session!=atomic_load(&session_id))return true;
         bool active=session==atomic_load(&session_id)&&usb_link_connected();
         bridge_packet_t reply;
-        int status=(!active&&!settings_usb_bootstrap(p))?0x13:ble_bridge_settings_command(p,&reply);
+        int status=(!active&&!settings_command_valid(p))?0x13:ble_bridge_settings_command(p,&reply);
         uint8_t ack[20]={1,18,(uint8_t)status,p[1]};memcpy(ack+4,p+16,4);
         return send_packet(session,ack)&&(status||send_packet(session,reply.bytes));
     }

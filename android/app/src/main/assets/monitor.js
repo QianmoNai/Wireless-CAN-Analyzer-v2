@@ -20,7 +20,13 @@ function invoke(name,...args){if(native()&&typeof native()[name]==='function')na
 function connectAction(){if(connected||connectionPending){invoke('disconnect');return} $('deviceModal').hidden=false;scan()}
 function scan(){deviceMap.clear();$('deviceList').replaceChildren();$('scanHint').textContent=typeof transportMode!=='undefined'&&transportMode==='usb'?'正在扫描 USB 串口…':typeof transportMode!=='undefined'&&transportMode==='wifi'?'正在寻找局域网中的已配对设备…':'正在扫描附近的 ESP32…';invoke('scan')}
 function closeDevices(){$('deviceModal').hidden=true}
-function renderChannelTab(name){document.querySelectorAll('.tabs .tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!=='view-'+name);if(native()&&typeof native().setMonitorVisible==='function')native().setMonitorVisible(name==='live'||name==='uart')}
+function renderChannelTab(name){document.querySelectorAll('.tabs .tab').forEach(b=>{const active=b.dataset.tab===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!=='view-'+name);if(native()&&typeof native().setMonitorVisible==='function')native().setMonitorVisible(name==='live'||name==='uart')}
+document.querySelector('.tabs').addEventListener('click',event=>{
+ const button=event.target.closest('button[data-tab]');
+ if(!button)return;
+ const page=document.getElementById('view-'+button.dataset.tab);
+ if(page&&!page.hidden)page.scrollIntoView({block:'start'});
+});
 function showTab(name){if(window.uartMode&&(name==='motor'||name==='live'))name='uart';if(!['motor','live','settings','uart'].includes(name))return;if(window.closeMotorDetail)closeMotorDetail(true,name);renderChannelTab(name)}
 function setConnection(d){
  connected=d.value==='ready';connectionPending=d.value==='connecting';$('connectionMessage').textContent=d.message||'';$('badgeText').textContent=connected?'已连接':connectionPending?'连接中':d.value==='scanning'?'扫描中':'未连接';$('connectionBadge').classList.toggle('online',connected);$('connectButton').textContent=connected?'断开连接':connectionPending?'取消连接':'连接设备';$('connectButton').disabled=false;updateFrameViewState();$('deviceName').textContent=connected?d.name:'连接 CAN 设备';

@@ -8,7 +8,7 @@
 
 typedef struct {
     void *(*allocate)(void *context, const bridge_packet_t *packet);
-    // Read the free count of the allocated mbuf's own pool, not all msys pools.
+    // Read the capacity of the allocator that supplied this mbuf.
     unsigned (*pool_free)(void *context, void *buffer);
     void (*release)(void *context, void *buffer);
     // Consumes buffer on both success and failure, like notify_custom.

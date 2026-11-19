@@ -18,6 +18,7 @@ typedef struct {int unused;} esp_tls_t;
 typedef struct {
  const uint8_t *servercert_buf; size_t servercert_bytes;
  const uint8_t *serverkey_buf; size_t serverkey_bytes;
+ int (*cert_select_cb)(void *);
  unsigned tls_handshake_timeout_ms;
 } esp_tls_cfg_server_t;
 typedef struct queue {unsigned left; uint8_t kind;} queue_t;
@@ -26,7 +27,11 @@ static queue_t *control_out=&control,*raw_out=&raw;
 static atomic_uint network_epoch;
 static atomic_bool linked;
 /* Empty/zero test data only; no real certificate, private key or token. */
+#if CAN_TEST_DELIVERY_EPOCH_FENCE
+static int network_select_certificate(void *ssl){(void)ssl;return 0;}
+#else
 static const char network_cert[]="",network_key[]="";
+#endif
 static const uint8_t network_token[32]={0};
 static esp_tls_t context;
 static unsigned clock_ms,delays,queue_calls,auth_reads,data_reads,closes,deletes;
@@ -50,6 +55,9 @@ static bool network_connected(void){return wifi_online&&atomic_load(&linked);}
 static esp_tls_t *esp_tls_init(void){return &context;}
 static int esp_tls_server_session_create(esp_tls_cfg_server_t *cfg,int fd,esp_tls_t *tls){
  assert(fd==23&&tls==&context&&cfg->tls_handshake_timeout_ms==4000);
+#if CAN_TEST_DELIVERY_EPOCH_FENCE
+ assert(cfg->cert_select_cb==network_select_certificate&&!cfg->servercert_buf&&!cfg->serverkey_buf);
+#endif
  assert(!nonblocking&&!queue_calls&&!auth_reads);
  if(handshake_switch)uart_selected=!uart_selected;
  return handshake_ok?0:-123;

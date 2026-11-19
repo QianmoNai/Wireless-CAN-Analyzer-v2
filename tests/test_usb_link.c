@@ -128,17 +128,17 @@ int main(void){
  assert(usb_link_send(&raw));unsigned queued=raw_out->count;monitor_resets=resets;
  assert(incoming(802,monitor));assert(monitor_reads==2&&usb_link_connected()&&raw_out->count==queued&&resets==monitor_resets);
  feed(802,bye);
- // Non-USB mode keeps the decoder across reads and only admits bootstrap.
+ // Non-USB mode keeps the decoder across reads and admits management only.
  selected=false;sent_count=0;command_status=0;
  uint8_t query[20]={1,SETTINGS_COMMAND};wire_put_u32(query+16,123);
  feed(16,query);assert(commands_received==3&&sent_count==64&&sent[9]==18&&sent[41]==SETTINGS_EVENT&&!usb_link_connected());
  uint8_t setting[20]={1,SETTINGS_COMMAND,1,SETTINGS_DATA,0,1};wire_put_u32(setting+16,124);
- feed(16,setting);assert(commands_received==3&&sent_count==96&&sent[74]==19);
+ feed(16,setting);assert(commands_received==4&&sent_count==128&&sent[105]==SETTINGS_EVENT);
  setting[3]|=SETTINGS_NETWORK;setting[4]=4;
- feed(16,setting);assert(commands_received==4&&sent_count==160&&!usb_link_connected());
+ feed(16,setting);assert(commands_received==5&&sent_count==192&&!usb_link_connected());
  selected=true;hello(17);assert(usb_link_connected());
- before=sent_count;feed(18,query);assert(sent_count==before&&commands_received==4);
- setting[3]=SETTINGS_DATA;setting[4]=0;feed(17,setting);assert(commands_received==5&&sent_count==before+64);
+ before=sent_count;feed(18,query);assert(sent_count==before&&commands_received==5);
+ setting[3]=SETTINGS_DATA;setting[4]=0;feed(17,setting);assert(commands_received==6&&sent_count==before+64);
  feed(17,bye);assert(!usb_link_connected());
  // Exercise the real worker iteration: input is always nonblocking, and idle
  // waiting uses a producer notification (one tick = 10 ms on this firmware).

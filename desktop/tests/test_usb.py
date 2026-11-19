@@ -396,9 +396,9 @@ class UsbDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         with patch('serial.tools.list_ports.comports', return_value=ports), patch('can_scope.usb_transport.open_port', side_effect=AssertionError('Discovery opened a port')), patch('serial.Serial', side_effect=AssertionError('Discovery opened a serial device')):
             rows = []
             await scan_usb(rows.append)
-            self.assertEqual([r['address'] for r in rows], ['usb:/dev/ttyACM2', 'usb:/dev/ttyACM1', 'usb:/dev/ttyUSB0'])
-            self.assertIn('待验证', rows[0]['name'])
+            self.assertEqual([r['address'] for r in rows], ['usb:/dev/ttyACM2'])
+            self.assertEqual(rows[0]['name'], '/dev/ttyACM2')
             rows = []
             await scan_usb(rows.append, include_all=True)
-            self.assertEqual(rows[-1]['address'], 'usb:/dev/ttyS0')
+            self.assertEqual(rows[-1]['address'], 'usb:/dev/ttyUSB0')
             self.assertEqual(len(rows), 4)

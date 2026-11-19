@@ -23,5 +23,21 @@ const just=(...rows)=>{const out=[];for(const row of rows){const p=new ArrayBuff
  await page.click('#uartWavePause');assert.equal((await page.evaluate(()=>uartWaveformState())).paused,true);await page.click('#uartWavePause');assert.equal((await page.evaluate(()=>uartWaveformState())).paused,false);
  await page.selectOption('#uartWaveProtocol','firewater');await page.selectOption('#uartWaveChannels','2');await page.selectOption('#uartWaveWindow','1024');await page.waitForTimeout(550);for(let i=0;i<4;i++)await send(new TextEncoder().encode(`${i},${i+1}\n`),300+i);await page.waitForTimeout(20);assert(Number.isFinite((await page.evaluate(()=>uartWaveformState())).sampleRate));
  await page.reload();state=await page.evaluate(()=>uartWaveformState());assert.deepEqual({protocol:state.protocol,channels:state.channels,windowPoints:state.windowPoints},{protocol:'firewater',channels:2,windowPoints:1024});
+ // Auto width must survive 12-byte wire chunks and never become a saved manual width.
+ await page.evaluate(()=>{onNative("state",{value:"ready",name:"wave"});const p=new Uint8Array(20);p.set([1,21,1,0]);put32(p,4,115200);processPacket(hexOf(p));});
+ await page.selectOption('#uartWaveChannels','0');
+ await page.selectOption('#uartWaveProtocol','auto');
+ const values=Array.from({length:16},(_,i)=>i+0.25);
+ const wide=just(values,values);
+ for(let off=0;off<wide.length;off+=12)await send(wide.slice(off,off+12),500+off/12);
+ assert.equal((await page.evaluate(()=>uartWaveformState())).frames,2,'split 16-channel JustFloat');
+ assert.equal((await page.locator('#uartWaveValues b').allTextContents()).length,16);
+ await page.selectOption('#uartWaveWindow','256');
+ await page.reload();
+ assert.equal(await page.locator('#uartWaveChannels').inputValue(),'0','keep auto width on reload');
+ await page.evaluate(()=>{window.uartMode=true;uartWaveformBytes(Uint8Array.of(255,1,2,10));uartWaveformBytes(new TextEncoder().encode('3,4\n'));});
+ assert.equal((await page.evaluate(()=>uartWaveformState())).detected,'FireWater','recover after binary noise');
+ await page.evaluate(()=>{uartWaveformReset();uartWaveformBytes(new TextEncoder().encode('123'.repeat(5000)+'\n7,8\n'));});
+ assert.deepEqual(await page.locator('#uartWaveValues b').allTextContents(),['7.0000','8.0000']);
  assert.deepEqual(errors,[]);await browser.close();console.log('UART waveform: FireWater streaming, JustFloat split frames, channel selection, pause/resume, sample-rate telemetry and shared canvas UI PASS');
 })().catch(e=>{console.error(e);process.exit(1)});

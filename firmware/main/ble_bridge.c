@@ -519,16 +519,25 @@ static void *notify_allocate(void *context, const bridge_packet_t *packet)
     if(!buffer)bd_add(bd_index(packet_class(packet),BD_ALLOC_FAIL),1);
     return buffer;
 }
-static unsigned notify_pool_free(void *context, void *buffer)
+static unsigned notify_available_blocks(const struct os_mbuf *om)
 {
-    struct os_mbuf *om = buffer;
-    // os_msys_num_free sums both pools. Small ATT packets cannot fall back to
-    // the large pool, so inspect this allocation's pool with NimBLE's lock.
     os_sr_t critical;
     OS_ENTER_CRITICAL(critical);
+#if CONFIG_BT_LE_MSYS_INIT_IN_CONTROLLER && CONFIG_BT_NIMBLE_MSYS_BUF_FROM_HEAP
+    // The controller accounts both mbuf sizes against one heap budget.
+    // Its synthetic pools do not track available capacity in mp_num_free.
+    unsigned free_blocks = os_msys_num_free();
+#else
+    // A fixed-size payload pool cannot borrow blocks from the other pool.
     unsigned free_blocks = om->om_omp->omp_pool->mp_num_free;
+#endif
     OS_EXIT_CRITICAL(critical);
     bd_min(BD_POOL_MIN,free_blocks);
+    return free_blocks;
+}
+static unsigned notify_pool_free(void *context, void *buffer)
+{
+    unsigned free_blocks = notify_available_blocks(buffer);
     if(free_blocks<BRIDGE_NOTIFY_ATT_RESERVE+BRIDGE_NOTIFY_HEADER_BLOCKS)notify_failure=BD_DROP_RESERVE_BYTES;
     if(free_blocks<BRIDGE_NOTIFY_ATT_RESERVE+BRIDGE_NOTIFY_HEADER_BLOCKS)
         bd_add(bd_index(packet_class(((notify_payload_t *)context)->packet),BD_RESERVE_REJECT),1);
@@ -569,14 +578,11 @@ static bool notify_send(void *context, const bridge_packet_t *packet)
 }
 #if CONFIG_BLE_EVENT_SCHEDULER
 static bool ble_resource_ready(void){
-    // Probe the same selected payload pool as notify_send; never sum pools.
+    // Probe the same allocator and reserve used by notify_send.
     uint8_t bytes[20]={0};
     struct os_mbuf *om=ble_hs_mbuf_from_flat(bytes,sizeof(bytes));
     if(!om){bd_min(BD_POOL_MIN,0);return false;}
-    os_sr_t critical;OS_ENTER_CRITICAL(critical);
-    unsigned free_blocks=om->om_omp->omp_pool->mp_num_free;
-    OS_EXIT_CRITICAL(critical);
-    bd_min(BD_POOL_MIN,free_blocks);
+    unsigned free_blocks = notify_available_blocks(om);
     os_mbuf_free_chain(om);
     return free_blocks>=BRIDGE_NOTIFY_ATT_RESERVE+BRIDGE_NOTIFY_HEADER_BLOCKS;
 }
