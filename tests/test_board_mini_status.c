@@ -6,7 +6,10 @@
 static jmp_buf done;
 static uint32_t now,levels[16],directions[16],color;
 static unsigned starts,stops,rgb_writes,turn;
-static bool buzzer,timeout;
+static bool buzzer,timeout,uart,wifi,usb;
+bool uart_bridge_selected(void){return uart;}
+bool network_usb_mode(void){return usb;}
+bool network_wifi_mode(void){return wifi;}
 static void (*task_fn)(void*);
 int64_t esp_timer_get_time(void){return (int64_t)now*1000;}
 esp_err_t gpio_set_level(gpio_num_t pin,uint32_t level){assert(pin==2||pin==5||pin==6||pin==7);levels[pin]=level;return ESP_OK;}
@@ -32,24 +35,25 @@ void vTaskDelay(unsigned ms){
  switch(turn++){
  case 0:
   assert(color==8&&!buzzer&&directions[2]&&directions[5]&&directions[6]&&directions[7]);
+  assert(levels[2]&&levels[7]&&!levels[6]);uart=true;
   board_status_led_activity(BOARD_ACTIVITY_CAN2);board_status_led_activity(BOARD_ACTIVITY_UART);now=10;break;
- case 1:assert(!levels[2]&&!levels[5]&&levels[6]&&levels[7]);now=59;break;
- case 2:assert(levels[7]&&levels[6]);now=60;break;
+ case 1:assert(!levels[2]&&!levels[5]&&levels[6]&&!levels[7]);now=59;break;
+ case 2:assert(!levels[7]&&levels[6]);now=60;break;
  case 3:
-  assert(!levels[7]&&!levels[6]);board_status_led_update(true,0,0,now);
+  assert(!levels[7]&&levels[6]);uart=false;usb=true;board_status_led_update(true,0,0,now);
   board_status_led_activity(BOARD_ACTIVITY_CAN1);board_status_led_activity(BOARD_ACTIVITY_UART);now=UINT32_MAX-20;break;
- case 4:assert(levels[2]&&levels[6]&&color==0x080000);now=29;break;
- case 5:assert(!levels[2]&&!levels[6]);board_status_led_alert();now=100;break;
+ case 4:assert(levels[2]&&levels[7]&&!levels[6]&&color==0x000c00);usb=false;wifi=true;now=29;break;
+ case 5:assert(levels[2]&&levels[7]&&!levels[6]&&color==0x000c06);board_status_led_alert();now=100;break;
  case 6:assert(buzzer&&starts==1&&color==0x000c00);board_status_led_alert();now=199;break;
  case 7:assert(buzzer&&starts==1);now=200;break;
  case 8:assert(!buzzer&&stops==1);now=1100;break;
- case 9:assert(color==0x080000&&rgb_ready);board_status_led_update(false,0,0,now);now=1110;break;
- case 10:assert(rgb_writes==5&&!buzzer);board_status_led_pairing(true);now=1250;break;
+ case 9:assert(color==0x000c06&&rgb_ready);wifi=false;board_status_led_update(false,0,0,now);now=1110;break;
+ case 10:assert(color==8&&rgb_writes==6&&!buzzer);board_status_led_pairing(true);now=1250;break;
  case 11:assert(!levels[5]&&buzzer&&color==0x080c00);now=1500;break;
  case 12:assert(levels[5]&&!buzzer&&color==8);now=61110;break;
  case 13:assert(!levels[5]);board_status_led_network(1);now=62000;break;
- case 14:assert(levels[5]&&color==8);now=62750;break;
- case 15:assert(!levels[5]&&color==0x000c08);board_status_led_network(4);now=63000;break;
+ case 14:assert(levels[5]&&color==0x000c06);now=62750;break;
+ case 15:assert(!levels[5]&&color==0x000c06);board_status_led_network(4);now=63000;break;
  case 16:assert(levels[5]&&color==0x000c00);now=63125;break;
  case 17:assert(!levels[5]);board_status_led_sound(false);board_status_led_feedback(BOARD_FEEDBACK_CLEAR);now=63200;break;
  case 18:assert(levels[5]&&!buzzer&&color==0x080c00);now=63350;break;
@@ -63,5 +67,5 @@ void vTaskDelay(unsigned ms){
 int main(void){
   assert(BOARD_LED_CAN1==2 && BOARD_LED_CAN2==7 && BOARD_LED_UART==6 && BOARD_LED_SETTINGS==5);
   board_status_led_init();assert(task_fn);if(!setjmp(done))task_fn(NULL);
-  puts("v2mini status: GPIO2/7/6 activity, GPIO5 settings, strap-safe startup, GRB/reset timing, alarm coalescing, RMT timeout PASS");
+  puts("v2mini status: steady data and transport indicators, GPIO5 settings, strap-safe startup, GRB/reset timing, alarm coalescing, RMT timeout PASS");
 }

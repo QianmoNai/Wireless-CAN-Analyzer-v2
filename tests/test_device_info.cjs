@@ -36,18 +36,22 @@ const {chromium}=require('playwright');
    assert((await page.locator('#deviceWiring').innerText()).includes('TX GPIO9 / RX GPIO10'));
    assert((await page.locator('#uartModeHint').innerText()).includes('TX=GPIO11，RX=GPIO12'));
    assert((await page.locator('#deviceWiring').innerText()).includes('K1 GPIO0 / K2 GPIO1'));
-   await page.evaluate(()=>{ $('remoteData').value='1';$('remoteBaud').value='230400';remoteDeviceSettings(true); });
-   const command=await page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
-   assert.deepEqual(command.slice(0,8),[1,0x19,1,6,0,1,0,0]);
-   const reply=[...command];reply[1]=22;reply[2]=1;reply[3]=0;reply[4]=1;reply[5]=0;
-   const stale=[...reply];stale[16]++;await send(stale);
-   assert((await page.locator('#remoteResult').innerText()).includes('正在保存'));
-   await send(reply);assert((await page.locator('#remoteResult').innerText()).includes('已保存到设备'));
-   await page.evaluate(()=>remoteDeviceSettings(false));
-   const query=await page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
-   assert.deepEqual(query.slice(2,16),Array(14).fill(0));
-   reply[2]=0;reply.splice(16,4,...query.slice(16));await send(reply);
-   assert((await page.locator('#remoteResult').innerText()).includes('已读取设备设置'));
+   if(desktop){
+    assert.equal(await page.locator('#remoteData,#remoteBaud').count(),0);
+   }else{
+    await page.evaluate(()=>{ $('remoteData').value='1';$('remoteBaud').value='230400';remoteDeviceSettings(true); });
+    const command=await page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
+    assert.deepEqual(command.slice(0,8),[1,0x19,1,6,0,1,0,0]);
+    const reply=[...command];reply[1]=22;reply[2]=1;reply[3]=0;reply[4]=1;reply[5]=0;
+    const stale=[...reply];stale[16]++;await send(stale);
+    assert((await page.locator('#remoteResult').innerText()).includes('正在保存'));
+    await send(reply);assert((await page.locator('#remoteResult').innerText()).includes('已保存到设备'));
+    await page.evaluate(()=>remoteDeviceSettings(false));
+    const query=await page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
+    assert.deepEqual(query.slice(2,16),Array(14).fill(0));
+    reply[2]=0;reply.splice(16,4,...query.slice(16));await send(reply);
+    assert((await page.locator('#remoteResult').innerText()).includes('已读取设备设置'));
+   }
    await page.screenshot({path:desktop?'/tmp/v2mini-desktop-settings.png':'/tmp/v2mini-android-settings.png',fullPage:true});
    identity[5]=0;identity[10]=0;await send(identity);
    // Invalid schema, reserved bytes and impossible port never overwrite identity.
