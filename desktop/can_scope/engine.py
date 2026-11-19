@@ -270,6 +270,21 @@ class Channel:
             except BaseException:
                 await self.disconnect('连接未完成')
                 raise
+        elif name == 'firmwareUpdate':
+            from .firmware_update import install, read_image
+            try:
+                if not self.ready or self.mode != 'wifi':
+                    raise ValueError('请先通过 Wi-Fi 连接需要升级的分析仪')
+                target = {k: self.saved[k] for k in ('id', 'fp', 'token', 'ip')}
+                image = await asyncio.to_thread(read_image, args[0])
+                await self.disconnect('已暂停采集，准备更新固件')
+                def progress(message):
+                    self.emit('otaProgress', dict(message=message))
+                message = await install(target, image, progress)
+            except Exception as exc:
+                self.emit('otaResult', dict(ok=False, message=str(exc) or type(exc).__name__))
+            else:
+                self.emit('otaResult', dict(ok=True, message=message))
         elif name == 'deviceSettings':
             if len(args) != 1 or not isinstance(args[0], dict) or set(args[0]) - {'network', 'data', 'baud'}:
                 raise ValueError('设备设置参数无效')

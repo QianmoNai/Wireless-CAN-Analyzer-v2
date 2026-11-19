@@ -20,6 +20,9 @@
 #include "board_status_led.h"
 #include "board_keys.h"
 #include "board_can.h"
+#if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32C5
+#include "firmware_ota.h"
+#endif
 #include "uart_bridge.h"
 #include "dual_link.h"
 #include "dual_can_retry.h"
@@ -236,6 +239,9 @@ static esp_err_t set_bitrate(twai_node_handle_t node, uint32_t rate)
 }
 void app_main(void)
 {
+#if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32C5
+    firmware_ota_watch_boot();
+#endif
     ESP_ERROR_CHECK(board_can_prepare());
     board_status_led_init();
     owner_task=xTaskGetCurrentTaskHandle();
@@ -283,6 +289,9 @@ void app_main(void)
     for(unsigned i=0;i<CAN_NODE_COUNT;i++)ESP_ERROR_CHECK(twai_node_enable(nodes[i]));
 #if CONFIG_CAN_LOCAL_PANEL
     board_ui_start();
+#endif
+#if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32C5
+    firmware_ota_can_ready();
 #endif
     // app_main starts at priority 1. CAN completion/query work must run ahead
     // of TLS (3), notification delivery (4) and RX forwarding (5); the owner

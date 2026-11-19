@@ -52,7 +52,7 @@ TLS 建立后，客户端发送 ASCII `CAN1` 加 32 字节令牌，设备回复 
 
 ## 构建与升级
 
-C5 必须使用本仓库 `esp32c5` 构建的镜像和对应 `flash_args`；不能使用 v1 Release、S3 二进制或旧烧录地址。客户端不提供 OTA / 刷写入口，factory 分区没有 OTA 槽。构建过程不需要连接设备。首次部署须使用对应目标的 bootloader、分区表和程序；以下旧 S3 的分区迁移说明仅作历史参考。
+C5 必须使用本仓库 `esp32c5` 构建的镜像和对应 `flash_args`；不能使用 v1 Release、S3 二进制或旧烧录地址。2.0.5 桌面端支持 [C5 双分区 Wi-Fi OTA](OTA.md)。构建过程不需要连接设备。首次部署须使用对应目标的 bootloader、分区表和程序；以下旧 S3 的分区迁移说明仅作历史参考。
 
 旧 S3 首次升级须烧录新的分区表和程序（`flash`），不能仅用旧的 1 MB 分区做 `app-flash`。`firmware/partitions.csv` 将 factory 增至 2 MB；NVS 仍位于 0x9000、大小 0x6000，程序仍从 0x10000 开始，不擦除已有设置。使用旧缓存 sdkconfig 时需在 menuconfig 中启用自定义分区，以及 sdkconfig.defaults 中的 NimBLE 安全、持久配对、TLS 服务端和 X.509 证书生成选项。
 

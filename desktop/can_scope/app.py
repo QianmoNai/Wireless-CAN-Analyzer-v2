@@ -168,6 +168,7 @@ class Window(QMainWindow):
         menu_button.setText('更多')
         menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(menu_button)
+        menu.addAction('Wi-Fi 固件升级…', self.update_firmware)
         menu.addAction('断开所有通道', self.disconnect_all_channels)
         menu_button.setMenu(menu)
         toolbar.addSeparator()
@@ -346,6 +347,14 @@ class Window(QMainWindow):
 
     @Slot(int, str, str)
     def deliver(self, slot, kind, payload):
+        if kind in ('otaProgress', 'otaResult'):
+            result = json.loads(payload)
+            message = f"通道 {slot} · {result['message']}"
+            self.statusBar().showMessage(message)
+            if kind == 'otaResult':
+                show = QMessageBox.information if result['ok'] else QMessageBox.warning
+                show(self, 'Wi-Fi 固件升级', message)
+            return
         if slot not in self.ready:
             return
         expression = f'window.onNative&&window.onNative({json.dumps(kind)},{payload})'
@@ -358,6 +367,17 @@ class Window(QMainWindow):
             self.refresh_connection_status()
         elif kind == 'error':
             self.statusBar().showMessage(json.loads(payload)['message'], 8000)
+
+    def update_firmware(self):
+        slot = self.tabs.currentIndex() + 1
+        state = self.channel_states.get(slot, {})
+        if state.get('transport') != 'wifi' or state.get('value') != 'ready':
+            QMessageBox.information(self, 'Wi-Fi 固件升级', '请先通过 Wi-Fi 连接要升级的分析仪。')
+            return
+        path, _ = QFileDialog.getOpenFileName(self, '选择 v2mini 应用固件', '', 'ESP32-C5 应用镜像 (*.bin)')
+        if path and QMessageBox.question(self, 'Wi-Fi 固件升级',
+                f'将 {Path(path).name} 安装到通道 {slot}？采集会断开，写入成功后设备会重启。') == QMessageBox.StandardButton.Yes:
+            self.runtime.call(slot, 'firmwareUpdate', [path])
 
     def file_action(self, slot, name, args):
         if name == 'importConfig':

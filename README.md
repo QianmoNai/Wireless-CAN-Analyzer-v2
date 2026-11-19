@@ -108,13 +108,13 @@ v2mini 没有屏幕或背光，配有 K1/K2 按键；通过客户端远程设置
 
 ### v2 当前版本
 
-固件、Android App、Windows / Linux Desktop 统一为 **2.0.4**，尚未发布 v2 安装套件。使用本仓库源码构建；继承的 v1 Release 镜像只适用于旧板，**禁止刷入 C5**。三端没有 OTA 或固件刷写入口；C5 只能使用 `esp32c5` 构建目录生成的镜像、分区表与 `flash_args`，不能套用 S3 的镜像或 bootloader 地址。
+ESP32-C5 v2mini 固件与桌面端现支持 Wi-Fi OTA。2.0.4 及更早的单应用分区设备须先通过原生 USB 部署新版 bootloader、分区表和应用。此后在桌面端连接 Wi-Fi，打开「更多 → Wi-Fi 固件升级…」选择应用镜像。见 [OTA 升级与首次迁移](docs/OTA.md)。
 
 | 组件 | 源码版本 | 入口 |
 | --- | --- | --- |
-| ESP32-C5 固件 | **2.0.4** | [C5 构建说明](docs/ESP32_C5.md) |
+| ESP32-C5 固件 | **2.0.5** | [C5 构建说明](docs/ESP32_C5.md) |
 | Android App | **2.0.4**（versionCode 20004） | [Android 使用与构建](android/README.md) |
-| Windows / Linux Desktop | **2.0.4** | [桌面使用说明](desktop/README.md) |
+| Windows / Linux Desktop | **2.0.5** | [桌面使用说明](desktop/README.md) |
 
 设备设置和连接卡片显示设备报告的芯片、硬件配置、固件版本和 CAN 通道能力。v2mini 硬件配置标记为 **v2.1**，这是构建目标信息，不是实测板卡探测。CAN1=CN6（GPIO3/4）、CAN2=CN5（GPIO9/10）；C5 固件同时创建两路控制器，每路可独立选择经典 CAN 或 CAN FD。`CONFIG_CAN_LOCAL_PORT` 仅保留旧单路入口的默认端口选择，不会关闭 v2 的另一路。
 

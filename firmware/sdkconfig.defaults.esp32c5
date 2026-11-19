@@ -1,3 +1,5 @@
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.esp32c5.csv"
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # v2 primary target: single-core RISC-V, no PSRAM dependency, conservative flash.
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_FREERTOS_UNICORE=y

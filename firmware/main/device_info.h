@@ -15,7 +15,7 @@ static inline void device_info_packet(bridge_packet_t *packet, const char *versi
     p[3]=3;p[4]=2;p[5]=1; /* Hardware profile 2.1 = v2mini, no panel; 2.0.3 added K1/K2. */
     p[6]=CONFIG_CAN_LOCAL_PORT==2?2:1;p[7]=2;
     p[12]=3; /* STA 2.4 + 5 GHz; ESP-NOW is still 2.4 GHz only. */
-    p[13]=7; /* BLE, native USB, UART1. No OTA capability. */
+    p[13]=7; /* BLE, native USB, UART1. OTA negotiates its own TLS session. */
 #elif CONFIG_IDF_TARGET_ESP32S3
     p[3]=2;p[4]=1;p[6]=1;p[7]=1;p[12]=1;p[13]=7;
 #else

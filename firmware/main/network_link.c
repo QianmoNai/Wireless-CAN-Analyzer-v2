@@ -6,6 +6,9 @@
 #include "network_batch.h"
 #include "network_diagnostics.h"
 #include "network_identity.h"
+#if CONFIG_IDF_TARGET_ESP32C5
+#include "firmware_ota.h"
+#endif
 #include "wifi_uart_diag.h"
 #include "device_settings.h"
 #include "ack_delivery.h"
@@ -310,7 +313,14 @@ static void serve_client(int fd){
  uint8_t auth[36];unsigned received=0;uint32_t deadline=millis()+4000;
  while(received<sizeof(auth)){int n=esp_tls_conn_read(tls,auth+received,sizeof(auth)-received);if(n<=0)goto done;received+=n;if((int32_t)(millis()-deadline)>=0)goto done;}
  unsigned mismatch=0;for(unsigned i=0;i<32;i++)mismatch|=auth[4+i]^network_token[i];
- if(memcmp(auth,"CAN1",4)||mismatch||!network_wifi_mode()||epoch!=atomic_load(&network_epoch))goto done;
+ if(mismatch||!network_wifi_mode()||epoch!=atomic_load(&network_epoch))goto done;
+#if CONFIG_IDF_TARGET_ESP32C5
+ if(!memcmp(auth,"OTA1",4)){
+    firmware_ota_session(tls,epoch,&network_epoch);
+    goto done;
+ }
+#endif
+ if(memcmp(auth,"CAN1",4))goto done;
  if(!tls_write_all(tls,(uint8_t*)"OK01",4))goto done;
  fcntl(fd,F_SETFL,O_NONBLOCK);discard_network_queue(raw_out);discard_network_queue(control_out);ble_bridge_reset_session();atomic_store(&linked,true);
  uint8_t incoming[20];unsigned at=0,close_reason=WD_CLOSE_MODE;uint32_t last_rx=millis();
@@ -365,7 +375,10 @@ static void server_task(void *arg){
  // Certificate generation needs more stack than app_main and must not block CAN/BLE startup.
  if(!network_identity_init()){set_status(4,9);vTaskDelete(NULL);return;}
  atomic_store(&identity_ready,true);
- int tcp=bound_socket(SOCK_STREAM),udp=bound_socket(SOCK_DGRAM);if(tcp<0||udp<0){if(tcp>=0)close(tcp);if(udp>=0)close(udp);set_status(4,9);vTaskDelete(NULL);return;}listen(tcp,1);
+ int tcp=bound_socket(SOCK_STREAM),udp=bound_socket(SOCK_DGRAM);if(tcp<0||udp<0){if(tcp>=0)close(tcp);if(udp>=0)close(udp);set_status(4,9);vTaskDelete(NULL);return;}if(listen(tcp,1)){close(tcp);close(udp);set_status(4,9);vTaskDelete(NULL);return;}
+#if CONFIG_IDF_TARGET_ESP32C5
+ firmware_ota_server_ready();
+#endif
  for(;;){discovery(udp);int fd=accept(tcp,NULL,NULL);if(fd>=0){if(network_wifi_mode()&&atomic_load(&online)&&atomic_load(&identity_ready))serve_client(fd);else close(fd);}vTaskDelay(pdMS_TO_TICKS(20));}
 }
 #if defined(CAN_WIFI_CAN_NO_PS) && CAN_WIFI_CAN_NO_PS

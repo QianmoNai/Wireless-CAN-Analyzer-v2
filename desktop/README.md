@@ -1,13 +1,13 @@
-# CAN Scope Desktop 2.0.4
+# CAN Scope Desktop 2.0.5
 
 
-适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。固件、Android、Desktop 统一为 2.0.4；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
+适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。桌面端与 C5 OTA 固件为 2.0.5，Android 为 2.0.4；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
 
 - 设备设置显示芯片、硬件配置、固件版本、协议兼容性、当前 CAN 端口。C5 CAN1=CN6，CAN2=CN5；由固件 `CONFIG_CAN_LOCAL_PORT` 选择，不能在客户端切换，也不提供同时双路。
 - BLE 为低功耗 GATT；Linux 用 Bleak/BlueZ，Windows 用 Bleak/WinRT，不需要经典蓝牙 SPP。配网仍用 LE 安全配对。
 - C5 支持 2.4 / 5 GHz STA；扫描列表显示频段/信道。电脑与设备可在不同频段但必须同一可互访的局域网；ESP-NOW 仍为 2.4 GHz。旧设备只报告已支持的频段，旧扫描行缺信道时不猜测。
 - 缺少身份事件的旧固件仍可使用原功能，身份显示未知。报告超时或断线清除身份，避免沿用另一台设备的端口/芯片信息。
-- 没有 OTA / 刷写入口。C5 禁用 v1/S3 镜像；必须从本仓库构建 `esp32c5`。硬件配置 v2.1（v2mini） 是构建档案，不是电气探测。
+- 打开「更多 → Wi-Fi 固件升级…」可更新已迁移到双分区的 C5。首次安装及恢复见 [Wi-Fi OTA](../docs/OTA.md)。硬件配置 v2.1（v2mini） 是构建档案，不是电气探测。
 
 离线验收方法、C5 上板清单见 [v2 三端说明](../docs/V2_HOSTS.md)。以下旧版更新日志和实物记录仅属 v1/S3。
 

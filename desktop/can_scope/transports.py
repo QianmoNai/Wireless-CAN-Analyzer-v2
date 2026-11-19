@@ -143,7 +143,7 @@ class LanTransport:
         self._disconnect_notified = True
         self.disconnected(message)
 
-    async def connect(self, ip, fingerprint, token, port=PORT, *, identity=None):
+    async def open_authenticated(self, ip, fingerprint, token, port, identity, protocol):
         pin, key = secret(fingerprint), secret(token)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
@@ -159,8 +159,16 @@ class LanTransport:
             cert = self.writer.get_extra_info('ssl_object').getpeercert(binary_form=True)
             if not hmac.compare_digest(hashlib.sha256(cert).digest(), pin):
                 raise ValueError('设备证书不匹配，请通过蓝牙重新确认设备')
-            self.writer.write(b'CAN1' + key)
+            self.writer.write(protocol + key)
             await self.writer.drain()
+            return reader
+        except BaseException:
+            await self.close()
+            raise
+
+    async def connect(self, ip, fingerprint, token, port=PORT, *, identity=None):
+        reader = await self.open_authenticated(ip, fingerprint, token, port, identity, b'CAN1')
+        try:
             if await asyncio.wait_for(reader.readexactly(4), 5) != b'OK01':
                 raise ValueError('设备拒绝连接，请确认设备已切换到 Wi-Fi 模式')
             self.tasks = [asyncio.create_task(self.read(reader)), asyncio.create_task(self.heartbeat())]
