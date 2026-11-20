@@ -25,9 +25,7 @@ static inline bool settings_usb_bootstrap(const uint8_t p[20]) {
     return settings_command_valid(p) && (!p[2] || ((p[3]&SETTINGS_NETWORK)&&p[4]==4));
 }
 static inline void settings_apply(ui_model_t *ui,const uint8_t p[20]) {
-    if(p[3]&SETTINGS_NETWORK) {
-        ui->wifi=p[4]==1;ui->usb=p[4]==4;ui->dual_role=p[4]>=2&&p[4]<=3?p[4]-1:0;
-    }
+    if(p[3]&SETTINGS_NETWORK)ui_set_mode(ui,p[4]);
     if(p[3]&SETTINGS_DATA)ui->uart=p[5];
     if(p[3]&SETTINGS_BAUD)for(unsigned i=0;i<UI_UART_BAUD_COUNT;i++) {
         ui->uart_baud=i;if(ui_uart_baud(ui)==wire_u32(p+8))break;

@@ -59,6 +59,7 @@ void network_display(uint8_t *s,char ip[16],uint32_t *pin){
  struct in_addr addr={.s_addr=atomic_load(&station_ip)};if(addr.s_addr)inet_ntoa_r(addr,ip,16);
  if((int32_t)(atomic_load(&pairing_until)-millis())>0)*pin=atomic_load(&pairing);
 }
+unsigned network_get_mode(void){return atomic_load(&transport_mode);}
 bool network_wifi_mode(void){return atomic_load(&transport_mode)==1;}
 bool network_usb_mode(void){return atomic_load(&transport_mode)==4;}
 bool network_dual_mode(void){unsigned mode=atomic_load(&transport_mode);return mode>=DUAL_A&&mode<=DUAL_B;}

@@ -179,7 +179,7 @@ cd Wireless-CAN-Analyzer-v2
 | WS2812 / PWMb | **15 / 8** | RGB 状态 / 3 kHz 无源蜂鸣器 |
 | 原生 USB D− / D+ | **13 / 14** | 芯片固定，模块内部未展开 |
 
-引脚定义在 [`board_pins.h`](firmware/main/board_pins.h)，完整引脚表、旧版差异和电气条件见 [C5 说明](docs/ESP32_C5.md)。UART 固定 H1，保持原单流 v1 UART/type20 语义。K1 短按切模式、长按配对；K2 短按静音、长按超过 5 秒清 Wi-Fi/BLE 绑定。SW1/SW2 是硬件终端开关。
+引脚定义在 [`board_pins.h`](firmware/main/board_pins.h)，完整引脚表、旧版差异和电气条件见 [C5 说明](docs/ESP32_C5.md)。UART 固定 H1，保持原单流 v1 UART/type20 语义。长按 K1 约 1 秒后松开，每次依次切换 BLE → Wi-Fi → USB → 设备 A（绿）→ 设备 B（黄）→ BLE。长按 K2 约 1 秒切换 CAN/UART，同时长按两键约 1 秒切换静音。SW1/SW2 是硬件终端开关。
 
 当前 EDA 复查已确认 GPIO2/GPIO8 的具名网络与原理图一致；仓库网表为历史证据，不代表当前 EDA。PCB 有效信号布线和制造可行性仍须在投板/接线前单独核对。
 

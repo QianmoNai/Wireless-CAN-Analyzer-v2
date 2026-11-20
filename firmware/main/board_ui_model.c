@@ -49,11 +49,8 @@ void ui_model_key(ui_model_t *ui, unsigned key, ui_key_event_t event)
                 else ui->volume++;
                 ui->editing = false;
             } else if(ui->selected == 3) {
-                // Keep transport IDs and stored settings stable; only change menu order.
-                // BLE -> Wi-Fi -> USB -> dual A -> dual B -> BLE.
-                static const uint8_t next_mode[]={1,4,3,0,2};
-                unsigned mode=next_mode[ui_mode(ui)];
-                ui->wifi=mode==1;ui->usb=mode==4;ui->dual_role=mode>=2&&mode<=3?mode-1:0;ui->editing=false;
+                ui_cycle_mode(ui);
+                ui->editing=false;
             } else if(ui_setting_id(ui,ui->selected) == UI_SETTING_PAIR && ui->dual_role) { ui->link_menu=true;ui->editing=false; }
             else if(ui->selected == UI_SETTING_DATA) {
                 ui->uart = !ui->uart;ui->editing=false;

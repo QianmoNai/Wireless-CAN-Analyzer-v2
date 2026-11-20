@@ -115,7 +115,9 @@ static void status_task(void *arg) {
         if(settings_enabled)gpio_set_level(BOARD_LED_SETTINGS,settings_on);
         // Base color identifies the selected transport. Pairing, setup feedback,
         // Wi-Fi progress, and errors temporarily take precedence below.
-        unsigned mode_color=network_usb_mode()?2:network_wifi_mode()?6:0;
+        // Transport IDs 0..4: BLE blue, Wi-Fi purple, dual A green, dual B yellow, USB red.
+        static const uint8_t transport_colors[]={0,6,1,4,2};
+        unsigned mode_color=transport_colors[network_get_mode()];
         unsigned color=alarmed && now-alarm_at<1000?2:pairing?3:wifi_state==1?6:wifi_state==4?2:mode_color;
         if(overlay)color=feedback==BOARD_FEEDBACK_ERROR?2:feedback==BOARD_FEEDBACK_CLEAR?4:8;
         unsigned shown=color==3?(((now/250)&1)?4:5):color;

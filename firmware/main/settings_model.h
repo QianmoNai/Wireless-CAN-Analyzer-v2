@@ -12,6 +12,8 @@ typedef struct {
 void ui_model_init(ui_model_t *ui, uint32_t stored);
 uint32_t ui_model_settings(const ui_model_t *ui);
 static inline unsigned ui_mode(const ui_model_t *ui) { return ui->usb ? 4u : ui->dual_role ? ui->dual_role+1u : (unsigned)ui->wifi; }
+void ui_set_mode(ui_model_t *ui, unsigned mode);
+void ui_cycle_mode(ui_model_t *ui);
 static inline uint32_t ui_uart_baud(const ui_model_t *ui) {
     const uint32_t rates[]={9600,19200,38400,57600,115200,230400,460800,921600};
     return rates[ui->uart_baud<UI_UART_BAUD_COUNT?ui->uart_baud:UI_UART_BAUD_DEFAULT];

@@ -6,10 +6,10 @@
 static jmp_buf done;
 static uint32_t now,levels[16],directions[16],color;
 static unsigned starts,stops,rgb_writes,turn;
-static bool buzzer,timeout,uart,wifi,usb;
+static bool buzzer,timeout,uart;
+static unsigned mode;
 bool uart_bridge_selected(void){return uart;}
-bool network_usb_mode(void){return usb;}
-bool network_wifi_mode(void){return wifi;}
+unsigned network_get_mode(void){return mode;}
 static void (*task_fn)(void*);
 int64_t esp_timer_get_time(void){return (int64_t)now*1000;}
 esp_err_t gpio_set_level(gpio_num_t pin,uint32_t level){assert(pin==2||pin==5||pin==6||pin==7);levels[pin]=level;return ESP_OK;}
@@ -40,14 +40,14 @@ void vTaskDelay(unsigned ms){
  case 1:assert(!levels[2]&&!levels[5]&&levels[6]&&!levels[7]);now=59;break;
  case 2:assert(!levels[7]&&levels[6]);now=60;break;
  case 3:
-  assert(!levels[7]&&levels[6]);uart=false;usb=true;board_status_led_update(true,0,0,now);
+  assert(!levels[7]&&levels[6]);uart=false;mode=4;board_status_led_update(true,0,0,now);
   board_status_led_activity(BOARD_ACTIVITY_CAN1);board_status_led_activity(BOARD_ACTIVITY_UART);now=UINT32_MAX-20;break;
- case 4:assert(levels[2]&&levels[7]&&!levels[6]&&color==0x000c00);usb=false;wifi=true;now=29;break;
+ case 4:assert(levels[2]&&levels[7]&&!levels[6]&&color==0x000c00);mode=1;now=29;break;
  case 5:assert(levels[2]&&levels[7]&&!levels[6]&&color==0x000c06);board_status_led_alert();now=100;break;
  case 6:assert(buzzer&&starts==1&&color==0x000c00);board_status_led_alert();now=199;break;
  case 7:assert(buzzer&&starts==1);now=200;break;
  case 8:assert(!buzzer&&stops==1);now=1100;break;
- case 9:assert(color==0x000c06&&rgb_ready);wifi=false;board_status_led_update(false,0,0,now);now=1110;break;
+ case 9:assert(color==0x000c06&&rgb_ready);mode=0;board_status_led_update(false,0,0,now);now=1110;break;
  case 10:assert(color==8&&rgb_writes==6&&!buzzer);board_status_led_pairing(true);now=1250;break;
  case 11:assert(!levels[5]&&buzzer&&color==0x080c00);now=1500;break;
  case 12:assert(levels[5]&&!buzzer&&color==8);now=61110;break;
@@ -59,9 +59,11 @@ void vTaskDelay(unsigned ms){
  case 18:assert(levels[5]&&!buzzer&&color==0x080c00);now=63350;break;
  case 19:assert(!levels[5]&&!buzzer);board_status_led_network(0);board_status_led_sound(true);board_status_led_feedback(BOARD_FEEDBACK_CHANGED);now=65000;break;
  case 20:assert(levels[5]&&buzzer&&color==0x080008);now=65300;break;
- case 21:assert(!levels[5]&&!buzzer);timeout=true;now=66300;break;
- case 22:assert(!rgb_ready&&color==8);board_status_led_update(true,0,0,now);now=66400;break;
- case 23:assert(!rgb_ready&&color==8);longjmp(done,1);
+ case 21:assert(!levels[5]&&!buzzer);mode=2;now=66300;break;
+ case 22:assert(color==0x080000);mode=3;now=66400;break;
+ case 23:assert(color==0x080c00);mode=0;timeout=true;now=66500;break;
+ case 24:assert(!rgb_ready&&color==8);board_status_led_update(true,0,0,now);now=66600;break;
+ case 25:assert(!rgb_ready&&color==8);longjmp(done,1);
  }
 }
 int main(void){

@@ -4,6 +4,7 @@
 void network_init(void);
 // 0 BLE, 1 LAN Wi-Fi, 2 dual A, 3 dual B, 4 native USB.
 void network_set_mode(unsigned mode);
+unsigned network_get_mode(void);
 bool network_dual_mode(void);
 bool network_wifi_mode(void);
 bool network_usb_mode(void);

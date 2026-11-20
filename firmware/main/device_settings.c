@@ -76,10 +76,8 @@ bool device_settings_local(unsigned action) {
     ui_model_t ui;ui_model_init(&ui,current);
     if(action==DEVICE_LOCAL_MUTE)ui.sound=!ui.sound;
     else if(action==DEVICE_LOCAL_DATA)ui.uart=!ui.uart;
-    else {
-        unsigned mode=action==DEVICE_LOCAL_BLE?0:ui_mode(&ui)==0?1:ui_mode(&ui)==1?4:0;
-        ui.wifi=mode==1;ui.usb=mode==4;ui.dual_role=0;
-    }
+    else if(action==DEVICE_LOCAL_BLE)ui_set_mode(&ui,0);
+    else ui_cycle_mode(&ui);
     uint32_t next=ui_model_settings(&ui);
     bool ok=next==persisted || save(next);
     if(ok){current=persisted=next;dirty=false;save_failed=false;board_status_led_sound(ui.sound);}

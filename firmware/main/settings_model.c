@@ -1,5 +1,19 @@
 #include "settings_model.h"
 
+void ui_set_mode(ui_model_t *ui, unsigned mode)
+{
+    ui->wifi = mode == 1;
+    ui->usb = mode == 4;
+    ui->dual_role = mode == 2 || mode == 3 ? mode - 1 : 0;
+}
+
+void ui_cycle_mode(ui_model_t *ui)
+{
+    // Indexed by transport ID. Physical order: BLE, Wi-Fi, USB, dual A, dual B.
+    static const uint8_t next_mode[] = {1, 4, 3, 0, 2};
+    ui_set_mode(ui, next_mode[ui_mode(ui)]);
+}
+
 void ui_model_init(ui_model_t *ui, uint32_t stored)
 {
     *ui = (ui_model_t){.brightness = 60, .sound = true, .volume = UI_VOLUME_HIGH, .uart_baud = UI_UART_BAUD_DEFAULT};

@@ -69,9 +69,13 @@ int main(void){
     query(p);assert(settings_usb_bootstrap(p));command(p,1,4,0,0);assert(settings_usb_bootstrap(p));
     command(p,2,0,1,0);assert(!settings_usb_bootstrap(p));command(p,1,0,0,0);assert(!settings_usb_bootstrap(p));
     // Local actions preserve data/rate fields and only acknowledge durable state.
-    assert(device_settings_local(DEVICE_LOCAL_CYCLE));step();assert(live_mode==0);
-    assert(device_settings_local(DEVICE_LOCAL_CYCLE));step();assert(live_mode==1);
-    assert(device_settings_local(DEVICE_LOCAL_CYCLE));step();assert(live_mode==4);
+    const unsigned cycle[]={2,3,0,1,4,2}; // Start in USB after restart.
+    for(unsigned i=0;i<sizeof(cycle)/sizeof(cycle[0]);i++){
+        assert(device_settings_local(DEVICE_LOCAL_CYCLE));step();
+        ui_model_init(&ui,flash);
+        assert(live_mode==cycle[i]&&ui_mode(&ui)==cycle[i]);
+        assert(!live_uart&&live_baud==921600);
+    }
     assert(device_settings_local(DEVICE_LOCAL_BLE));step();assert(live_mode==0);
     assert(!live_uart&&live_baud==921600);
     device_settings_read(&ui);bool sound=ui.sound;
