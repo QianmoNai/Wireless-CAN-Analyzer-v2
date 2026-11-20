@@ -9,8 +9,6 @@
  const workspace=document.createElement('main');workspace.className='channel-workspace';
  app.append(workspace);
  for(const view of app.querySelectorAll('.view'))workspace.append(view);
- const remoteSettingsPanel=[...document.querySelectorAll('#view-settings > .panel')].find(panel=>panel.querySelector('h3')?.textContent.trim()==='远程设置');
- if(remoteSettingsPanel)remoteSettingsPanel.remove();
  const samplePanel=$('detailSampleHz').closest('.panel');samplePanel.classList.add('desktop-sample-panel');
  $('detailCanRate').parentElement.classList.add('desktop-can-rate');$('detailAppRate').parentElement.classList.add('desktop-app-rate');
  const detailLayout=document.createElement('style');
