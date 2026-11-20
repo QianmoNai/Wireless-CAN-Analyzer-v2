@@ -6,6 +6,7 @@
 
 // Wire protocol: fixed 20-byte little-endian packets, see PROTOCOL.md.
 typedef struct { uint8_t bytes[20]; } bridge_packet_t;
+enum { CAN_PORT_RX_LOAD_EVENT = 0x22 };
 void ble_bridge_init(QueueHandle_t commands, QueueHandle_t query_commands);
 int ble_bridge_command(const uint8_t bytes[20]);
 int ble_bridge_settings_command(const uint8_t bytes[20],bridge_packet_t *reply);

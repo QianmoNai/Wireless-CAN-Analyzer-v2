@@ -95,6 +95,22 @@ int main(void)
     assert(can_load_snapshot(&load, &p, (int64_t)UINT32_MAX + 1000001));
     assert(percentage(&p) == 0 && wire_u32(p.bytes + 4) == 0);
 
+    can_port_rx_load_t ports[2] = {0};
+    can_port_rx_reset(&ports[0], 1000000, 0);
+    can_port_rx_reset(&ports[1], 500000, 0);
+    for (unsigned i=0; i<1000; ++i) {
+        can_port_rx_record(&ports[0], false, false, false, 8);
+        can_port_rx_record(&ports[1], false, true, true, 8);
+    }
+    assert(can_port_rx_snapshot(&ports[0], 1, &p, 1000000));
+    assert(p.bytes[1]==CAN_PORT_RX_LOAD_EVENT && p.bytes[2]==1 && !p.bytes[3]);
+    assert(wire_u32(p.bytes+4)==111000 && wire_u32(p.bytes+8)==1110);
+    assert(can_port_rx_snapshot(&ports[1], 2, &p, 1000000));
+    assert(p.bytes[2]==2 && wire_u32(p.bytes+16)==500000 && wire_u32(p.bytes+8)==1340);
+    can_port_rx_record(&ports[1], true, false, false, 12);
+    assert(can_port_rx_snapshot(&ports[1], 2, &p, 2000000) && p.bytes[3]==1 && !wire_u32(p.bytes+8));
+    assert(can_port_rx_snapshot(&ports[1], 2, &p, 3000000) && !p.bytes[3] && !wire_u32(p.bytes+8));
+
     // Concurrent ISR-style producers retain every increment; failures stay out.
     pthread_t threads[6];
     can_load_reset(&load, 1000000, 0);

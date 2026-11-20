@@ -5,6 +5,7 @@ import sys
 import shutil
 import tarfile
 import hashlib
+import os
 from can_scope import __version__
 
 ROOT = Path(__file__).resolve().parent
@@ -12,11 +13,19 @@ subprocess.run([
     sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--windowed',
     '--name', 'CAN-Scope', '--distpath', str(ROOT/'dist'), '--workpath', str(ROOT/'build'),
     '--specpath', str(ROOT/'build'), '--paths', str(ROOT),
-    '--add-data', str(ROOT.parent/'android/app/src/main/assets') + ':assets',
-    '--add-data', str(ROOT/'can_scope/desktop.js') + ':can_scope',
+    '--add-data', str(ROOT.parent/'android/app/src/main/assets') + os.pathsep + 'assets',
+    '--add-data', str(ROOT/'can_scope/desktop.js') + os.pathsep + 'can_scope',
+    '--runtime-hook', str(ROOT/'pyi_rth_can_scope.py'),
     '--collect-submodules', 'bleak', '--collect-submodules', 'serial', str(ROOT/'main.py'),
 ], check=True, cwd=ROOT)
 output = ROOT/'dist/CAN-Scope'
+# PyInstaller may pick up an unrelated ICU pair from the build machine's PATH
+# (for example, a Poppler runtime). Qt's Windows build uses the OS ICU pair, so
+# shipping that unrelated pair causes Qt6Core.dll to fail during import.
+for name in ('icuuc.dll', 'icudt78.dll'):
+    candidate = output/'_internal'/name
+    if candidate.exists():
+        candidate.unlink()
 if sys.platform == 'linux':
     (output/'CAN-Scope').chmod(0o755)
     for helper in output.rglob('QtWebEngineProcess'):

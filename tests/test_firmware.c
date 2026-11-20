@@ -281,14 +281,15 @@ int main(void){
  }
  // RX estimates are counted at the ISR even when its software queue is full.
  rx_queue=xQueueCreate(1,sizeof(rx_message_t));can_load_reset(&bus_load,1000000,0);
+ for(unsigned i=0;i<CAN_NODE_COUNT;i++)can_port_rx_reset(&port_rx_load[i],1000000,0);
  atomic_store(&rx_count,0);atomic_store(&rx_dropped,0);
- receive_header=(twai_frame_header_t){.id=0x201,.dlc=8};receive_ready=true;on_rx(NULL,NULL,NULL);
- receive_header.ide=true;receive_ready=true;on_rx(NULL,NULL,NULL);
- receive_header.ide=false;receive_header.rtr=true;receive_ready=true;on_rx(NULL,NULL,NULL);
+ receive_header=(twai_frame_header_t){.id=0x201,.dlc=8};receive_ready=true;on_rx(NULL,NULL,(void *)(uintptr_t)1);
+ receive_header.ide=true;receive_ready=true;on_rx(NULL,NULL,(void *)(uintptr_t)CAN_NODE_COUNT);
+ receive_header.ide=false;receive_header.rtr=true;receive_ready=true;on_rx(NULL,NULL,(void *)(uintptr_t)CAN_NODE_COUNT);
  assert(atomic_load(&rx_count)==3&&atomic_load(&rx_dropped)==2);
- on_rx(NULL,NULL,NULL);assert(atomic_load(&rx_count)==3); // Unread/failed RX is excluded.
+ on_rx(NULL,NULL,(void *)(uintptr_t)CAN_NODE_COUNT);assert(atomic_load(&rx_count)==3); // Unread/failed RX is excluded.
 #if CONFIG_IDF_TARGET_ESP32C5
- receive_header.fdf=true;receive_ready=true;on_rx(NULL,NULL,NULL);
+ receive_header.fdf=true;receive_ready=true;on_rx(NULL,NULL,(void *)(uintptr_t)CAN_NODE_COUNT);
  assert(atomic_load(&rx_count)==4&&atomic_load(&rx_dropped)==3); // FD is retained for v2 fragmentation.
  receive_header.fdf=false;
 #endif
@@ -300,6 +301,15 @@ int main(void){
         289
 #endif
         &&wire_u32(load_packet.bytes+8)==0);
+
+ assert(can_port_rx_snapshot(&port_rx_load[0],1,&load_packet,1000000));
+#if CONFIG_IDF_TARGET_ESP32C5
+ assert(wire_u32(load_packet.bytes+4)==111 && load_packet.bytes[3]==0);
+ assert(can_port_rx_snapshot(&port_rx_load[1],2,&load_packet,1000000));
+ assert(wire_u32(load_packet.bytes+4)==178 && load_packet.bytes[3]==1);
+#else
+ assert(wire_u32(load_packet.bytes+4)==289 && load_packet.bytes[3]==0);
+#endif
  // Successful completion consumes an in-flight estimate once; failure consumes it without counting.
  can_load_reset(&bus_load,1000000,1000000);xQueueReset(tx_done_queue=xQueueCreate(1,sizeof(tx_result_t)));
  atomic_store(&inflight_frame_bits,131);twai_tx_done_event_data_t completion={.is_tx_success=true};

@@ -67,6 +67,7 @@ void can_monitor_drop_counters(uint32_t counters[3])
     counters[2] = dual_link_dropped();
 }
 static can_load_t bus_load;
+static can_port_rx_load_t port_rx_load[CAN_NODE_COUNT];
 static unsigned can_fd_len(uint16_t dlc){return dlc<=8?dlc:dlc<=12?(dlc-8)*4+8:dlc==13?32:dlc==14?48:64;}
 static _Atomic uint32_t inflight_frame_bits;
 static uint32_t tx_count, tx_failed, tx_arbitration;
@@ -108,6 +109,9 @@ static bool on_rx(twai_node_handle_t node, const twai_rx_done_event_data_t *even
     frame.buffer_len = sizeof(message.data);
     if (twai_node_receive_from_isr(node, &frame) == ESP_OK) {
         board_status_led_activity((unsigned)(uintptr_t)ctx-1);
+        unsigned port = (unsigned)(uintptr_t)ctx;
+        if (port && port <= CAN_NODE_COUNT)
+            can_port_rx_record(&port_rx_load[port-1], frame.header.fdf, frame.header.ide, frame.header.rtr, frame.header.dlc);
         if(uart_bridge_selected())return false;
         atomic_fetch_add(&rx_count, 1);
         can_load_rx(&bus_load, frame.header.ide, frame.header.rtr, frame.header.dlc);
@@ -285,7 +289,10 @@ void app_main(void)
     twai_event_callbacks_t callbacks = {.on_rx_done = on_rx, .on_tx_done = on_tx, .on_error = on_error};
     for(unsigned i=0;i<CAN_NODE_COUNT;i++)ESP_ERROR_CHECK(twai_node_register_event_callbacks(nodes[i], &callbacks, (void *)(uintptr_t)(i+1)));
     ESP_ERROR_CHECK(xTaskCreate(rx_task, "can_rx", 4096, NULL, 5, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
-    can_load_reset(&bus_load, CAN_BITRATE, esp_timer_get_time());
+    int64_t load_start = esp_timer_get_time();
+    can_load_reset(&bus_load, CAN_BITRATE, load_start);
+    for (unsigned i=0; i<CAN_NODE_COUNT; ++i)
+        can_port_rx_reset(&port_rx_load[i], CAN_BITRATE, load_start);
     for(unsigned i=0;i<CAN_NODE_COUNT;i++)ESP_ERROR_CHECK(twai_node_enable(nodes[i]));
 #if CONFIG_CAN_LOCAL_PANEL
     board_ui_start();
@@ -425,10 +432,13 @@ void app_main(void)
                     uint32_t requested = wire_u32(command.bytes + 4);
                     demo = false;
                     unsigned requested_channel = ((command.bytes[2] >> 5) & 1u);
-                    esp_err_t err = recovering ? ESP_ERR_INVALID_STATE : set_bitrate(nodes[requested_channel < CAN_NODE_COUNT ? requested_channel : 0], requested);
+                    unsigned port_index = requested_channel < CAN_NODE_COUNT ? requested_channel : 0;
+                    esp_err_t err = recovering ? ESP_ERR_INVALID_STATE : set_bitrate(nodes[port_index], requested);
                     if (err == ESP_OK) {
                         bitrate = requested;
-                        can_load_reset(&bus_load, bitrate, esp_timer_get_time());
+                        int64_t changed = esp_timer_get_time();
+                        can_port_rx_reset(&port_rx_load[port_index], bitrate, changed);
+                        can_load_reset(&bus_load, bitrate, changed);
                         can_rates_reset(&rates,atomic_load(&rx_count),tx_count,bitrate,esp_timer_get_time());
                     }
                     publish_config(bitrate, err == ESP_OK ? 0 : 1, wire_u32(command.bytes + 16));
@@ -522,6 +532,10 @@ void app_main(void)
         int64_t report_now=esp_timer_get_time();
         bridge_packet_t load_packet;
         if (can_load_snapshot(&bus_load, &load_packet, report_now)) publish_local_and_ble(&load_packet);
+        for (unsigned i=0; i<CAN_NODE_COUNT; ++i) {
+            if (can_port_rx_snapshot(&port_rx_load[i], i+1, &load_packet, report_now))
+                publish_local_and_ble(&load_packet);
+        }
         bridge_packet_t rate_packet;
         if(can_rates_snapshot(&rates,&rate_packet,atomic_load(&rx_count),tx_count,report_now))publish_local_and_ble(&rate_packet);
         if(report_now-last_poll_report>=1000000){poll_report(&polls,report_now-last_poll_report);last_poll_report=report_now;}

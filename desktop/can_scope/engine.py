@@ -342,7 +342,7 @@ class Channel:
                 raise ValueError('待确认发送过多，请等待结果')
             token = self.next_token()
             p = can_command(**args[0], token=token)
-            self.pending_tx[token] = time.monotonic()
+            self.pending_tx[token] = (time.monotonic(), args[0].get('channel', 1))
             self.emit('manualResult', dict(token=token, status='等待 CAN 发送结果'))
             try:
                 if isinstance(p, (list, tuple)):
@@ -586,10 +586,14 @@ class Channel:
                     self.query_metrics.pop(key, None)
                     self.emit('queryState', dict(key=key, enabled=False,
                         message=polling_message(p[2], p[3], u32(p, 8), u32(p, 12))))
+        # Classic TX completions in firmware 2.0.5 can omit the channel on
+        # success or overlap it with the stuffing error bit on failure.
+        tx_channel = None
         if kind in (2, 3) and u32(p, 16) in self.pending_tx:
-            self.pending_tx.pop(u32(p, 16))
+            _, tx_channel = self.pending_tx.pop(u32(p, 16))
+            arbitration = (p[2] & 0xfc) in (0x80, 0xa0)
             status = ('CAN 发送成功（已收到 ACK）' if kind == 2 else
-                      'CAN 仲裁丢失；本次未发送成功，未自动重发' if p[2] & 0x80 and not p[2] & 0x7c else
+                      'CAN 仲裁丢失；本次未发送成功，未自动重发' if arbitration else
                       'CAN 发送失败，错误标志 0x%02X'%p[2])
             self.emit('manualResult', dict(token=u32(p, 16), status=status))
         if kind == 18 and p[2]:
@@ -622,7 +626,7 @@ class Channel:
         queue = self.packets if kind in (1, 2, 3, 11, 19) else self.controls
         if len(queue) == queue.maxlen:
             self.dropped += 1
-        queue.append((bytes(p), time.monotonic()))
+        queue.append((bytes(p), time.monotonic(), tx_channel))
 
     def deliver_batch(self, lane, raw, samples=None, progress=None):
         self.delivery_token += 1
@@ -646,7 +650,7 @@ class Channel:
         if not self.control_pending and (self.controls or self.uart_progress):
             raw = []
             while self.controls and time.monotonic() < deadline:
-                p, arrived = self.controls.popleft()
+                p, arrived, _ = self.controls.popleft()
                 raw.append(dict(hex=p.hex(), age=max(0, int((now-arrived)*1000))))
             progress, self.uart_progress = self.uart_progress, None
             control_bytes = len(raw)*20
@@ -656,7 +660,7 @@ class Channel:
         raw, samples, run = [], [], None
         used = control_bytes
         while self.packets and used + 20 <= RX_BATCH_BYTES and time.monotonic() < deadline:
-            p, arrived = self.packets.popleft()
+            p, arrived, tx_channel = self.packets.popleft()
             used += 20
             age = max(0, int((now-arrived)*1000))
             if p[1] == 19 and 1 <= p[2] <= 12 and not p[3]:
@@ -670,6 +674,8 @@ class Channel:
             else:
                 run = None
                 item = dict(hex=p.hex(), age=age)
+                if tx_channel is not None:
+                    item['txChannel'] = tx_channel
                 (samples if p[1] == 11 else raw).append(item)
         for item in raw:
             if 'uart' in item:item['uart'] = item['uart'].hex()
@@ -686,7 +692,7 @@ class Channel:
             await asyncio.sleep(.5)
             if self.ready and self.polls and not self.busy and self.commands.empty():
                 self.enqueue('renew', [])
-            for token, sent in list(self.pending_tx.items()):
+            for token, (sent, _) in list(self.pending_tx.items()):
                 if time.monotonic()-sent >= 3:
                     self.pending_tx.pop(token, None)
                     self.emit('manualResult', dict(token=token, status='等待超时；发送结果未知，不自动重发'))

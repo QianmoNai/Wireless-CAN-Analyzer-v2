@@ -1,8 +1,9 @@
+import os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 with sync_playwright() as p:
- b=p.chromium.launch(headless=True,args=['--no-sandbox'])
+ b=p.chromium.launch(executable_path=os.getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE'),headless=True,args=['--no-sandbox'])
  page=b.new_page(viewport={'width':412,'height':915})
  page.add_init_script('window.sent=[];window.CanAndroid={send(h){sent.push(h)}}')
  errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
@@ -34,6 +35,22 @@ with sync_playwright() as p:
  }""")
  assert 990<float(page.locator('#rxCount').inner_text().replace(',',''))<1010
  assert 490<float(page.locator('#txCount').inner_text().replace(',',''))<510
+ # Hardware RX windows render without raw frames. Different bitrates, FD,
+ # malformed windows and independent expiry must not mix the two ports.
+ loads=page.evaluate("""() => {
+  resetChannelLoads();connected=true;
+  const sample=(ch,pct,rate,fd=0,age=0)=>{
+   const a=new Uint8Array(20);a.set([1,0x22,ch,fd]);put32(a,8,pct);put32(a,12,1000000);put32(a,16,rate);
+   processPacket(hexOf(a),age);
+  };
+  const values=()=>[1,2].map(n=>$('channelLoad'+n).textContent);
+  sample(1,1110,1000000);sample(2,2280,500000);
+  sample(2,99999,1000000);const first=values();
+  const rate=$('channelLoadRate2').textContent;
+  sample(1,0,1000000,0,5000);sample(2,0,500000,1);const stale=values();
+  resetMonitorMetrics();return [first,rate,stale,values()];
+ }""")
+ assert loads==[['≈ 11.10%','≈ 22.80%'],'500 kbit/s',['—','含 FD 帧'],['—','—']],loads
  # Device load is accepted with no raw frames, no type-4 status and no config.
  # 100 RX frames and 10 successful query TX frames occupy 12210 estimated bits.
  page.evaluate("""() => {
@@ -182,6 +199,20 @@ with sync_playwright() as p:
  assert page.locator('.frame').count()==1
  page.evaluate("$('txLimit').value=0;applyHistoryLimits()")
  assert page.locator('.frame').count()==0
+ # Classic channel is zero-based on the wire. Paused snapshots and ID filters
+ # must still separate identical IDs from the two physical buses.
+ page.evaluate("""() => {
+ clearFrames();$('filter').value='201';$('rxLimit').value=30;$('txLimit').value=30;applyHistoryLimits();
+ for(const flags of [0,32])processPacket(hexOf(Uint8Array.from([1,1,flags,0,1,2,...Array(14).fill(0)])));
+ for(const flags of [0x80,0xa0])processPacket(hexOf(Uint8Array.from([1,3,flags,0,1,2,...Array(14).fill(0)])));
+ renderFrames();togglePause();
+ }""")
+ assert page.evaluate('frames.length')==2
+ for channel in (1,2):
+  page.locator('#frameChannel').select_option(str(channel))
+  assert page.locator('.frame-info').all_text_contents()==[f'CH{channel} · STD · 0B']
+ page.locator('#frameChannel').select_option('0')
+ page.evaluate("togglePause()")
  # Statistic cards select a direction; the failure card replaces payload rows with reasons.
  page.evaluate("""() => {
  clearFrames();$('filter').value='';$('rxLimit').value=30;$('txLimit').value=30;applyHistoryLimits();

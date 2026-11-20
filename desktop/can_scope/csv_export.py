@@ -22,7 +22,7 @@ def rows(payload):
                 raise ValueError('CAN 导出字段无效：'+name)
             return number
         kind = integer('kind', 1, 0x1e)
-        channel = integer('channel', 1, 2, 1)
+        channel = '' if kind == 3 and 'channel' in frame and frame['channel'] is None else integer('channel', 1, 2, 1)
         fd = frame.get('fd', False); brs = frame.get('brs', False); esi = frame.get('esi', False)
         if type(fd) is not bool or type(brs) is not bool or type(esi) is not bool:
             raise ValueError('CAN FD 标志无效')

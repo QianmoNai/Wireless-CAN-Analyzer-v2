@@ -69,3 +69,35 @@ bool can_load_snapshot(can_load_t *load, bridge_packet_t *packet, int64_t now_us
     wire_put_u32(packet->bytes + 16, load->bitrate);
     return true;
 }
+
+void can_port_rx_reset(can_port_rx_load_t *load, uint32_t bitrate, int64_t now_us)
+{
+    can_load_reset(&load->window, bitrate, now_us);
+    load->previous_fd = atomic_load_explicit(&load->fd_frames, memory_order_relaxed);
+}
+
+void can_port_rx_record(can_port_rx_load_t *load, bool fd, bool extended, bool remote, unsigned dlc)
+{
+    if (fd)
+        atomic_fetch_add_explicit(&load->fd_frames, 1, memory_order_relaxed);
+    else
+        can_load_rx(&load->window, extended, remote, dlc);
+}
+
+bool can_port_rx_snapshot(can_port_rx_load_t *load, unsigned port, bridge_packet_t *packet, int64_t now_us)
+{
+    int64_t start = load->window.started_us;
+    if (!can_load_snapshot(&load->window, packet, now_us)) {
+        if (start != load->window.started_us)
+            load->previous_fd = atomic_load_explicit(&load->fd_frames, memory_order_relaxed);
+        return false;
+    }
+    uint32_t fd = atomic_load_explicit(&load->fd_frames, memory_order_relaxed);
+    unsigned hundredths = packet->bytes[2] | ((unsigned)packet->bytes[3] << 8);
+    packet->bytes[1] = CAN_PORT_RX_LOAD_EVENT;
+    packet->bytes[2] = port;
+    packet->bytes[3] = fd != load->previous_fd;
+    wire_put_u32(packet->bytes + 8, packet->bytes[3] ? 0 : hundredths);
+    load->previous_fd = fd;
+    return true;
+}

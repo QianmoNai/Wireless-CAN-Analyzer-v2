@@ -144,6 +144,17 @@ input::placeholder, textarea::placeholder { color: #72727c; }
 .direction.fail { background: #fff0ef; }
 .byte, body .uart-wave-value { background: var(--fill); color: var(--ink); }
 .load-track { background: #e6e6ed; }
+.channel-load-row {
+  display: grid; grid-template-columns: auto minmax(24px, 1fr) 6em 5.5em;
+  align-items: center; gap: 10px; margin: 10px 0; font-size: 14px;
+}
+.channel-load-row > span { font-weight: 650; }
+.channel-load-row strong { text-align: right; font-variant-numeric: tabular-nums; }
+.channel-load-row .channel-load-rate { text-align: right; font-weight: 400; }
+.channel-load-row .load-track { margin: 0; }
+.channel-load-fill { height: 100%; width: 0; background: var(--blue); }
+#channelLoadBar2 { background: var(--green); }
+
 .frame.failure-frame { border-left: 3px solid var(--red); }
 .detail-chart-canvas { background: var(--fill); }
 .detail-plot path.trace, .detail-chart-canvas path.trace { stroke: #006ed9; }

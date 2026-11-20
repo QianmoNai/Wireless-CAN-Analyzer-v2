@@ -56,9 +56,9 @@ static portMUX_TYPE home_lock=portMUX_INITIALIZER_UNLOCKED;
 static bool home_redundant(const bridge_packet_t *p){
  uint8_t mode=home_status.mode,type=p->bytes[1];
  if(type==UART_RX_EVENT)return !uart_bridge_selected();
- if(uart_bridge_selected()&&(type==1||type==11||type==12||type==13||type==14||type==16))return true;
+ if(uart_bridge_selected()&&(type==1||type==11||type==12||type==13||type==CAN_PORT_RX_LOAD_EVENT||type==14||type==16))return true;
  if(type==16)return mode!=1||wire_u32(p->bytes+16)!=home_status.revision;
- if(type==13||type==14||type==15)return mode!=0;
+ if(type==CAN_PORT_RX_LOAD_EVENT||type==13||type==14||type==15)return mode!=0;
  if(type==12)return mode!=2||!home_status.sample_hz||wire_u32(p->bytes+16)!=home_status.revision;
  if(type==11)return mode!=2||wire_u32(p->bytes+4)!=home_status.revision;
  if(!mode)return false;

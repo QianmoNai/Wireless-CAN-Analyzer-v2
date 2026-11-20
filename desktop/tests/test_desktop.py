@@ -165,6 +165,18 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await c.disconnect()
         self.assertTrue(any('未知' in d.get('status','') for _,d in self.events))
 
+    async def test_manual_classic_channel_follows_request_token(self):
+        c = self.channel
+        for channel in (1, 2):
+            await c.handle('manual', [dict(identifier=0x123, data=[], channel=channel)])
+        second = c.token
+        first = next(token for token in c.pending_tx if token != second)
+        c.receive(packet(3, a=0xa0, token=second))
+        self.assertIn('仲裁丢失', self.events[-1][1]['status'])
+        c.receive(packet(2, a=0x20, token=first))
+        c.flush_once()
+        self.assertEqual([row['txChannel'] for row in self.events[-1][1]['items']], [2, 1])
+
     async def test_query_confirm_and_disconnect(self):
         c = self.channel
         await c.handle('setPolling',[self.key,1,True,700])

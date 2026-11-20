@@ -32,6 +32,7 @@ class CsvExportTests(unittest.TestCase):
         result = rows(json.dumps([remote, failed]))
         self.assertEqual(result[0][:9], [2, 1, '0x7ff', 0, 1, 0, 0, 0, 8])
         self.assertEqual(result[1][:9], [3, 1, '0x0', 0, 0, 0, 0, 0, 0])
+        self.assertEqual(rows(json.dumps([dict(failed, channel=None)]))[0][1], '')
         self.assertEqual(rows('[]'), [])
 
     def test_oversize_and_malformed_histories_fail(self):

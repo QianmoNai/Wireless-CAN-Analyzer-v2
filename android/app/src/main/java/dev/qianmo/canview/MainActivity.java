@@ -1107,10 +1107,10 @@ public class MainActivity extends Activity {
                 if(selected==this&&!detailKey.isEmpty()&&telemetry.accept(b.getInt(16)))emit("motorRates",obj("key",detailKey,"received",b.getInt(4),"sampled",b.getInt(8),"elapsed",b.getInt(12),"age",age));
                 return;
             }}
-            if(data[1]==13||data[1]==14){
+            if(data[1]==13||data[1]==14||data[1]==0x22){
                 // Device-wide load is independent of the lossy raw-frame queue.
                 // Only a confirmed full-telemetry channel may display this window.
-                if(selected==this&&detailKey.isEmpty()&&busLoadActive)emit(data[1]==13?"busLoad":"busRates",obj("hex",value,"age",age));
+                if(selected==this&&detailKey.isEmpty()&&busLoadActive)emit(data[1]==14?"busRates":"busLoad",obj("hex",value,"age",age));
                 return;
             }
             if(data[1]==7&&data[2]!=2&&(data[3]&255)>0&&(data[3]&255)<=16){

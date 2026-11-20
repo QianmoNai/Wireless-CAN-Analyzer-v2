@@ -58,20 +58,25 @@ function renderDropCounts(){
  updateHistoryNote()
 }
 function updateAppDrops(value){const next=value||0;if(next===appDrops)return;appDrops=next;renderDropCounts()}
-function nativePacket(item,deliveryAge){if(item&&item.uart!==undefined&&window.uartBatch)uartBatch(item);else if(typeof item==='string')processPacket(item);else processPacket(item.hex,(item.age||0)+deliveryAge)}
-function processPacket(hex,age=0){
+function nativePacket(item,deliveryAge){if(item&&item.uart!==undefined&&window.uartBatch)uartBatch(item);else if(typeof item==='string')processPacket(item);else processPacket(item.hex,(item.age||0)+deliveryAge,item.txChannel)}
+function processPacket(hex,age=0,txChannel){
  const a=parsePacket(hex);if(!a)return;const kind=a[1];if(window.uartPacket&&uartPacket(a))return;if(window.devicePacket)devicePacket(a);if(window.watchedPacket)watchedPacket(a,age);
  if(kind===4){gotStatus=true;lastStatus=Date.now()-Math.max(0,age);cleanFailureCount=u32(a,12);renderFailureCount();firmwareDrops=u32(a,16);$('busStatus').textContent=['正常 · Error active','错误警告 · Error warning','错误被动 · Error passive','总线离线 · 正在恢复'][a[2]]||'未知状态';renderDropCounts();return}
+ if(kind===0x22){receiveChannelLoad(a,age);return}
  if(kind===13){receiveDeviceLoad(a,age);return}
  if(kind===14){receiveDeviceRates(a,age);return}
- if(kind===3&&(a[2]&0x80)&&!(a[2]&0x7c))return; // pure arbitration is diagnostic only
+ if(kind===3&&[0x80,0xa0].includes(a[2]&0xfc))return; // pure arbitration is diagnostic only
  if(kind===0x1d){
   const key=[u32(a,16),u32(a,4),a[11],a[2]&0x7f].join(':'),entry=fdFragments.get(key)||{parts:[],count:a[9],length:a[10],flags:a[2],id:u32(a,4),dlc:a[3],channel:a[11],receivedAt:Date.now()-Math.max(0,age)};
   entry.parts[a[8]]=Array.from(a.slice(12,16));fdFragments.set(key,entry);if(entry.parts.filter(Boolean).length<entry.count)return;
   const data=entry.parts.flat().slice(0,entry.length);fdFragments.delete(key);const tx=(a[2]&0x80)!==0,failed=(a[2]&0x40)!==0;const frame={kind:failed?3:tx?2:1,id:entry.id,flags:entry.flags,ext:!!(entry.flags&1),rtr:!!(entry.flags&2),fd:true,brs:!!(entry.flags&8),esi:!!(entry.flags&16),channel:entry.channel,dlc:entry.dlc,data,receivedAt:entry.receivedAt,seq:u32(a,16)};if(frame.kind===1)bucketRx++;else bucketTx++;frameHistory.push(frame);dirty=true;return;
  }
  if(![1,2,3].includes(kind)||a[3]>8)return;if(kind===1)bucketRx++;if(kind===2)bucketTx++;
- frameHistory.push({kind,id:u32(a,4),flags:a[2],ext:!!(a[2]&1),rtr:!!(a[2]&2),fd:false,channel:((a[2]>>5)&3)||1,dlc:a[3],data:Array.from(a.slice(8,8+((a[2]&2)?0:a[3]))),receivedAt:Date.now()-Math.max(0,age),seq:u32(a,16)});dirty=true;
+ // Bit 5 selects CAN2 on classic frames but also encodes stuffing on a TX failure.
+ const wireChannel=1+((a[2]>>5)&1);
+ let channel=txChannel??wireChannel;
+ if(kind===3&&txChannel===undefined&&wireChannel===2)channel=null;
+ frameHistory.push({kind,id:u32(a,4),flags:a[2],ext:!!(a[2]&1),rtr:!!(a[2]&2),fd:false,channel,dlc:a[3],data:Array.from(a.slice(8,8+((a[2]&2)?0:a[3]))),receivedAt:Date.now()-Math.max(0,age),seq:u32(a,16)});dirty=true;
 }
 window.onNative=function(type,d){
  const deliveryAge=Number.isFinite(d.sentAt)?Math.max(0,Date.now()-d.sentAt):0;if(Number.isFinite(d.age))d={...d,age:d.age+deliveryAge};
@@ -99,7 +104,13 @@ function updateFrameViewState(){
 function failureReasons(frame){
  if(frame.kind!==3)return [];
  const bits=frame.flags||0,reasons=[];
- for(const [bit,label] of [[4,'未收到应答（ACK）'],[8,'位错误'],[16,'格式错误'],[32,'位填充错误'],[64,'驱动拒绝发送']])if(bits&bit)reasons.push(label);
+ for(const [bit,label] of [[4,'未收到应答（ACK）'],[8,'位错误'],[16,'格式错误'],[32,'位填充错误'],[64,'驱动拒绝发送']]){
+  if(!(bits&bit))continue;
+  if(bit===32&&!frame.fd&&frame.channel===2){
+   if((bits&0x7c)===32)reasons.push('固件未区分 CAN2 通道标志与位填充错误');
+  }else if(bit===32&&frame.channel===null)reasons.push('CAN2 通道标志或位填充错误');
+  else reasons.push(label);
+ }
  return reasons.length?reasons:['设备未提供具体原因'];
 }
 // Reuse row and byte nodes; replacing hundreds of text/layout nodes every
@@ -115,7 +126,7 @@ function updateFrameRow(row,frame,raw=false){
  p.reason.hidden=frame.kind!==3;if(frame.kind===3)setFrameText(p.reason,failureReasons(frame).join(' · '));
  p.direction.className='direction '+(frame.kind===2?'tx':frame.kind===3?'fail':'');setFrameText(p.direction,frame.kind===1?'↙ RX':frame.kind===2?'↗ TX':'! FAIL');
  setFrameText(p.id,'0x'+frame.id.toString(16).toUpperCase().padStart(frame.ext?8:3,'0'));
- setFrameText(p.info,'CH'+(frame.channel||1)+' · '+(frame.ext?'EXT':'STD')+' · '+(frame.fd?'FD'+(frame.brs?' BRS':'')+(frame.esi?' ESI':''):'')+(frame.rtr?'RTR · ':'')+(frame.dlc||0)+'B');
+ setFrameText(p.info,(frame.channel===null?'通道未知':'CH'+(frame.channel||1))+' · '+(frame.ext?'EXT':'STD')+' · '+(frame.fd?'FD'+(frame.brs?' BRS':'')+(frame.esi?' ESI':''):'')+(frame.rtr?'RTR · ':'')+(frame.dlc||0)+'B');
  setFrameText(p.time,frame.time||(frame.receivedAt?frameTimeFormatter.format(frame.receivedAt):''));
  p.raw.hidden=!raw;
  if(raw&&p.bytes.parentNode!==p.raw)p.raw.append(p.bytes);
@@ -139,14 +150,15 @@ function renderFrames(){
  else if(frozenFrameHistory!==null)frozenFrameHistory=boundedFrameHistory(frozenFrameHistory);
  const history=paused?(frozenFrameHistory||[]):displayedFrameHistory;
  const query=$('filter').value.trim().replace(/^0x/i,'').toUpperCase(),kind={rx:1,tx:2,fail:3}[frameFilter];
+ const channel=Number($('frameChannel').value);
  let count=history.length,visible;
- if(!kind&&!query)visible=history.slice(0,80);
- else{count=0;visible=[];for(const frame of history)if((!kind||frame.kind===kind)&&(!query||frame.id.toString(16).toUpperCase().includes(query))){count++;if(visible.length<80)visible.push(frame)}}
+ if(!kind&&!query&&!channel)visible=history.slice(0,80);
+ else{count=0;visible=[];for(const frame of history)if((!channel||(frame.channel===undefined?1:frame.channel)===channel)&&(!kind||frame.kind===kind)&&(!query||frame.id.toString(16).toUpperCase().includes(query))){count++;if(visible.length<80)visible.push(frame)}}
  $('frameCount').textContent=count+' 条';
  const root=$('frames');
  if(!count){
   const empty=document.createElement('div');empty.className='empty';
-  empty.textContent=query?'没有匹配此 CAN ID 的'+(frameFilter==='fail'?'失败事件。':'报文。'):frameFilter==='fail'?'暂无保留的失败事件。设备累计次数可能与此列表不同。':paused?'暂停快照中暂无'+(frameFilter==='rx'?'RX':frameFilter==='tx'?'成功 TX':'CAN')+'报文。':!connected?'连接 ESP32 后，CAN 帧会显示在这里。':frameFilter==='rx'?'等待接收 RX 报文…':frameFilter==='tx'?'等待成功发送的 TX 报文…':'等待 CAN 数据；请检查对端是否正在发送。';
+  empty.textContent=channel?'当前筛选条件下没有 CAN'+channel+' 报文。':query?'没有匹配此 CAN ID 的'+(frameFilter==='fail'?'失败事件。':'报文。'):frameFilter==='fail'?'暂无保留的失败事件。设备累计次数可能与此列表不同。':paused?'暂停快照中暂无'+(frameFilter==='rx'?'RX':frameFilter==='tx'?'成功 TX':'CAN')+'报文。':!connected?'连接 ESP32 后，CAN 帧会显示在这里。':frameFilter==='rx'?'等待接收 RX 报文…':frameFilter==='tx'?'等待成功发送的 TX 报文…':'等待 CAN 数据；请检查对端是否正在发送。';
   root.replaceChildren(empty);return;
  }
  if(root.firstElementChild&&!root.firstElementChild.classList.contains('frame'))root.replaceChildren();
@@ -191,7 +203,31 @@ function renderDeviceRates(){
  $('rateHint').textContent=fresh?'ESP32 实际统计窗口 '+(rateSample.windowUs/1000000).toFixed(2)+' 秒 · 全部 CAN ID；列表筛选不影响速率。':!connected?'连接后读取 ESP32 实际收发速率。':monitorMode!==0?'进入通道监控后读取收发速率。':rateSample?'设备速率统计超时，等待新数据。':'等待设备时间统计；需配套 1.16.3 或更新固件，不再按蓝牙到达间隔估算。';
 }
 function formatRate(n){return n.toLocaleString('zh-CN',{maximumFractionDigits:1})}
-function clearDeviceLoad(){deviceLoadSample=null;renderDeviceLoad()}
+// Event 0x22 is measured at the CAN controller. UI arrival time only
+// determines freshness; each port owns its bitrate and hardware sample window.
+const channelLoads=[null,null];
+function resetChannelLoads(){
+ channelLoads.fill(null);updateChannelLoads(performance.now());
+}
+function receiveChannelLoad(a,age){
+ const port=a[2],fd=a[3],rxBits=u32(a,4),hundredths=u32(a,8),windowUs=u32(a,12),bitrate=u32(a,16);
+ if(!connected||monitorMode!==0||window.uartMode||port<1||port>2||fd>1||hundredths>10000||
+    (fd&&hundredths!==0)||windowUs<1000000||![125000,250000,500000,1000000].includes(bitrate))return;
+ const now=performance.now();
+ channelLoads[port-1]={fd,percent:hundredths/100,rxBits,windowUs,bitrate,time:now-Math.max(0,age)};
+ updateChannelLoads(now);
+}
+function updateChannelLoads(now){
+ for(let i=0;i<channelLoads.length;i++){
+  const sample=channelLoads[i],port=i+1;
+  const fresh=connected&&monitorMode===0&&!window.uartMode&&sample&&now-sample.time<=4000;
+  const percent=fresh&&!sample.fd?sample.percent:null;
+  $('channelLoad'+port).textContent=percent!==null?'≈ '+percent.toFixed(2)+'%':fresh?'含 FD 帧':'—';
+  $('channelLoadBar'+port).style.width=(percent??0)+'%';
+  $('channelLoadRate'+port).textContent=fresh?(sample.bitrate===1000000?'1 Mbit/s':sample.bitrate/1000+' kbit/s'):'—';
+ }
+}
+function clearDeviceLoad(){deviceLoadSample=null;resetChannelLoads();renderDeviceLoad()}
 function receiveDeviceLoad(a,age=0){
  const hundredths=a[2]|a[3]<<8,windowUs=u32(a,12),bitrate=u32(a,16);
  if(!connected||monitorMode!==0||hundredths>10000||!windowUs||![125000,250000,500000,1000000].includes(bitrate))return;
@@ -205,6 +241,6 @@ function renderDeviceLoad(){
  $('loadBar').style.width=fresh?deviceLoadSample.percent+'%':'0%';
  $('loadHint').textContent=(fresh?'':!connected?'连接后读取设备负载。':monitorMode!==0?'进入通道监控后读取设备负载。':deviceLoadSample?'设备负载统计超时，等待新数据。':'等待 ESP32 负载统计；旧固件需更新后显示。')+deviceLoadNote;
 }
-function updateMonitor(){const now=performance.now(),fresh=connected&&rateSample&&now-rateSample.time<=4000;rxHistory.push(fresh&&rxRate!==null?rxRate:0);rxHistory.shift();txHistory.push(fresh&&txRate!==null?txRate:0);txHistory.shift();$('rate').textContent=fresh&&rxRate!==null?formatRate(rxRate+txRate)+' 帧/秒':'等待速率数据';bucketRx=bucketTx=0;const max=Math.max(4,...rxHistory,...txHistory),path=arr=>arr.map((v,i)=>(i?'L':'M')+(i*600/29).toFixed(1)+' '+(62-v/max*55).toFixed(1)).join(' ');$('rxGraph').setAttribute('d',path(rxHistory));$('txGraph').setAttribute('d',path(txHistory));renderDeviceLoad();renderDeviceRates();if(!fresh){$('rxCount').textContent=$('txCount').textContent='—';if(connected&&Date.now()-lastStatus>4000){$('busStatus').textContent='设备状态更新超时，请检查连接'}}}
+function updateMonitor(){const now=performance.now();updateChannelLoads(now);const fresh=connected&&rateSample&&now-rateSample.time<=4000;rxHistory.push(fresh&&rxRate!==null?rxRate:0);rxHistory.shift();txHistory.push(fresh&&txRate!==null?txRate:0);txHistory.shift();$('rate').textContent=fresh&&rxRate!==null?formatRate(rxRate+txRate)+' 帧/秒':'等待速率数据';bucketRx=bucketTx=0;const max=Math.max(4,...rxHistory,...txHistory),path=arr=>arr.map((v,i)=>(i?'L':'M')+(i*600/29).toFixed(1)+' '+(62-v/max*55).toFixed(1)).join(' ');$('rxGraph').setAttribute('d',path(rxHistory));$('txGraph').setAttribute('d',path(txHistory));renderDeviceLoad();renderDeviceRates();if(!fresh){$('rxCount').textContent=$('txCount').textContent='—';if(connected&&Date.now()-lastStatus>4000){$('busStatus').textContent='设备状态更新超时，请检查连接'}}}
 setInterval(()=>{if(dirty&&!paused&&!$('view-live').hidden&&!document.hidden){dirty=false;renderFrames()}},150);
 setInterval(updateMonitor,1000);
