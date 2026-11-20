@@ -13,6 +13,7 @@ subprocess.run([
     sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--windowed',
     '--name', 'CAN-Scope', '--distpath', str(ROOT/'dist'), '--workpath', str(ROOT/'build'),
     '--specpath', str(ROOT/'build'), '--paths', str(ROOT),
+    '--icon', str(ROOT/'assets/can_scope.ico'),
     '--add-data', str(ROOT.parent/'android/app/src/main/assets') + os.pathsep + 'assets',
     '--add-data', str(ROOT/'can_scope/desktop.js') + os.pathsep + 'can_scope',
     '--runtime-hook', str(ROOT/'pyi_rth_can_scope.py'),
