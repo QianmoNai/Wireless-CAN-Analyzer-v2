@@ -1,6 +1,7 @@
 """Native USB Serial/JTAG, separate from the device's external UART pins."""
 import asyncio
 import secrets
+import sys
 import time
 from pathlib import Path
 from .usb_protocol import Decoder, encode, HELLO, PING, BYE
@@ -8,6 +9,7 @@ from .protocol import device_settings_command, device_settings_status
 
 HANDSHAKE_TIMEOUT = 4.0
 HANDSHAKE_INTERVAL = 0.5
+USB_READ_TIMEOUT = .02
 
 
 def _port_identity(port):
@@ -147,6 +149,10 @@ class UsbTransport:
             # Do not deliberately toggle reset lines. Some host/device states
             # still restart the device on open, so HELLO tolerates startup.
             self.port = open_port(device)
+            # A short blocking read lets the reader sleep in the OS when the
+            # device is idle. Writes and the heartbeat remain independently
+            # bounded by their existing write timeout.
+            self.port.timeout = USB_READ_TIMEOUT
             self.tasks = [asyncio.create_task(self.read())]
             deadline = time.monotonic() + HANDSHAKE_TIMEOUT
             while True:
@@ -172,7 +178,12 @@ class UsbTransport:
     async def read(self):
         try:
             while not self.closed:
-                data = self.port.read(min(4096, self.port.in_waiting))
+                if self.port.in_waiting:
+                    data = self.port.read(min(4096, self.port.in_waiting))
+                else:
+                    data = await asyncio.to_thread(self.port.read, 1)
+                    if data and self.port.in_waiting:
+                        data += self.port.read(min(4095, self.port.in_waiting))
                 for session, p in self.decoder.feed(data):
                     if session != self.session or p[0] != 1:
                         continue
@@ -183,7 +194,11 @@ class UsbTransport:
                         self.last_ping = time.monotonic()
                     elif self.ready.done() and not self.ready.cancelled():
                         self.received(p)
-                await asyncio.sleep(.005)
+                if data:
+                    await asyncio.sleep(0)
+                else:
+                    # The bounded serial read above already slept in the OS.
+                    await asyncio.sleep(0)
         except asyncio.CancelledError:
             pass
         except Exception as e:

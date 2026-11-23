@@ -1,5 +1,5 @@
 'use strict';
-window.deviceUartWiring='';window.devicePollingSupported=false;window.bridgeBitrate=0;window.nameSaving=false;window.deviceSettingsBusy=false;
+window.deviceUartWiring='';window.devicePollingSupported=false;window.deviceFdSupported=false;window.deviceFdChannels=0;window.bridgeBitrate=0;window.nameSaving=false;window.deviceSettingsBusy=false;
 let capabilities=0,currentBleName='',settingsRequest=null,nameEdited=false,settingsToken=1;
 function watchSettings(){window.deviceSettingsBusy=!!settingsRequest;window.nameSaving=!!settingsRequest&&settingsRequest.kind==='name';$('saveBleName').disabled=!connected||!(capabilities&4)||!!settingsRequest;$('saveBitrate').disabled=!!window.uartMode||!connected||!(capabilities&1)||!!settingsRequest;$('busBitrate').disabled=!!window.uartMode||!!settingsRequest}
 function finishSettings(message){if(!settingsRequest)return;const kind=settingsRequest.kind;clearTimeout(settingsRequest.timer);settingsRequest=null;$(kind==='name'?'bleNameResult':kind==='remote'||kind==='pair'?'remoteResult':'rateResult').textContent=message;watchSettings()}
@@ -39,7 +39,7 @@ function devicePacket(a){
   const active=a[3]===1,key=u32(a,4);finishSettings(a[2]?'蓝牙授权操作失败，状态码 '+a[2]:(active?'已开启 60 秒配对窗口；请在手机系统蓝牙配对窗口输入 '+String(key).padStart(6,'0'):'已关闭配对窗口'));return;
  }
  if(a[1]===28){receiveDeviceIdentity(a);return;}
- if(a[1]===5){const reportedRate=u32(a,4);if(bridgeBitrate&&bridgeBitrate!==reportedRate){clearDeviceLoad();clearDeviceRates();}bridgeBitrate=reportedRate;capabilities=a[3];window.cleanTxCounters=!!(capabilities&32);renderFailureCount();window.devicePollingSupported=!!(capabilities&8);$('bitrateValue').textContent=bridgeBitrate/1000;$('settingsBitrate').textContent=bridgeBitrate/1000+' kbit/s';$('rateCurrent').textContent='当前速率：'+bridgeBitrate/1000+' kbit/s';
+ if(a[1]===5){const reportedRate=u32(a,4);if(bridgeBitrate&&bridgeBitrate!==reportedRate){resetChannelLoads();clearDeviceRates();}bridgeBitrate=reportedRate;capabilities=a[3];window.cleanTxCounters=!!(capabilities&32);renderFailureCount();window.devicePollingSupported=!!(capabilities&8);$('bitrateValue').textContent=bridgeBitrate/1000;$('settingsBitrate').textContent=bridgeBitrate/1000+' kbit/s';$('rateCurrent').textContent='当前速率：'+bridgeBitrate/1000+' kbit/s';
   if(!(capabilities&4))$('bleNameResult').textContent='当前 ESP32 固件需更新后才能永久保存蓝牙名称';
   if(settingsRequest&&settingsRequest.kind==='rate'&&u32(a,16)===settingsRequest.seq)finishSettings(a[2]===0?'波特率已应用':'修改失败，请检查设备状态');watchSettings();return;
  }
@@ -53,14 +53,14 @@ function devicePacket(a){
 function deviceConnection(){
  if(settingsRequest)finishSettings('连接变化，设置结果未知；重连后确认');
  resetDeviceIdentity();
- window.devicePollingSupported=false;bridgeBitrate=0;capabilities=0;currentBleName='';nameEdited=false;$('bleNameInput').value='';$('bleNameCurrent').textContent='连接后读取设备名称';$('bitrateValue').textContent='—';$('settingsBitrate').textContent='等待报告';$('rateCurrent').textContent='等待设备报告';watchSettings();
+ window.dualMotorBus=false;window.devicePollingSupported=false;bridgeBitrate=0;capabilities=0;currentBleName='';nameEdited=false;$('bleNameInput').value='';$('bleNameCurrent').textContent='连接后读取设备名称';$('bitrateValue').textContent='—';$('settingsBitrate').textContent='等待报告';$('rateCurrent').textContent='等待设备报告';watchSettings();
 }
 watchSettings();
 
 // Optional type28 control telemetry is shared by Android and both desktop OSes.
 let identityTimer=null;
 function resetDeviceIdentity(message){
- clearTimeout(identityTimer);identityTimer=null;window.deviceUartWiring='';if(window.uartIdentityChanged)uartIdentityChanged();
+ clearTimeout(identityTimer);identityTimer=null;window.deviceUartWiring='';window.deviceFdSupported=false;window.deviceFdChannels=0;if(window.uartIdentityChanged)uartIdentityChanged();if(window.manualSenderIdentityChanged)manualSenderIdentityChanged();
  $('deviceIdentity').textContent=connected?'等待设备身份报告；旧固件可能不支持':'连接后读取芯片、硬件配置与固件版本';
  $('deviceCompatibility').textContent=message||'身份未知；旧固件仍可使用已报告的 v1 协议功能。';
  $('deviceCanPort').textContent='本地 CAN 端口未知；不按设备名称推断硬件。';
@@ -71,12 +71,14 @@ function resetDeviceIdentity(message){
 function receiveDeviceIdentity(a){
  if(!connected||a.length!==20||a[0]!==1||![1,2].includes(a[2])||a[2]===1&&a.slice(14).some(x=>x)||a[2]===2&&(a[14]>1||(a[15]&~3)||a[16]!==0xe8||a[17]!==3||a[18]!==0x88||a[19]!==0x13)||!a[6]||a[6]>a[7]||a[7]>2||(a[12]&~3)||(a[13]&~7))return;
  const chip=({1:'ESP32',2:'ESP32-S3',3:'ESP32-C5'})[a[3]]||'未知芯片 '+a[3],hardware=a[4]+'.'+a[5],firmware=a[8]+'.'+a[9]+'.'+a[10];
+ if(a[7]===2&&!window.dualMotorBus){window.dualMotorBus=true;if(window.publishDashboard)publishDashboard()}
  const mini=a[3]===3&&a[4]===2&&a[5]===1;
  window.deviceUartWiring=mini?'H1 · TX=GPIO11，RX=GPIO12':a[3]===3?'H1 · TX=GPIO11，RX=GPIO12':a[3]===2?'TX=GPIO43，RX=GPIO44':'';if(window.uartIdentityChanged)uartIdentityChanged();
  const c5=a[3]===3,port='CAN'+a[6]+(c5?(a[6]===1?' · CN6':' · CN5'):'');
  $('deviceIdentity').textContent=chip+(mini?' · v2mini':'')+' · 硬件配置 v'+hardware+' · 固件 '+firmware+' · 协议 v'+a[11];
  $('deviceIdentitySummary').textContent=chip+' · HW '+hardware+' · FW '+firmware+' · '+port;
- const fd=a[2]>=2&&a[14]===1,channels=a[2]>=2?(a[15]&3):a[7]>=2;
+ const fdChannels=a[2]>=2?(a[15]&3):0,fd=a[2]>=2&&a[14]===1&&fdChannels!==0,channels=a[2]>=2?(a[15]&3):a[7]>=2;
+ window.deviceFdSupported=fd;window.deviceFdChannels=fd?fdChannels:0;if(window.manualSenderIdentityChanged)manualSenderIdentityChanged();
  $('deviceCompatibility').textContent=(a[11]!==1?'协议版本不兼容，请核对配套固件。':c5&&a[4]===2&&a[8]===2?'已识别 v2 C5 · v1 通信协议兼容':c5?'C5 的硬件或固件主版本与本客户端不匹配，请核对版本。':a[3]===1||a[3]===2?'旧目标兼容模式 · 请使用对应芯片的固件，不能使用 C5 镜像。':'未知硬件；仅按已报告的 v1 协议能力使用，升级前确认目标.')+' · '+(channels?'双路 CAN':'单路 CAN')+' · '+(fd?'支持 CAN FD':'此硬件不支持 CAN FD');
  const arb=(a[16]|a[17]<<8)*1000,data=(a[18]|a[19]<<8)*1000;
  $('deviceCanPort').textContent='当前本地端口：'+port+' · 板上 '+a[7]+' 路，支持两路同时监控；'+(fd?'CAN FD，仲裁段上限 '+(arb/1000)+' kbit/s，数据段上限 '+(data/1000000)+' Mbit/s':'经典 CAN')+(c5?'；每路可独立配置':'');

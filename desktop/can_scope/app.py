@@ -11,7 +11,7 @@ from .rendering import configure
 configure()
 from shiboken6 import delete, isValid
 
-from PySide6.QtCore import QObject, Signal, Slot, QTimer, QUrl, QFile, QIODevice, QStandardPaths, QEvent, Qt
+from PySide6.QtCore import QObject, Signal, Slot, QTimer, QUrl, QFile, QSaveFile, QIODevice, QStandardPaths, QEvent, Qt
 from PySide6.QtGui import QColor, QKeySequence
 from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QToolBar, QToolButton, QMenu, QWidget, QSizePolicy, QFileDialog, QMessageBox
 from PySide6.QtWebChannel import QWebChannel
@@ -24,6 +24,34 @@ from . import csv_export
 
 SOURCE = Path(__file__).resolve().parent
 ASSETS = Path(sys._MEIPASS)/'assets' if hasattr(sys, '_MEIPASS') else SOURCE.parents[1]/'android/app/src/main/assets'
+
+# Shared iOS palette tokens matching android/app/src/main/assets/interface.css.
+IOS_PALETTES = {
+    'light': {
+        'bg': '#F2F2F7',
+        'bar': '#F9F9FB',
+        'surface': '#FFFFFF',
+        'track': '#E5E5EA',
+        'accent': '#007AFF',
+        'tint': '#E5F1FF',
+        'ink': '#1C1C1E',
+        'muted': '#6C6C70',
+        'disabled': '#8E8E93',
+        'separator': '#D1D1D6',
+    },
+    'dark': {
+        'bg': '#000000',
+        'bar': '#1C1C1E',
+        'surface': '#2C2C2E',
+        'track': '#1C1C1E',
+        'accent': '#0A84FF',
+        'tint': '#172B44',
+        'ink': '#FFFFFF',
+        'muted': '#AEAEB2',
+        'disabled': '#636366',
+        'separator': '#38383A',
+    },
+}
 
 
 class Runtime(QObject):
@@ -109,6 +137,10 @@ class Bridge(QObject):
                 if len(args) != 1 or type(args[0]) is not bool:
                     raise ValueError('全屏状态无效')
                 self.window.set_chart_fullscreen(self.slot, args[0])
+            elif name == 'setTheme':
+                if len(args) != 1 or args[0] not in ('auto', 'light', 'dark'):
+                    raise ValueError('主题模式无效')
+                self.window.set_theme(args[0])
             elif name in ('setMonitorVisible', 'connectionMode', 'networkState', 'wifiConfigure', 'connectLan', 'showDetail', 'leaveDetail', 'dashboard', 'scan', 'connect', 'disconnect', 'setPolling', 'send', 'manual', 'delivered', 'reconnect', 'deviceSettings', 'blePair', 'uartSend', 'uartCancel'):
                 self.window.runtime.call(self.slot, name, args)
         except Exception as e:
@@ -174,20 +206,17 @@ class Window(QMainWindow):
         toolbar.addSeparator()
         toolbar.addWidget(menu_button)
         self.statusBar().showMessage('就绪')
-        self.setStyleSheet("""
-            QMainWindow, QTabWidget::pane { background: #f2f2f7; border: 0; }
-            QToolBar, QStatusBar { background: #fafafd; color: #535360; border: 0; padding: 4px; }
-            QToolBar { spacing: 5px; border-bottom: 1px solid #dedee5; }
-            QToolButton { color: #085ec5; background: transparent; border: 0; border-radius: 7px; padding: 7px 12px; }
-            QToolButton:hover, QToolButton:pressed { background: #e5edfb; }
-            QToolButton:disabled { color: #83838d; }
-            QToolButton:focus, QTabBar::tab:focus { border: 1px solid #367ed1; }
-            QTabBar::tab { background: #e8e8ef; color: #545462; padding: 9px 22px; }
-            QTabBar::tab:selected { background: #ffffff; color: #005fc7; border-bottom: 2px solid #005fc7; }
-            QMenu { background: white; color: #232328; border: 1px solid #d7d7df; padding: 4px; }
-            QMenu::item { padding: 7px 18px; }
-            QMenu::item:selected { background: #e9f2ff; color: #005fc7; }
-        """)
+        self._ios_theme_mode = 'auto'
+        self._ios_theme_name = None
+        try:
+            saved_mode = (folder/'theme.txt').read_text(encoding='ascii').strip()
+        except (OSError, UnicodeError):
+            saved_mode = 'auto'
+        self.apply_ios_theme(saved_mode)
+        app_instance = QApplication.instance()
+        hints = app_instance.styleHints() if app_instance is not None else None
+        if hints is not None and hasattr(hints, 'colorSchemeChanged'):
+            hints.colorSchemeChanged.connect(self._on_system_theme_changed)
         count = 1
         try:
             count = max(1, min(4, int((folder/'channels.txt').read_text())))
@@ -234,8 +263,62 @@ class Window(QMainWindow):
                     self.chart_restore_pending = None
             QTimer.singleShot(100, finish_restore)
 
+    def _is_dark_theme(self):
+        app = QApplication.instance()
+        hints = app.styleHints() if app is not None else None
+        scheme = hints.colorScheme() if hints is not None and hasattr(hints, 'colorScheme') else None
+        dark_enum = getattr(getattr(Qt, 'ColorScheme', None), 'Dark', None)
+        if scheme is not None and dark_enum is not None:
+            return scheme == dark_enum
+        return self.palette().window().color().lightness() < 128
+
+    def _on_system_theme_changed(self, *_):
+        if isValid(self) and getattr(self, '_ios_theme_mode', 'auto') == 'auto':
+            self.apply_ios_theme()
+
+    def apply_ios_theme(self, mode=None):
+        if mode is not None:
+            self._ios_theme_mode = mode if mode in ('auto', 'light', 'dark') else 'auto'
+        resolved_mode = getattr(self, '_ios_theme_mode', 'auto')
+        name = resolved_mode if resolved_mode in ('light', 'dark') else ('dark' if self._is_dark_theme() else 'light')
+        if name == self._ios_theme_name:
+            return resolved_mode
+        self._ios_theme_name = name
+        t = IOS_PALETTES[name]
+        self.setStyleSheet(f"""
+            QWidget {{ font-family: "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif; }}
+            QMainWindow, QTabWidget, QTabWidget::pane {{ background: {t['bg']}; color: {t['ink']}; border: 0; }}
+            QToolBar, QStatusBar {{ background: {t['bar']}; color: {t['muted']}; border: 0; padding: 5px 8px; }}
+            QToolBar {{ spacing: 6px; border-bottom: 1px solid {t['separator']}; }}
+            QToolBar::separator {{ background: {t['separator']}; width: 1px; margin: 6px 4px; }}
+            QStatusBar {{ border-top: 1px solid {t['separator']}; font-size: 12px; }}
+            QStatusBar QLabel {{ color: {t['muted']}; background: transparent; }}
+            QToolButton {{ color: {t['accent']}; background: transparent; border: 0; border-radius: 9px; padding: 6px 12px; font-weight: 600; }}
+            QToolButton:hover, QToolButton:pressed {{ background: {t['tint']}; }}
+            QToolButton:disabled {{ color: {t['disabled']}; }}
+            QToolButton:focus, QTabBar::tab:focus {{ border: 1px solid {t['accent']}; }}
+            QTabWidget::tab-bar {{ left: 10px; }}
+            QTabBar {{ background: {t['bg']}; }}
+            QTabBar::tab {{ background: {t['track']}; color: {t['muted']}; border-radius: 9px; padding: 7px 18px; margin: 6px 4px 4px 0; font-weight: 500; }}
+            QTabBar::tab:selected {{ background: {t['surface']}; color: {t['accent']}; font-weight: 600; border: 1px solid {t['separator']}; }}
+            QMenu {{ background: {t['surface']}; color: {t['ink']}; border: 1px solid {t['separator']}; border-radius: 10px; padding: 5px; }}
+            QMenu::item {{ padding: 7px 18px; border-radius: 7px; }}
+            QMenu::item:selected {{ background: {t['tint']}; color: {t['accent']}; }}
+        """)
+        bg_color = QColor(t['bg'])
+        for view in getattr(self, 'views', {}).values():
+            if isValid(view):
+                view.page().setBackgroundColor(bg_color)
+        return resolved_mode
+
     def changeEvent(self, event):
         super().changeEvent(event)
+        theme_events = (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange)
+        theme_change = getattr(QEvent.Type, 'ThemeChange', None)
+        if theme_change is not None:
+            theme_events = theme_events + (theme_change,)
+        if event.type() in theme_events and getattr(self, '_ios_theme_mode', 'auto') == 'auto' and hasattr(self, '_ios_theme_name'):
+            self.apply_ios_theme()
         slot = getattr(self, 'chart_window_slot', None)
         if event.type() == QEvent.Type.WindowStateChange and slot is not None and not self.isFullScreen():
             QTimer.singleShot(0, lambda: self.showFullScreen()
@@ -307,7 +390,7 @@ class Window(QMainWindow):
         view = QWebEngineView(self)
         page = Page(profile, self)
         view.setPage(page)
-        page.setBackgroundColor(QColor('#f2f2f7'))
+        page.setBackgroundColor(QColor(IOS_PALETTES[self._ios_theme_name or 'light']['bg']))
         page.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
         page.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
         page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
@@ -336,9 +419,21 @@ class Window(QMainWindow):
         view.setUrl(QUrl.fromLocalFile(str(ASSETS/'index.html')))
         (self.folder/'channels.txt').write_text(str(slot))
 
+    def set_theme(self, mode):
+        file = QSaveFile(str(self.folder/'theme.txt'))
+        encoded = mode.encode('ascii')
+        if not file.open(QIODevice.OpenModeFlag.WriteOnly) or file.write(encoded) != len(encoded) or not file.commit():
+            for slot in self.ready:
+                self.deliver(slot, 'theme', json.dumps({'mode': self._ios_theme_mode}))
+            raise OSError('无法保存主题设置')
+        self.apply_ios_theme(mode)
+        for slot in self.ready:
+            self.deliver(slot, 'theme', json.dumps({'mode': mode}))
+
     def loaded(self, slot, ok):
         if ok:
             self.ready.add(slot)
+            self.deliver(slot, 'theme', json.dumps({'mode': self._ios_theme_mode}))
             self.runtime.call(slot, 'networkState', [])
             self.runtime.call(slot, 'delivered', [])
             self.views[slot].page().runJavaScript("CanAndroid.setMonitorVisible(!$('view-live').hidden||!$('view-uart').hidden)")

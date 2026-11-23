@@ -404,6 +404,15 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         break;
     case BLE_GAP_EVENT_SUBSCRIBE:
         if (event->subscribe.attr_handle == notify_handle || event->subscribe.attr_handle == batch_notify_handle) {
+#if CONFIG_IDF_TARGET_ESP32C5
+            // Request DLE once on transition to batched notifications. A peer
+            // may negotiate a smaller length; neither CCCD nor MTU depends on it.
+            if (event->subscribe.attr_handle == batch_notify_handle &&
+                event->subscribe.cur_notify && !event->subscribe.prev_notify) {
+                int rc = ble_gap_set_data_len(event->subscribe.conn_handle, 251, 2120);
+                if (rc) ESP_LOGD(TAG, "BLE data length request: %d", rc);
+            }
+#endif
             atomic_store(event->subscribe.attr_handle==batch_notify_handle?&batch_subscribed:&legacy_subscribed,event->subscribe.cur_notify!=0);
             atomic_store(&subscribed,atomic_load(&batch_subscribed)||atomic_load(&legacy_subscribed));wake_notify();
 #if CONFIG_BLE_CONNECTION_POLICY
@@ -615,8 +624,7 @@ static void deliver_can_batch(const notify_item_t *first)
     uint32_t generation=atomic_load(&notify_generation),ble_epoch=atomic_load(&ble_generation);
     unsigned mtu=ble_att_mtu(atomic_load(&connection));
     unsigned limit=mtu>3?(mtu-3)/20:1;
-    // 200 bytes fit one default 256-byte msys block after NimBLE headers.
-    // A 240-byte value chains a second block and halves useful pool capacity.
+    // Keep the measured single-buffer batch size even on the C5 heap-backed pool.
     if(limit>10)limit=10;
     if(!limit)limit=1;
     uint8_t bytes[240];unsigned count=0,classes[BD_CLASSES]={0},examined=0;
@@ -838,7 +846,12 @@ void ble_bridge_init(QueueHandle_t commands, QueueHandle_t queries)
     command_queue = commands;
     query_command_queue = queries;
     ack_notify_queue = xQueueCreate(16, sizeof(notify_item_t));
+    // Absorb transient radio stalls; control and ACK queues remain independent.
+#if CONFIG_IDF_TARGET_ESP32C5
+    notify_queue = xQueueCreate(512, sizeof(notify_item_t));
+#else
     notify_queue = xQueueCreate(256, sizeof(notify_item_t));
+#endif
     control_notify_queue = xQueueCreate(16, sizeof(notify_item_t));
     ESP_ERROR_CHECK(ack_notify_queue && notify_queue && control_notify_queue ? ESP_OK : ESP_ERR_NO_MEM);
     esp_err_t err = nvs_flash_init();

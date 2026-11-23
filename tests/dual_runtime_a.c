@@ -7,6 +7,7 @@
 #define dual_link_set_uart_owner dual_a_set_uart_owner
 #define dual_link_set_owner dual_a_set_owner
 #define dual_link_button dual_a_button
+#define dual_link_mini_key dual_a_mini_key
 #define dual_link_view dual_a_view
 #define dual_link_connected dual_a_connected
 #define dual_link_can_rx dual_a_can_rx
@@ -20,7 +21,11 @@
 #define dual_link_uart_rx dual_a_uart_rx
 #define dual_link_uart_take dual_a_uart_take
 #define dual_link_uart_dropped dual_a_uart_dropped
+#define dual_link_data_mode_changed dual_a_data_mode_changed
+#define device_settings_sync_data dual_a_device_settings_sync_data
 #include "../firmware/main/dual_link.c"
+#undef device_settings_sync_data
+bool dual_a_device_settings_sync_data(bool uart) { (void)uart; return true; }
 #include "dual_freshness_tests.h"
 void dual_a_tick(void) {
   if (running)

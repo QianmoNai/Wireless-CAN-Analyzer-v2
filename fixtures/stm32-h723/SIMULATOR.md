@@ -152,7 +152,7 @@ cansend can0 050#CC0A00DD00000000  # 读取周期
 | MCU | STM32H723ZGT6，1 MB Flash，LDO |
 | CAN TX / RX | PD1 / PD0，AF9，需经过 CAN 收发器 |
 | 总线 | 经典 CAN 1 Mbit/s，非 CAN FD |
-| CAN 时钟 | 外部 25 MHz HSE；分频 1、Seg1=19、Seg2=5、SJW=4，80% 采样点 |
+| CAN 时钟 | 25 MHz HSE 经 PLL2Q 得到 40 MHz；1 Mbit/s 时分频 2、Seg1=15、Seg2=4、SJW=4，80% 采样点 |
 | CPU | 内部 HSI 64 MHz |
 | 屏幕 | 沿用 test_h7 的 240×240 初始化序列 |
 | SPI6 SCK / MOSI | PG13 / PG14，模式 0、8 MHz |

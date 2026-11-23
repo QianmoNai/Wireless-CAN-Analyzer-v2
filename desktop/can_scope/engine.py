@@ -109,7 +109,7 @@ class Channel:
             rows = json.loads(args[0])
             if not isinstance(rows, list) or len(rows) > 32:
                 raise ValueError('电机列表无效')
-            signature = [(m['key'], m.get('sampleHz', 100)) for m in rows]
+            signature = [(m['key'], m.get('sampleHz', 100), m.get('portFeedback', False)) for m in rows]
             self.roster = rows
             keys = {m['key'] for m in rows}
             for key, (identifier, hz, _) in list(self.polls.items()):
@@ -480,11 +480,14 @@ class Channel:
         if not self.ready or self.uart:
             return
         supported = bool(self.capabilities & 128)
-        self.emit('detailSupport', dict(supported=supported, maxHz=self.max_hz, channel=self.name))
+        port_feedback = any(m.get('portFeedback') for m in self.roster)
+        self.emit('detailSupport', dict(supported=supported or port_feedback, maxHz=1000 if port_feedback else self.max_hz, channel=self.name))
         if not self.capabilities & 64:
             return
         detail_rows = [m for m in self.roster if m['key'] == self.detail] if self.detail else []
-        if not self.channel_visible:
+        if port_feedback and self.channel_visible:
+            mode, rows = 0, []
+        elif not self.channel_visible:
             mode, rows = (3 if supported else 1), []
         elif detail_rows and supported:
             mode, rows = 2, detail_rows

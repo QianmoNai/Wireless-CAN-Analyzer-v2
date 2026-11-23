@@ -13,11 +13,15 @@ volatile uint32_t imu_tx_queued;
 MotorSim motor_sim; /* Visible in debugger; foreground owns all updates. */
 
 #if CAN_DUAL_BENCH
+#ifndef CAN_BENCH_START_QUIET
+#define CAN_BENCH_START_QUIET 0
+#endif
 static MotorSim motor_sim2;
 static ImuSim imu_sim2;
 /* Independent counters and periodic gate for the second physical CAN bus. */
 volatile uint32_t can2_bus_off, can2_rx_lost, can2_errors, can2_rx_count, can2_tx_busy, can2_tx_queued;
-volatile uint32_t can1_periodic = 1, can2_periodic = 1;
+volatile uint32_t can1_periodic = CAN_BENCH_START_QUIET ? 0 : 1,
+                  can2_periodic = CAN_BENCH_START_QUIET ? 0 : 1;
 /* SWD writes request first and trigger last; foreground owns acknowledgments. */
 volatile struct {
   CAN_Frame request;
@@ -38,7 +42,7 @@ static uint32_t bench_previous_cycles,bench_fractional_cycles;
 static uint32_t load_micros(void)
 {
   uint32_t value=can_bench_clock_us;
-  CAN_LoadClock(DWT->CYCCNT,SystemCoreClock/1000000U,
+  CAN_LoadClock(TIM2->CNT,SystemCoreClock/1000000U,
       &bench_previous_cycles,&bench_fractional_cycles,&value);
   can_bench_clock_us=value;
   return value;
@@ -166,9 +170,11 @@ int main(void)
   HAL_Init();
   clock_init();
 #if CAN_DUAL_BENCH
-  CoreDebug->DEMCR|=CoreDebug_DEMCR_TRCENA_Msk;
-  DWT->CTRL|=DWT_CTRL_CYCCNTENA_Msk;
-  bench_previous_cycles=DWT->CYCCNT;
+  /* APB1 and AHB both run at SYSCLK. TIM2 keeps counting after SWD detaches. */
+  __HAL_RCC_TIM2_CLK_ENABLE();
+  TIM2->ARR=UINT32_MAX;
+  TIM2->CR1=TIM_CR1_CEN;
+  bench_previous_cycles=TIM2->CNT;
 #endif
   (void)LCD_Init(); /* Display failure must not prevent CAN operation. */
   if (CAN_Bus_Init() != HAL_OK) fail(4);

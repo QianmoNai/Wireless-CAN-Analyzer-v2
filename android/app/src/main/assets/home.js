@@ -5,6 +5,61 @@ const cards=new Map();let cardOrderSignature='';
 function setText(node,value){if(node.textContent!==value)node.textContent=value}
 function setAttribute(node,key,value){if(node.getAttribute(key)!==value)node.setAttribute(key,value)}
 function callNative(method,...args){if(window.HomeAndroid&&typeof HomeAndroid[method]==='function')HomeAndroid[method](...args)}
+const THEME_STORAGE_KEY='canScopeThemeV1';
+const themeChannel=typeof BroadcastChannel==='function'?(()=>{try{return new BroadcastChannel(THEME_STORAGE_KEY)}catch(e){return null}})():null;
+function normalizeThemeMode(mode){return mode==='light'||mode==='dark'?mode:'auto'}
+function resolveThemeMode(mode){
+ const next=normalizeThemeMode(mode);
+ if(next!=='auto')return next;
+ try{return window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}catch(e){return 'light';}
+}
+function readStoredThemeMode(){
+ if(window.HomeAndroid&&typeof HomeAndroid.getTheme==='function'){
+  try{const v=HomeAndroid.getTheme();if(v==='auto'||v==='light'||v==='dark')return v;}catch(e){}
+ }
+ try{const v=localStorage.getItem(THEME_STORAGE_KEY);if(v==='light'||v==='dark')return v;}catch(e){}
+ return 'auto';
+}
+let currentThemeMode=null;
+window.applyAppTheme=function(mode,options){
+ const next=normalizeThemeMode(mode);
+ const force=!!(options&&options.force);
+ const persist=!options||options.persist!==false;
+ const changed=currentThemeMode!==next;
+ currentThemeMode=next;
+ if(next==='auto')delete document.documentElement.dataset.theme;
+ else document.documentElement.dataset.theme=next;
+ if(persist){try{if(next==='auto')localStorage.removeItem(THEME_STORAGE_KEY);else localStorage.setItem(THEME_STORAGE_KEY,next);}catch(e){}}
+ if(changed||force){
+  window.dispatchEvent(new CustomEvent('can-theme-change',{detail:{mode:next,resolved:resolveThemeMode(next)}}));
+ }
+ return next;
+};
+window.setAppTheme=function(mode){
+ const next=window.applyAppTheme(mode,{force:true,persist:true});
+ if(themeChannel){try{themeChannel.postMessage({mode:next});}catch(e){}}
+ callNative('setTheme',next);
+ return next;
+};
+window.getAppTheme=function(){return currentThemeMode||readStoredThemeMode();};
+if(themeChannel){
+ themeChannel.onmessage=event=>{
+  const incoming=event&&event.data&&event.data.mode;
+  if(incoming==='auto'||incoming==='light'||incoming==='dark')window.applyAppTheme(incoming);
+ };
+}
+window.addEventListener('storage',event=>{
+ if(event.key===THEME_STORAGE_KEY||event.key===null)window.applyAppTheme(event.newValue||'auto',{persist:false});
+});
+try{
+ const darkMedia=window.matchMedia('(prefers-color-scheme: dark)');
+ if(darkMedia&&typeof darkMedia.addEventListener==='function'){
+  darkMedia.addEventListener('change',()=>{
+   if((currentThemeMode||'auto')==='auto')window.applyAppTheme('auto',{force:true,persist:false});
+  });
+ }
+}catch(e){}
+window.applyAppTheme(readStoredThemeMode(),{force:true,persist:true});
 $('addChannel').onclick=()=>callNative('addChannel');$('filter').onchange=()=>{endGesture(false);renderHome()};
 function updateConnectButton(){const button=$('connectAll');button.disabled=reconnectBusy||homeConfigBusy;button.textContent=reconnectBusy?'连接中…':'连接';button.setAttribute('aria-busy',String(reconnectBusy))}
 $('connectAll').onclick=()=>{if(reconnectBusy||homeConfigBusy)return;if(!window.HomeAndroid||typeof HomeAndroid.connectAll!=='function')return;window.reconnectStatus({busy:true,message:'正在连接各通道上次成功连接的设备…'});callNative('connectAll')};
@@ -13,7 +68,7 @@ window.updateHome=function(data){channels=Array.isArray(data)?data:[];receivedAt
 const ORDER_KEY='canScopeHomeOrderV1';
 let drag=null,gesture=null,sortOrder=[],customOrder=false;
 try{const saved=JSON.parse(localStorage.getItem(ORDER_KEY)||'[]');if(Array.isArray(saved))sortOrder=[...new Set(saved.filter(x=>typeof x==='string'))].slice(0,512);customOrder=sortOrder.length>0;}catch(e){}
-function motorOrderKey(slot,m){try{const c=JSON.parse(m.key);return JSON.stringify([slot,c.profile,c.id,c.feedbackId])}catch(e){return slot+'|'+m.key}}
+function motorOrderKey(slot,m){try{const c=JSON.parse(m.key);return JSON.stringify(c.canPort===2?[slot,c.profile,c.id,c.feedbackId,2]:[slot,c.profile,c.id,c.feedbackId])}catch(e){return slot+'|'+m.key}}
 let noticeTimer;
 function saveOrder(){clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{$('sortNotice').hidden=true},2200);customOrder=true;try{localStorage.setItem(ORDER_KEY,JSON.stringify(sortOrder));$('sortNotice').hidden=false;$('sortNotice').textContent='排列已保存'}catch(e){$('sortNotice').textContent='排列保存失败，请重试'}}
 const reduceMotion=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -119,8 +174,8 @@ function renderHome(){
    if(!card){card=document.createElement('article');card.className='motor';card.tabIndex=0;card.setAttribute('role','button');card.innerHTML='<div class="motor-heading"><span class="source"></span><span class="motor-addresses"><span class="motor-id"></span><span class="feedback-id"></span></span></div><h2></h2><p class="model"></p><div class="motor-footer"><span class="status"></span><span class="motor-temperature"><small>温度</small><strong></strong></span></div>';card.dataset.orderKey=motorOrderKey(c.slot,m);bindMotorCard(card,c.slot,m.key);cards.set(id,card);$('cards').append(card)}
    ordered.push(card);if(!card.parts)card.parts={source:card.querySelector('.source'),name:card.querySelector('h2'),model:card.querySelector('.model'),badge:card.querySelector('.motor-id'),feedback:card.querySelector('.feedback-id'),status:card.querySelector('.status'),temperature:card.querySelector('.motor-temperature'),temperatureValue:card.querySelector('.motor-temperature strong')};
    const {source,name,model,badge,feedback,status,temperature,temperatureValue}=card.parts;
-   const metadata=JSON.stringify([c.slot,c.name,m.name,m.model,m.id,m.feedbackId,m.family]);
-   if(card.metadata!==metadata){card.metadata=metadata;setText(source,'通道 '+c.slot+' · '+c.name);source.title=source.textContent;setText(name,m.name);setText(model,m.model);setText(badge,'ID '+m.id);setAttribute(badge,'aria-label','电机编号 '+m.id);badge.title=m.family==='imu'?'IMU CAN_ID':'电机 ID';setText(feedback,'RX '+(m.feedbackId??'—'));feedback.title='反馈 CAN ID';setAttribute(feedback,'aria-label','反馈 CAN ID '+(m.feedbackId??'未配置'));temperature.hidden=m.family==='imu'}
+   const metadata=JSON.stringify([c.slot,c.name,m.name,m.model,m.id,m.feedbackId,m.family,m.canPort]);
+   if(card.metadata!==metadata){card.metadata=metadata;setText(source,'通道 '+c.slot+' · '+c.name+' · CAN'+(m.canPort||1));source.title=source.textContent;setText(name,m.name);setText(model,m.model);setText(badge,'ID '+m.id);setAttribute(badge,'aria-label','电机编号 '+m.id);badge.title=m.family==='imu'?'IMU CAN_ID':'电机 ID';setText(feedback,'RX '+(m.feedbackId??'—'));feedback.title='反馈 CAN ID';setAttribute(feedback,'aria-label','反馈 CAN ID '+(m.feedbackId??'未配置'));temperature.hidden=m.family==='imu'}
    const snapshotAge=(c.age||0)+Date.now()-receivedAt,statusAge=(m.statusAge||0)+snapshotAge;
    const state=!c.connected?'disconnected':snapshotAge>=4000||statusAge>=3000?'stale':m.connectionStatus||'waiting';
    let statusText={disconnected:'● 蓝牙未连接',stale:'● 状态更新超时',online:'● 电机在线',offline:'● 电机反馈超时',waiting:'● 等待电机反馈'}[state]||'● 等待电机反馈';let statusClass='status'+(state==='online'?' live':state==='offline'||state==='stale'?' stale':'');
@@ -129,7 +184,7 @@ function renderHome(){
    const temperatureFresh=state==='online'&&m.temperatureSupported!==false&&Number.isFinite(m.temperature)&&Number.isFinite(m.temperatureAge)&&m.temperatureAge+snapshotAge<3000;
    const temperatureText=temperatureFresh?m.temperature+' °C':'— °C';setText(temperatureValue,temperatureText);
    setAttribute(temperature,'title',m.temperatureSupported===false?'此型号不提供温度反馈':temperatureFresh?'当前电机温度':'等待最新温度反馈');setAttribute(temperature,'aria-label','电机温度 '+(temperatureFresh?m.temperature+' 摄氏度':'暂无数据'));
-   setAttribute(card,'aria-label','通道 '+c.slot+' '+m.name+'，电机 ID '+m.id+'，反馈 CAN ID '+(m.feedbackId??'未配置')+'，'+status.textContent+(m.family==='imu'?'':'，电机温度 '+(temperatureFresh?m.temperature+' 摄氏度':'暂无数据'))+'，点击查看详情，左滑删除，右滑配置，长按拖动排序');
+   setAttribute(card,'aria-label','通道 '+c.slot+' CAN'+(m.canPort||1)+' '+m.name+'，电机 ID '+m.id+'，反馈 CAN ID '+(m.feedbackId??'未配置')+'，'+status.textContent+(m.family==='imu'?'':'，电机温度 '+(temperatureFresh?m.temperature+' 摄氏度':'暂无数据'))+'，点击查看详情，左滑删除，右滑配置，长按拖动排序');
 
   }
  }

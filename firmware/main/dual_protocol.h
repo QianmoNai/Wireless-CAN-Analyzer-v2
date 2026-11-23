@@ -23,7 +23,9 @@ enum {
   DUAL_HELLO,
   DUAL_DATA,
   DUAL_ACK,
-  DUAL_UART
+  DUAL_UART,
+  // Encrypted one-byte data-mode synchronization after a paired session.
+  DUAL_CONFIG
 };
 static inline uint32_t dual_u32(const uint8_t *p) {
   return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
@@ -41,7 +43,7 @@ bool dual_can_valid(const uint8_t p[DUAL_CAN_SIZE]);
 // authenticates the complete transcript only after the human compares and
 // confirms BOTH ends.
 typedef struct {
-  uint8_t role, mac[6], peer[6], id[16], pub[65], salt[32], commit[32],
+  uint8_t role, group, mac[6], peer[6], id[16], pub[65], salt[32], commit[32],
       peer_commit[32];
   uint8_t key[32];
   dual_private_key_t private_key;
@@ -51,6 +53,9 @@ typedef struct {
 } dual_pair_t;
 bool dual_pair_begin(dual_pair_t *p, unsigned role, const uint8_t mac[6],
                      uint32_t now);
+bool dual_pair_begin_group(dual_pair_t *p, unsigned role, const uint8_t mac[6],
+                           uint32_t now, unsigned group);
+bool dual_pair_packet_valid(const uint8_t *data, size_t size, unsigned role, unsigned group);
 void dual_pair_clear(dual_pair_t *p);
 bool dual_pair_select(dual_pair_t *p, const uint8_t peer[6],
                       const uint8_t commit[32]);

@@ -5,6 +5,13 @@
 static uint32_t now,flash,staged,live_baud;
 static unsigned commits,live_mode,locked;
 static bool live_uart,fail_open,fail_set,fail_commit;
+#if CONFIG_IDF_TARGET_ESP32C5
+static bool sound_enabled;
+static unsigned boot_beeps;
+void board_status_led_sound(bool enabled){sound_enabled=enabled;}
+void board_status_led_beep(void){assert(sound_enabled);boot_beeps++;}
+void board_status_led_feedback(unsigned code){(void)code;}
+#endif
 SemaphoreHandle_t xSemaphoreCreateMutex(void){return (void*)1;}
 int xSemaphoreTake(SemaphoreHandle_t s,unsigned wait){(void)s;(void)wait;assert(!locked);locked=1;return 1;}
 int xSemaphoreGive(SemaphoreHandle_t s){(void)s;assert(locked);locked=0;return 1;}
@@ -18,6 +25,7 @@ int nvs_commit(nvs_handle_t h){(void)h;commits++;if(fail_commit)return 1;flash=s
 void nvs_close(nvs_handle_t h){(void)h;}
 void network_set_mode(unsigned mode){assert(!locked);live_mode=mode;}
 void uart_bridge_configure(bool selected,uint32_t baud){assert(!locked);live_uart=selected;live_baud=baud;}
+void dual_link_data_mode_changed(bool uart){(void)uart;assert(!locked);}
 static bridge_packet_t reply;
 static void command(uint8_t p[20],unsigned mask,unsigned mode,unsigned data,uint32_t baud){
     memset(p,0,20);p[0]=1;p[1]=SETTINGS_COMMAND;p[2]=1;p[3]=mask;p[4]=mode;p[5]=data;
@@ -28,6 +36,9 @@ static void apply(uint8_t p[20]){assert(device_settings_command(p,&reply)==0);as
 int main(void){
     uint8_t p[20];query(p);assert(device_settings_command(p,&reply)==17);
     device_settings_init();assert(live_mode==0&&!live_uart&&live_baud==115200);
+#if CONFIG_IDF_TARGET_ESP32C5
+    assert(sound_enabled&&boot_beeps==1);
+#endif
     assert(device_settings_command(p,&reply)==0&&reply.bytes[2]==0&&reply.bytes[3]==0&&wire_u32(reply.bytes+8)==115200&&!commits);
     for(unsigned i=0;i<16;i++){
         uint8_t bad[20];query(bad);bad[i]=i==0?2:0xff;
@@ -66,6 +77,9 @@ int main(void){
     // Simulate restart: only NVS survives, not the current snapshot.
     saved=flash;current=persisted=retry_at=0;dirty=save_failed=false;
     device_settings_init();assert(current==saved&&persisted==saved&&live_mode==4&&!live_uart&&live_baud==921600);
+#if CONFIG_IDF_TARGET_ESP32C5
+    assert(sound_enabled&&boot_beeps==2);
+#endif
     query(p);assert(settings_usb_bootstrap(p));command(p,1,4,0,0);assert(settings_usb_bootstrap(p));
     command(p,2,0,1,0);assert(!settings_usb_bootstrap(p));command(p,1,0,0,0);assert(!settings_usb_bootstrap(p));
     // Local actions preserve data/rate fields and only acknowledge durable state.
@@ -84,6 +98,9 @@ int main(void){
     assert(!device_settings_local(DEVICE_LOCAL_CYCLE));assert(current==saved&&flash==saved);
     assert(!device_settings_local(DEVICE_LOCAL_MUTE));assert(current==saved&&flash==saved);
     fail_commit=false;device_settings_init();device_settings_read(&ui);assert(ui.sound!=sound);
+#if CONFIG_IDF_TARGET_ESP32C5
+    assert(!sound_enabled&&boot_beeps==2);
+#endif
     command(p,1,3,0,0);apply(p);step();assert(live_mode==3);
     assert(device_settings_local(DEVICE_LOCAL_CYCLE));step();assert(live_mode==0);
     assert(!device_settings_local(99));

@@ -6,6 +6,7 @@
 #endif
 #include "network_link.h"
 #include "uart_bridge.h"
+#include "dual_link.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_timer.h"
@@ -54,13 +55,14 @@ int device_settings_command(const uint8_t p[20],bridge_packet_t *reply) {
     if(!atomic_load(&initialized))return 0x11; // BLE_ATT_ERR_INSUFFICIENT_RES
     xSemaphoreTake(guard,portMAX_DELAY);
     ui_model_t ui;ui_model_init(&ui,current);
-    unsigned result=0;
+    unsigned result=0; bool changed_data=false, data_value=false;
     if(p[2]) {
         settings_apply(&ui,p);uint32_t next=ui_model_settings(&ui);
         // Save before changing the shared or live configuration. Idempotent
         // requests avoid wear only when this exact value is already durable.
         if(next==persisted || save(next)) {
             current=persisted=next;dirty=false;save_failed=false;result=1;
+            changed_data=(p[3]&SETTINGS_DATA)!=0; data_value=ui.uart;
         } else {save_failed=true;result=2;ui_model_init(&ui,current);}
     }
     *reply=(bridge_packet_t){.bytes={1,SETTINGS_EVENT,result,ui_mode(&ui),ui.uart}};
@@ -68,6 +70,7 @@ int device_settings_command(const uint8_t p[20],bridge_packet_t *reply) {
     wire_put_u32(reply->bytes+16,wire_u32(p+16));
     xSemaphoreGive(guard);
     if(p[2])board_status_led_feedback(result==1?BOARD_FEEDBACK_CHANGED:BOARD_FEEDBACK_ERROR);
+    if(result==1 && changed_data)dual_link_data_mode_changed(data_value);
     return 0;
 }
 bool device_settings_local(unsigned action) {
@@ -78,8 +81,21 @@ bool device_settings_local(unsigned action) {
     else if(action==DEVICE_LOCAL_DATA)ui.uart=!ui.uart;
     else if(action==DEVICE_LOCAL_BLE)ui_set_mode(&ui,0);
     else ui_cycle_mode(&ui);
-    uint32_t next=ui_model_settings(&ui);
+    uint32_t next=ui_model_settings(&ui); bool changed_data=action==DEVICE_LOCAL_DATA;
+    bool data_value=ui.uart;
     bool ok=next==persisted || save(next);
+    if(ok){current=persisted=next;dirty=false;save_failed=false;board_status_led_sound(ui.sound);}
+    else save_failed=true;
+    xSemaphoreGive(guard);
+    if(ok && changed_data)dual_link_data_mode_changed(data_value);
+    return ok;
+}
+bool device_settings_sync_data(bool uart) {
+    if(!atomic_load(&initialized))return false;
+    xSemaphoreTake(guard,portMAX_DELAY);
+    ui_model_t ui;ui_model_init(&ui,current);ui.uart=uart;
+    uint32_t next=ui_model_settings(&ui);
+    bool ok=next==current || save(next);
     if(ok){current=persisted=next;dirty=false;save_failed=false;board_status_led_sound(ui.sound);}
     else save_failed=true;
     xSemaphoreGive(guard);
@@ -92,11 +108,11 @@ static void step(void) {
         save_failed=!save(value);
         if(!save_failed){persisted=value;dirty=false;}else retry_at=millis()+10000;
     }
-    xSemaphoreGive(guard);
     ui_model_t ui;ui_model_init(&ui,value);
+    board_status_led_sound(ui.sound);
+    xSemaphoreGive(guard);
     // Never hold the settings mutex while resetting a transport. In particular,
     // the USB parser holds its own mutex while executing a settings request.
-    board_status_led_sound(ui.sound);
     network_set_mode(ui_mode(&ui));uart_bridge_configure(ui.uart,ui_uart_baud(&ui));
 }
 static void worker(void *arg) {
@@ -111,5 +127,6 @@ void device_settings_init(void) {
     ui_model_t ui;ui_model_init(&ui,stored);current=ui_model_settings(&ui);persisted=stored;
     atomic_store(&initialized,true);
     step();
+    if(ui.sound)board_status_led_beep();
     ESP_ERROR_CHECK(xTaskCreate(worker,"settings",3072,NULL,2,NULL)==pdPASS?ESP_OK:ESP_ERR_NO_MEM);
 }

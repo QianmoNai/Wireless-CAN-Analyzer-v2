@@ -21,16 +21,23 @@ void board_status_led_activity(unsigned channel);
 // Coalesced error alert; worker rate-limits the passive buzzer.
 void board_status_led_alert(void);
 void board_status_led_pairing(bool active);
+void board_status_led_group(unsigned group, bool preview);
+void board_status_led_group_link(bool enabled, bool connected);
 void board_status_led_network(unsigned state);
 // Short local feedback overlay for a physical key action. The status worker
 // owns the WS2812 and buzzer timing; callers never touch either from a key ISR.
 void board_status_led_feedback(unsigned code);
 void board_status_led_sound(bool enabled);
+// Request a short tone without overriding the mode indicators.
+void board_status_led_beep(void);
 #else
 static inline void board_status_led_activity(unsigned channel) {(void)channel;}
 static inline void board_status_led_alert(void) {}
 static inline void board_status_led_pairing(bool active) {(void)active;}
+static inline void board_status_led_group(unsigned group, bool preview) {(void)group;(void)preview;}
+static inline void board_status_led_group_link(bool enabled, bool connected) {(void)enabled;(void)connected;}
 static inline void board_status_led_network(unsigned state) {(void)state;}
 static inline void board_status_led_feedback(unsigned code) {(void)code;}
 static inline void board_status_led_sound(bool enabled) {(void)enabled;}
+static inline void board_status_led_beep(void) {}
 #endif

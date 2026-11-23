@@ -20,7 +20,16 @@ HAL_StatusTypeDef CAN_Bus_Init(void)
   RCC_PeriphCLKInitTypeDef clock = {0};
   GPIO_InitTypeDef gpio = {0};
   clock.PeriphClockSelection = RCC_PERIPHCLK_FDCAN;
-  clock.FdcanClockSelection = RCC_FDCANCLKSOURCE_HSE;
+  /* 25 MHz HSE / 5 * 80 / 10 = 40 MHz PLL2Q. SYSCLK remains on HSI. */
+  __HAL_RCC_PLL_PLLSOURCE_CONFIG(RCC_PLLSOURCE_HSE);
+  clock.PLL2.PLL2M = 5;
+  clock.PLL2.PLL2N = 80;
+  clock.PLL2.PLL2P = 2;
+  clock.PLL2.PLL2Q = 10;
+  clock.PLL2.PLL2R = 2;
+  clock.PLL2.PLL2RGE = RCC_PLL2VCIRANGE_2;
+  clock.PLL2.PLL2VCOSEL = RCC_PLL2VCOWIDE;
+  clock.FdcanClockSelection = RCC_FDCANCLKSOURCE_PLL2;
   if (HAL_RCCEx_PeriphCLKConfig(&clock) != HAL_OK) return HAL_ERROR;
   __HAL_RCC_GPIOD_CLK_ENABLE();
   __HAL_RCC_FDCAN_CLK_ENABLE();
@@ -54,11 +63,11 @@ static HAL_StatusTypeDef controller_init(FDCAN_HandleTypeDef *h, FDCAN_GlobalTyp
   h->Init.AutoRetransmission = ENABLE;
   h->Init.TransmitPause = DISABLE;
   h->Init.ProtocolException = DISABLE;
-  /* 25 MHz / (1 * (1 + 19 + 5)) = 1 Mbit/s, sample point 80%. */
-  h->Init.NominalPrescaler = 1000000U / rate;
+  /* 40 MHz / (prescaler * 20 TQ), sample point 80%. */
+  h->Init.NominalPrescaler = 2000000U / rate;
   h->Init.NominalSyncJumpWidth = 4;
-  h->Init.NominalTimeSeg1 = 19;
-  h->Init.NominalTimeSeg2 = 5;
+  h->Init.NominalTimeSeg1 = 15;
+  h->Init.NominalTimeSeg2 = 4;
   h->Init.DataPrescaler = 5;
   h->Init.DataSyncJumpWidth = 2;
   h->Init.DataTimeSeg1 = 7;

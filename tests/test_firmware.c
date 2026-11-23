@@ -68,6 +68,7 @@ static int scenario,now_ms,tx_num,final_stage,final_count,rate_changes,driver_st
 static bool link_up,busy,stop_flag,timer_active;
 static unsigned owner_priority;
 static twai_event_callbacks_t driver_callbacks;static unsigned node_creates;
+static unsigned can2_recoveries;
 static const twai_frame_t *inflight;
 static uint8_t snapshot[8];static uint32_t snapshot_id;static size_t snapshot_len;
 static uint8_t last_data[8];static int last_tx_ms;
@@ -143,14 +144,21 @@ int twai_new_node_onchip(const twai_onchip_node_config_t*c,twai_node_handle_t*n)
 #else
  assert(c->io_cfg.tx==21&&c->io_cfg.rx==22);
 #endif
- assert(c->bit_timing.bitrate==1000000);assert(c->clk_src==(CONFIG_IDF_TARGET_ESP32C5_VALUE ? TWAI_CLK_SRC_PLL_F80M : TWAI_CLK_SRC_APB));*n=(void*)1;return 0;}
+ assert(c->bit_timing.bitrate==1000000);assert(c->clk_src==(CONFIG_IDF_TARGET_ESP32C5_VALUE ? TWAI_CLK_SRC_PLL_F80M : TWAI_CLK_SRC_APB));*n=(void*)(uintptr_t)(node_creates==2?2:1);return 0;}
 
 int twai_node_register_event_callbacks(twai_node_handle_t n,const twai_event_callbacks_t*c,void*x){driver_callbacks=*c;return 0;}
 int twai_node_enable(twai_node_handle_t n){driver_state=0;return 0;}
 int twai_node_disable(twai_node_handle_t n){driver_state=3;return 0;}
 int twai_node_reconfig_timing(twai_node_handle_t n,const twai_timing_advanced_config_t*t,const void*f){assert(driver_state==3);assert(t->brp==(scenario==14?8:4)&&t->tseg_1==15&&t->tseg_2==4);rate_changes++;return 0;}
-int twai_node_get_info(twai_node_handle_t n,twai_node_status_t*s,void*x){memset(s,0,sizeof(*s));s->state=driver_state;return 0;}
-int twai_node_recover(twai_node_handle_t n){if(scenario!=17)driver_state=0;return 0;}
+int twai_node_get_info(twai_node_handle_t n,twai_node_status_t*s,void*x){
+ memset(s,0,sizeof(*s));
+ if(n==(void*)2)s->state=scenario==17 && now_ms>=600 && now_ms<1600?TWAI_ERROR_BUS_OFF:TWAI_ERROR_ACTIVE;
+ else s->state=driver_state;
+ return 0;}
+int twai_node_recover(twai_node_handle_t n){
+ if(n==(void*)2){assert(scenario==17);can2_recoveries++;}
+ else if(scenario!=17)driver_state=0;
+ return 0;}
 int twai_node_receive_from_isr(twai_node_handle_t n,twai_frame_t*f){if(!receive_ready)return 2;receive_ready=false;f->header=receive_header;return 0;}
 int twai_node_transmit(twai_node_handle_t n,const twai_frame_t*f,int wait){assert(!inflight);assert(f->buffer_len<=8);snapshot_id=f->header.id;snapshot_len=f->buffer_len;memcpy(snapshot,f->buffer,f->buffer_len);memset(last_data,0,8);memcpy(last_data,f->buffer,f->buffer_len);tx_num++;last_tx_ms=now_ms;if(dual_test_case){assert(f->header.ide==!!(dual_test_flags&1)&&f->header.rtr==!!(dual_test_flags&2));}
  if(scenario==19||dual_test_case==32)return ESP_ERR_INVALID_STATE;inflight=f;return 0;}
@@ -167,7 +175,9 @@ void ble_bridge_init(QueueHandle_t q,QueueHandle_t queries){
  if(scenario==6)stop_flag=true;
 }
 static unsigned rate_events,identity_events;
+static bridge_packet_t last_published;
 void ble_bridge_publish(const bridge_packet_t*p){
+ last_published=*p;
  if(p->bytes[1]==28){identity_events++;
   assert(p->bytes[2]==2 && p->bytes[8]==2 && p->bytes[11]==1);
 #if CONFIG_IDF_TARGET_ESP32C5
@@ -252,6 +262,7 @@ int main(void){
    for(unsigned i=0;i<4;i++)assert(wire_u32(query_acks[i].bytes+16)==0x111+i);
    assert(query_acks[0].bytes[2]==0&&query_acks[1].bytes[2]==0&&query_acks[2].bytes[2]==0&&query_acks[3].bytes[2]==1);
   }else if(scenario==17){
+   assert(can2_recoveries==(CONFIG_IDF_TARGET_ESP32C5_VALUE?1:0));
    assert(query_ack_count==4&&tx_num>1000);
    for(unsigned i=0;i<4;i++)assert(wire_u32(query_acks[i].bytes+16)==0x201+i);
    assert(query_acks[0].bytes[2]==4&&query_acks[0].bytes[3]==POLL_ERR_BUS_OFF);
@@ -266,18 +277,19 @@ int main(void){
  count_tx(false,POLL_ERR_ACK|POLL_ERR_ARB);assert(tx_arbitration==1&&tx_failed==1);
  count_tx(false,0);count_tx(false,POLL_ERR_DRIVER);count_tx(false,POLL_ERR_BIT);assert(tx_failed==4);
  count_tx(true,POLL_ERR_ARB|POLL_ERR_ACK);assert(tx_count==1&&tx_failed==4&&tx_arbitration==1);
- bridge_packet_t raw={.bytes={1,0x10,0,4}};report_tx(&raw,false,POLL_ERR_ARB,true);assert(raw.bytes[1]==3&&raw.bytes[2]==0x80&&tx_arbitration==2&&tx_failed==4);
+ bridge_packet_t raw={.bytes={1,0x10,0,4}};report_tx(&raw,false,POLL_ERR_ARB,true);assert(last_published.bytes[1]==3&&last_published.bytes[2]==0x80&&tx_arbitration==2&&tx_failed==4);
  // Type 3 reasons encode real completion flags independently of EXT/RTR.
  const uint8_t errors[]={POLL_ERR_ACK,POLL_ERR_BIT,POLL_ERR_FORM,POLL_ERR_STUFF,POLL_ERR_DRIVER,POLL_ERR_ARB|POLL_ERR_ACK,POLL_ERR_ACK|POLL_ERR_BIT|POLL_ERR_FORM|POLL_ERR_STUFF|POLL_ERR_DRIVER,0,POLL_ERR_UNKNOWN,POLL_ERR_BUS_OFF,POLL_ERR_ARB};
  const uint8_t flags[]={4,8,16,32,64,4,0x7c,0,0,0,0x80};
  for(unsigned frame_flags=0;frame_flags<4;frame_flags++)for(unsigned i=0;i<sizeof(errors);i++){
-  bridge_packet_t p={.bytes={1,0x10,0x1c|frame_flags,8}};wire_put_u32(p.bytes+4,0x12345);wire_put_u32(p.bytes+16,0xabc);memcpy(p.bytes+8,(uint8_t[]){1,2,3,4,5,6,7,8},8);
+  bridge_packet_t p={.bytes={1,0x10,0x20|frame_flags,8}};wire_put_u32(p.bytes+4,0x12345);wire_put_u32(p.bytes+16,0xabc);memcpy(p.bytes+8,(uint8_t[]){1,2,3,4,5,6,7,8},8);
   bridge_packet_t before=p;unsigned failures=tx_failed,arbitration=tx_arbitration,successes=tx_count;
   report_tx(&p,false,errors[i],false);
-  assert(p.bytes[1]==3&&p.bytes[2]==(frame_flags|flags[i]));
-  assert(!memcmp(p.bytes+3,before.bytes+3,17)); // ID/DLC/data/token unchanged.
+  assert(last_published.bytes[1]==3&&last_published.bytes[2]==(frame_flags|flags[i]));
+  assert(!memcmp(&p,&before,sizeof(p)));
+  assert(!memcmp(last_published.bytes+3,before.bytes+3,17)); // ID/DLC/data/token unchanged.
   assert(tx_failed==failures+(errors[i]!=POLL_ERR_ARB)&&tx_arbitration==arbitration+(errors[i]==POLL_ERR_ARB)&&tx_count==successes);
-  report_tx(&p,true,errors[i],false);assert(p.bytes[1]==2&&p.bytes[2]==frame_flags&&tx_count==successes+1);
+  report_tx(&p,true,errors[i],false);assert(last_published.bytes[1]==2&&last_published.bytes[2]==(0x20|frame_flags)&&tx_count==successes+1);
  }
  // RX estimates are counted at the ISR even when its software queue is full.
  rx_queue=xQueueCreate(1,sizeof(rx_message_t));can_load_reset(&bus_load,1000000,0);

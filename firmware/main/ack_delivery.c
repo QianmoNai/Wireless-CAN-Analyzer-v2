@@ -14,6 +14,9 @@ bool bridge_packet_is_raw(const bridge_packet_t *packet)
     // Query completions are ordinary telemetry. Explicit send tokens retain
     // their previous control priority; management ACKs use a separate queue.
     if(type==2||type==3)return wire_u32(packet->bytes+16)==0;
+    // A 64-byte FD echo and its TX completion can arrive together (16
+    // fragments each). Keep RX telemetry out of the 16-slot control queue.
+    if(type==0x1d)return (packet->bytes[2]&0x80)==0;
     return type==1||type==11||type==13||type==19;
 }
 

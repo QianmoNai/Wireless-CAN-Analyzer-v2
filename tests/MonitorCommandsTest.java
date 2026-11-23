@@ -12,6 +12,9 @@ public final class MonitorCommandsTest {
         }
         if(MonitorCommands.allowed(null)||MonitorCommands.allowed(new byte[19]))throw new AssertionError();
         byte[] p=new byte[20];p[0]=1;p[1]=0x13;p[2]=16;if(!MonitorCommands.allowed(p))throw new AssertionError();
+        byte[] manual=new byte[20];manual[0]=1;manual[1]=0x10;
+        if(!"CAN_COMMAND_INVALID".equals(MonitorCommands.manualRejection(manual)))throw new AssertionError("CAN rejection code");
+        if(!"CAN_COMMAND_INVALID".equals(MonitorCommands.manualRejection(new byte[19])))throw new AssertionError("format rejection code");
         p[2]=17;if(MonitorCommands.allowed(p))throw new AssertionError();
         p[2]=0;if(MonitorCommands.allowed(p))throw new AssertionError();
         byte[] uart=new byte[20];uart[0]=1;uart[1]=0x18;uart[2]=12;uart[16]=1;

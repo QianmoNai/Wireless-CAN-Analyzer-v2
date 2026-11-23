@@ -8,7 +8,7 @@ import socket
 import ssl
 import sys
 import time
-from .protocol import SERVICE, WRITE, NOTIFY, BATCH_NOTIFY, NETWORK, PORT, ipv4, secret, wifi_commands
+from .protocol import SERVICE, WRITE, NOTIFY, BATCH_NOTIFY, COMPACT_NOTIFY, NETWORK, PORT, ipv4, secret, wifi_commands
 
 
 _MONOTONIC_MS_MAX = (2**63-1)//1000
@@ -231,6 +231,7 @@ class BleTransport:
     def __init__(self, received, disconnected):
         self.received, self.disconnected = received, disconnected
         self.client = None
+        self.interval_request = None
         self.closed = False
         self.provision_authenticated = False
         self.wifi_apply_acked = False
@@ -248,8 +249,23 @@ class BleTransport:
             # The optional characteristic batches complete v1 packets without
             # changing legacy c0de0003 or requiring a control/CAN command.
             get_characteristic = getattr(self.client.services, 'get_characteristic', lambda _: None)
-            batched = get_characteristic(BATCH_NOTIFY) is not None
-            await self.client.start_notify(BATCH_NOTIFY if batched else NOTIFY, self.notification)
+            if get_characteristic(COMPACT_NOTIFY) is not None:
+                characteristic, callback = COMPACT_NOTIFY, self.compact_notification
+            elif get_characteristic(BATCH_NOTIFY) is not None:
+                characteristic, callback = BATCH_NOTIFY, self.notification
+            else:
+                characteristic, callback = NOTIFY, self.notification
+            await self.client.start_notify(characteristic, callback)
+            if sys.platform == 'win32' and characteristic != NOTIFY:
+                # Keep the preference for this connection only. Older Windows
+                # and Bleak backends can still use the negotiated interval.
+                try:
+                    from winrt.windows.devices.bluetooth import BluetoothLEPreferredConnectionParameters
+                    device_handle = self.client._backend._requester
+                    self.interval_request = device_handle.request_preferred_connection_parameters(
+                        BluetoothLEPreferredConnectionParameters.throughput_optimized)
+                except (ImportError, AttributeError, OSError, RuntimeError):
+                    pass
         except BaseException:
             await self.close()
             raise
@@ -263,11 +279,40 @@ class BleTransport:
         for offset in range(0, len(data), 20):
             self.received(bytes(data[offset:offset+20]))
 
+    def compact_notification(self, sender, data):
+        # The compact characteristic also carries unchanged v1 records, including FD fragments.
+        if data[:2] != b'\xd3\x17':
+            self.notification(sender, data)
+            return
+        if not 36 <= len(data) <= 200:
+            return
+        shared, literal = data[2:4]
+        end = 12 + 12 * shared
+        if not (2 <= shared <= 15 and literal <= 1 and len(data) == end + 20 * literal
+                and data[4:6] == b'\x01\x01' and data[7] <= 8):
+            return
+        if literal and data[end] != 1:
+            return
+        header = bytes(data[4:12])
+        for offset in range(12, end, 12):
+            self.received(header + bytes(data[offset:offset+12]))
+        if literal:
+            self.received(bytes(data[end:]))
+
     def lost(self):
+        self.release_interval_request()
         self.provision_authenticated = False
         self.wifi_disconnected.set()
         if not self.closed and not self.wifi_handoff_expected:
             self.disconnected('蓝牙连接已断开')
+
+    def release_interval_request(self):
+        request, self.interval_request = self.interval_request, None
+        if request is not None:
+            try:
+                request.close()
+            except (OSError, RuntimeError):
+                pass  # Windows can already have invalidated the lost connection.
 
     async def write(self, p):
         if self.closed or not self.client or not self.client.is_connected:
@@ -363,6 +408,7 @@ class BleTransport:
     async def close(self):
         self.closed = True
         self.provision_authenticated = False
+        self.release_interval_request()
         if self.client and self.client.is_connected:
             await self.client.disconnect()
 

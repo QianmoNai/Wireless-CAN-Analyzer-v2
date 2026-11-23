@@ -22,6 +22,7 @@
 #include "board_can.h"
 #if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32C5
 #include "firmware_ota.h"
+#include "hal/twaifd_ll.h"
 #endif
 #include "uart_bridge.h"
 #include "dual_link.h"
@@ -83,14 +84,19 @@ static atomic_bool tx_inflight;
 static uint8_t fd_data[64], fd_count, fd_index, fd_len, fd_dlc, fd_flags, fd_channel;
 static uint32_t fd_id, fd_token;
 static bool fd_tx_active;
-/* Classic result reason bits share bits 5..6 with the v2 channel selector.
- * Keep the selector across a failure->completion pair so a stuffing/driver
- * reason cannot be mistaken for a channel on the subsequent success event. */
-static uint8_t tx_result_channel;
-static bool tx_result_channel_pending;
 typedef struct { bool success; uint8_t errors; } tx_result_t;
 static bool on_error(twai_node_handle_t node, const twai_error_event_data_t *event, void *ctx)
 {
+#if defined(ESP_PLATFORM) && CONFIG_IDF_TARGET_ESP32C5
+    // Nodes are allocated in controller order; ctx is the one-based CAN port.
+    // IDF 6.0.2 clears INT_STAT before this callback. While DOR remains set
+    // the peripheral immediately raises DOI again and can starve the RTOS.
+    twaifd_dev_t *hw = TWAIFD_LL_GET_HW((uintptr_t)ctx - 1);
+    if (hw->status.val & TWAIFD_DOR) {
+        twaifd_ll_set_operate_cmd(hw, TWAIFD_LL_HW_CMD_CLR_OVERRUN);
+        twaifd_ll_clr_intr_status(hw, TWAIFD_LL_INTR_DATA_OVERRUN);
+    }
+#endif
     if(atomic_load(&tx_inflight)) {
         uint8_t flags=(event->err_flags.arb_lost?POLL_ERR_ARB:0)
             |(event->err_flags.ack_err?POLL_ERR_ACK:0)|(event->err_flags.bit_err?POLL_ERR_BIT:0)
@@ -167,7 +173,7 @@ static void rx_task(void *arg)
         }
     }
 }
-static void report_tx(bridge_packet_t *packet, bool success, uint8_t errors, bool log_frame)
+static void report_tx(const bridge_packet_t *command, bool success, uint8_t errors, bool log_frame)
 {
     if(fd_tx_active){
         unsigned count=(fd_len+3)/4;if(!count)count=1;
@@ -183,18 +189,15 @@ static void report_tx(bridge_packet_t *packet, bool success, uint8_t errors, boo
         fd_tx_active=false;
         return;
     }
+    /* Retries reuse the command. Format a separate completion so error bits
+     * can never become channel, FD, BRS or ESI bits on a later transmit. */
+    bridge_packet_t completion = *command;
+    bridge_packet_t *packet = &completion;
     packet->bytes[1] = success ? 2 : 3;
     count_tx(success,errors);
-    if(!success){
-        tx_result_channel = packet->bytes[2] & 0x60;
-        tx_result_channel_pending = true;
-    }
-    packet->bytes[2] &= 0x03; // Rebuild flags without stale outcome bits.
-    if(success && tx_result_channel_pending){
-        packet->bytes[2] |= tx_result_channel;
-        tx_result_channel_pending = false;
-    }
-    else if(!success) packet->bytes[2] |= tx_result_channel;
+    /* Type 3 dedicates bits 2..7 to the error reason. The host can
+     * correlate the requested channel using the command sequence number. */
+    packet->bytes[2] &= success ? 0x23 : 0x03;
     if(!success){
         if(errors==POLL_ERR_ARB)packet->bytes[2]|=0x80; // contention only; hidden by monitor UI
         else packet->bytes[2]|=(errors&(POLL_ERR_ACK|POLL_ERR_BIT|POLL_ERR_FORM|POLL_ERR_STUFF|POLL_ERR_DRIVER))<<1;
@@ -310,7 +313,8 @@ void app_main(void)
     static twai_frame_t frame;
     uint32_t counter = 0, bitrate = CAN_BITRATE, pulse_sent = 0, pulse_failed = 0;
     dual_can_retry_t dual_retry={0};
-    bool pending = false, recovering = false, demo = false, active_dual = false;
+    bool pending = false, demo = false, active_dual = false;
+    bool port_recovering[CAN_NODE_COUNT] = {false};
     bool pulse = false, final_frame = false;
     uint8_t ending = 0;
     can_rates_t rates;
@@ -374,19 +378,25 @@ void app_main(void)
             if (pulse) ending = 3;
             else ble_bridge_set_motor_busy(false);
         }
-        twai_node_status_t status;
-        ESP_ERROR_CHECK(twai_node_get_info(nodes[0], &status, NULL));
-        if (status.state == TWAI_ERROR_BUS_OFF) {
+        unsigned bus_state = TWAI_ERROR_ACTIVE;
+        for (unsigned i = 0; i < CAN_NODE_COUNT; ++i) {
+            twai_node_status_t status;
+            ESP_ERROR_CHECK(twai_node_get_info(nodes[i], &status, NULL));
+            if (status.state > bus_state) bus_state = status.state;
+            bool off = status.state == TWAI_ERROR_BUS_OFF;
+            if (off && !port_recovering[i]) {
+                ESP_LOGW(TAG, "CAN%u bus-off: starting recovery", i + 1);
+                ESP_ERROR_CHECK(twai_node_recover(nodes[i]));
+            } else if (!off && port_recovering[i]) {
+                ESP_LOGI(TAG, "CAN%u recovered", i + 1);
+            }
+            port_recovering[i] = off;
+        }
+        /* Built-in polls, pulses and demos use CAN1. */
+        bool recovering = port_recovering[0];
+        if (recovering) {
             poll_bus_off(&polls);
             if (pulse) ending = 4;
-            if (!recovering) {
-                ESP_LOGW(TAG, "Bus-off: starting recovery");
-                ESP_ERROR_CHECK(twai_node_recover(nodes[0]));
-                recovering = true;
-            }
-        } else if (recovering) {
-            ESP_LOGI(TAG, "Bus recovered");
-            recovering = false;
         }
         // Query configuration is management, not a CAN frame. Handle it even
         // while hardware TX waits for an idle bus, preserving active/frame.
@@ -433,7 +443,7 @@ void app_main(void)
                     demo = false;
                     unsigned requested_channel = ((command.bytes[2] >> 5) & 1u);
                     unsigned port_index = requested_channel < CAN_NODE_COUNT ? requested_channel : 0;
-                    esp_err_t err = recovering ? ESP_ERR_INVALID_STATE : set_bitrate(nodes[port_index], requested);
+                    esp_err_t err = port_recovering[port_index] ? ESP_ERR_INVALID_STATE : set_bitrate(nodes[port_index], requested);
                     if (err == ESP_OK) {
                         bitrate = requested;
                         int64_t changed = esp_timer_get_time();
@@ -519,7 +529,7 @@ void app_main(void)
             bridge_packet_t identity;
             device_info_packet(&identity,esp_app_get_description()->version);
             ble_bridge_publish(&identity);
-            bridge_packet_t packet = {.bytes = {1, 4, status.state, demo}};
+            bridge_packet_t packet = {.bytes = {1, 4, bus_state, demo}};
             wire_put_u32(packet.bytes + 4, atomic_load(&rx_count));
             wire_put_u32(packet.bytes + 8, tx_count);
             wire_put_u32(packet.bytes + 12, tx_failed);

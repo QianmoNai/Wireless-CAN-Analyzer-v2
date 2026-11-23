@@ -67,21 +67,28 @@ window.addEventListener('keydown',event=>{
 window.addEventListener('pagehide',()=>closeDetailChartFullscreen());
 document.addEventListener('visibilitychange',()=>{if(document.hidden){cancelDetailPaint();closeDetailChartFullscreen()}else if(detailMotor)requestDetailPaint()});
 window.addEventListener('resize',()=>{if(detailChartKey!==null)drawDetail()});
-function detailRateKey(m){const c=m.config;return c.profile+':'+c.id+':'+c.feedbackId}
+// Dual-port firmware summaries do not identify the physical bus. Use the
+// existing raw feed, selecting the port before decoding and sampling.
+const portSampleDue=new Map();
+function portDetail(){return detailMotor&&usesPortFeedback()}
+function detailRateKey(m){return ConfigIO.motorRateKey(m.config)}
 let detailRateCache;try{detailRateCache=ConfigIO.readField('detailRates')||{}}catch(e){detailRateCache={}}
 window.detailRateFor=function(m){const hz=detailRateCache[detailRateKey(m)];return Number.isInteger(hz)&&hz>=1&&hz<=1000?hz:100};
 function resetDetailRates(){detailRatePrevious=null;detailRateAt=0;detailCanHz=null;detailSampleCountHz=null;detailAppCount=0;detailAppWindow=performance.now();detailAppHz=null;}
 function saveDetailSampleRate(){
  if(!detailMotor)return;const raw=$('detailSampleHz').value.trim(),hz=Number(raw);
  if(!raw||!Number.isInteger(hz)||hz<1||hz>1000){$('detailSampleResult').textContent='频率须为 1–1000 Hz 的整数';return;}
- if(!connected||!detailMaxHz){$('detailSampleResult').textContent='请连接并更新 ESP32 固件后设置';return;}
- if(hz>detailMaxHz){$('detailSampleResult').textContent='当前固件最高支持 '+detailMaxHz+' Hz';return;}
+ if(!connected||(!portDetail()&&!detailMaxHz)){$('detailSampleResult').textContent='请连接并更新 ESP32 固件后设置';return;}
+ if(!portDetail()&&hz>detailMaxHz){$('detailSampleResult').textContent='当前固件最高支持 '+detailMaxHz+' Hz';return;}
  try{const previous=detailRateCache,rates={};for(const m of watchedMotors){const key=detailRateKey(m);if(Number.isInteger(previous[key]))rates[key]=previous[key];}rates[detailRateKey(detailMotor)]=hz;ConfigIO.writeField('detailRates',rates);detailRateCache=rates;}catch(e){$('detailSampleResult').textContent='保存失败，请重试';return;}
+ if(portDetail()){
+  portSampleDue.clear();detailAppliedHz=hz;$('detailSampleResult').textContent='已应用本机采样上限 '+hz+' Hz';return;
+ }
  if(detailReady&&hz===detailAppliedHz){$('detailSampleResult').textContent='已应用上报上限 '+hz+' Hz';publishDashboard();return;}
  detailReady=false;clearDetail();resetDetailStream();resetDetailRates();$('detailSampleResult').textContent='正在应用 '+hz+' Hz…';publishDashboard();
 }
 window.motorDetailRates=function(d){
- if(!detailMotor||!connected||!detailReady||d.key!==JSON.stringify(detailMotor.config))return;
+ if(!detailMotor||portDetail()||!connected||!detailReady||d.key!==JSON.stringify(detailMotor.config))return;
  if(detailRatePrevious){const ms=(d.elapsed-detailRatePrevious.elapsed)>>>0;if(ms>0&&ms<=5000){detailCanHz=((d.received-detailRatePrevious.received)>>>0)*1000/ms;detailSampleCountHz=((d.sampled-detailRatePrevious.sampled)>>>0)*1000/ms;}}
  detailRatePrevious=d;detailRateAt=Date.now()-Math.max(0,Number(d.age)||0);
 };
@@ -89,10 +96,10 @@ function clearDetail(){detailFrozenDraw=null;detailSampleHead=0;detailFrozenSamp
 function openMotorDetail(m){
  closeDetailChartFullscreen();
  if(detailPlotObserver)detailPlotObserver.disconnect();
- detailMotor=m;activeWatch=m;detailReady=false;resetDetailRates();$('detailSampleHz').value=detailRateFor(m);$('detailSampleResult').textContent='';m.feedback=null;m.time=0;
+ detailMotor=m;activeWatch=m;portSampleDue.clear();detailReady=!!portDetail()&&connected;if(detailReady)detailAppliedHz=detailRateFor(m);resetDetailRates();$('detailSampleHz').value=detailRateFor(m);$('detailSampleResult').textContent='';m.feedback=null;m.time=0;
  document.body.classList.add('motor-detail');document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!=='view-detail');
  const c=m.config,p=Motors.profiles[c.profile],dm=p.family==='dm';
- $('detailName').textContent=c.name||p.name;$('detailAddress').textContent=p.name+(p.family==='imu'?' · IMU ID ':' · 电机 ID ')+watchHex(c.id)+' · RX '+watchHex(c.feedbackId);
+ $('detailName').textContent=c.name||p.name;$('detailAddress').textContent='CAN'+c.canPort+' · '+p.name+(p.family==='imu'?' · IMU ID ':' · 电机 ID ')+watchHex(c.id)+' · RX '+watchHex(c.feedbackId);
  $('detailSource').textContent=detailChannel||$('deviceName').textContent;
  $('detailQueryPanel').hidden=!dm;$('detailHz').value=c.pollHz||100;
  detailSeries=p.rawAngle?[{label:'机械角度',key:'position',unit:'raw',display:'angle'},{label:'输出转矩',key:'effort',unit:'raw',display:'effort'}]:p.family==='imu'?Motors.imuSeries():[{label:dm?'位置':'转子角度',key:'position',unit:dm?'rad':'°',display:'angle'},{label:'速度',key:'speed',unit:dm?'rad/s':'rpm',display:'speed'},{label:dm?'扭矩':'电流反馈',key:'effort',unit:dm?'N·m':'raw',display:'effort'},{label:dm?'温度 · 电机 / MOS':'温度',key:'temperature',extra:dm?'mosTemperature':null,unit:'°C',display:'temperature'}];
@@ -105,13 +112,24 @@ function closeMotorDetail(notify=true,target='motor'){closeDetailChartFullscreen
 function detailHome(){closeMotorDetail(false);if(window.CanAndroid&&typeof CanAndroid.home==='function')CanAndroid.home();else showTab('motor')}
 function detailRetarget(m){if(m!==detailMotor)return;closeDetailChartFullscreen();detailReady=false;clearDetail();resetDetailStream();if(window.CanAndroid&&typeof CanAndroid.showDetail==='function')CanAndroid.showDetail(JSON.stringify(m.config))}
 window.motorDetailSupport=d=>{detailSupported=!!d.supported;detailMaxHz=d.maxHz||0;detailChannel=d.channel||'';if(detailMotor)$('detailSource').textContent=detailChannel;refreshDetail()};
-window.motorDetailMode=d=>{if(detailMotor){if(d.mode!==2)closeDetailChartFullscreen();detailReady=d.mode===2;detailAppliedHz=d.hz||20;resetDetailRates();$('detailSampleResult').textContent=detailReady?'已应用上报上限 '+detailAppliedHz+' Hz':'';clearDetail();resetDetailStream();detailMotor.feedback=null;detailMotor.time=0;refreshDetail()}};
-function appendDetailSample(m,hex,age){
- const a=parsePacket(hex);if(!a||a[1]!==11||(a[2]&3)||a[3]>8)return;
+window.motorDetailMode=d=>{if(detailMotor){const local=portDetail()&&d.mode===0;if(d.mode!==2&&!local)closeDetailChartFullscreen();portSampleDue.clear();detailReady=local||d.mode===2&&!portDetail();detailAppliedHz=local?detailRateFor(detailMotor):d.hz||20;resetDetailRates();$('detailSampleResult').textContent=detailReady?'已应用上报上限 '+detailAppliedHz+' Hz':'';clearDetail();resetDetailStream();detailMotor.feedback=null;detailMotor.time=0;refreshDetail()}};
+function appendDetailSample(m,a,age,fromPort=false){
+ if(!a||(a[2]&3)||a[3]>8||1+((a[2]>>5)&1)!==m.config.canPort)return;
+ if(fromPort){
+  if(a[1]!==1||u32(a,4)!==m.config.feedbackId)return;
+ }else if(a[1]!==11||portDetail())return;
  const c=m.config,p=Motors.profiles[c.profile],data=Array.from(a.slice(8,8+a[3]));let f;
  try{f=p.family==='imu'?Motors.imuFeedback(c.feedbackId,c.feedbackId,data):p.family==='dji'?Motors.djiFeedback(c.profile,c.id,c.feedbackId,data,c.feedbackId):Motors.dmFeedback(c.id,c.feedbackId,c.feedbackId,data,c.limits)}catch(e){return}
  if(!f||!f.values)return;
- const stamp=u32(a,16),now=Date.now()-Math.max(0,Number(age)||0);if(detailLastStamp!==null){const delta=(stamp-detailLastStamp)>>>0;if(delta>0x7fffffff){clearDetail();resetDetailStream();}else detailClock+=delta;}
+ const stamp=u32(a,16);
+ if(fromPort){
+  const group=p.family==='imu'?a[8]:0;
+  const period=(p.family==='imu'?4000:1000)/detailAppliedHz;
+  const due=portSampleDue.get(group);
+  if(due!==undefined&&stamp<due&&due-stamp<=period)return;
+  portSampleDue.set(group,due!==undefined&&stamp>=due&&stamp-due<period?due+period:stamp+period);
+ }
+ const now=Date.now()-Math.max(0,Number(age)||0);if(detailLastStamp!==null){const delta=(stamp-detailLastStamp)>>>0;if(delta>0x7fffffff){clearDetail();resetDetailStream();}else detailClock+=delta;}
  detailLastStamp=stamp;detailLastArrival=now;detailAppCount++;recordDetailFrame(c.feedbackId,data,stamp);if(p.family==='imu'){const old=m.feedback;const times={...(old&&old.times)};for(const k of Object.keys(f.values))times[k]=now;m.feedback={...f,values:{...(old&&old.values),...f.values},times};}else m.feedback=f;m.time=now;watchedDirty=true;
  detailSamples.push({t:detailClock,values:f.values});
  while(detailSamples.length-detailSampleHead>60000||(detailSamples.length-detailSampleHead>1&&detailClock-detailSamples[detailSampleHead].t>60000))detailSampleHead++;
@@ -119,12 +137,12 @@ function appendDetailSample(m,hex,age){
  // Record every sample; paint the latest state once per screen refresh.
  requestDetailPaint();
 }
-window.motorDetailSample=function(d){const m=detailMotor;if(!m||!connected||!detailReady||JSON.stringify(m.config)!==d.key)return;appendDetailSample(m,d.hex,d.age)};
+window.motorDetailSample=function(d){const m=detailMotor;if(!m||!connected||!detailReady||JSON.stringify(m.config)!==d.key)return;appendDetailSample(m,parsePacket(d.hex),d.age)};
 window.motorDetailSamples=function(d,deliveryAge){
  // A native batch has one config key. Validate it once before synchronous
  // delivery; each sample still retains its own bytes, age and timestamp.
  const m=detailMotor;if(!m||!connected||!detailReady||JSON.stringify(m.config)!==d.key)return;
- for(const item of d.items||[])appendDetailSample(m,item.hex,(item.age||0)+deliveryAge);
+ for(const item of d.items||[])appendDetailSample(m,parsePacket(item.hex),(item.age||0)+deliveryAge);
 };
 function detailTogglePause(){detailFrozenSamples=detailFrozen===null?detailSamples.slice(detailSampleHead):[];detailFrozen=detailFrozen===null?detailEnd():null;$('detailPause').textContent=detailFrozen===null?'暂停曲线':'继续曲线';drawDetail()}
 function detailEnd(){return detailClock+(detailLastArrival?Date.now()-detailLastArrival:0)}
@@ -134,13 +152,14 @@ function refreshDetail(){
  const rateText=v=>v===null?'— Hz':v.toFixed(1)+' Hz';
  setFrameText($('detailCanRate'),rateText(connected&&Date.now()-detailRateAt<3000?detailCanHz:null));
  setFrameText($('detailAppRate'),rateText(connected?detailAppHz:null));
- $('detailSampleSave').disabled=!connected||!detailMaxHz||watchBusy();
+ setFrameText($('detailSampleLabel'),portDetail()?'本机采样上限 · Hz':'反馈上报上限 · Hz');
+ $('detailSampleSave').disabled=!connected||(!portDetail()&&!detailMaxHz)||watchBusy();
  $('detailSampleHz').disabled=watchBusy();
- setFrameText($('detailRateNote'),!detailMaxHz?'当前固件固定 20 Hz，更新 ESP32 后支持可调频率。':!detailReady?'等待订阅确认…':'上报上限 '+detailAppliedHz+' Hz · '+(detailSampleCountHz===null?'等待设备统计':'设备采样 '+detailSampleCountHz.toFixed(1)+' Hz')+' · 逐帧记录，按主机刷新绘图');
+ setFrameText($('detailRateNote'),portDetail()?'本机按 CAN'+detailMotor.config.canPort+' 筛选 · 采样上限 '+detailAppliedHz+' Hz':!detailMaxHz?'当前固件固定 20 Hz，更新 ESP32 后支持可调频率。':!detailReady?'等待订阅确认…':'上报上限 '+detailAppliedHz+' Hz · '+(detailSampleCountHz===null?'等待设备统计':'设备采样 '+detailSampleCountHz.toFixed(1)+' Hz')+' · 逐帧记录，按主机刷新绘图');
  const m=detailMotor,fresh=connected&&m.time&&Date.now()-m.time<2000;
  setFrameText($('detailState'),!connected?'通道未连接':!m.time?'等待设备反馈':fresh?'反馈在线 · '+m.feedback.state:'反馈超时 · 保留最后一次读数');const stateClass='detail-status'+(fresh?' fresh':m.time&&connected?' stale':'');if($('detailState').className!==stateClass)$('detailState').className=stateClass;
  setFrameText($('detailNotice'),!connected?'返回首页连接该通道后查看反馈。':detailSupported===false?'请更新该通道的 ESP32 固件以启用单电机订阅。':!detailReady?'正在订阅设备…':Motors.profiles[m.config.profile].family==='imu'?'仅接收主动上报；各类数据独立更新，超过 2 秒未更新显示 —。上报上限按四类数据分配；CAN 数据流显示采样后的帧。':Motors.profiles[m.config.profile].rawAngle?'GM3510 仅上报角度与转矩原始值，无速度和温度字段。':detailMotor.config.profile==='c610'?'C610 不提供温度反馈。':Motors.profiles[m.config.profile].family==='dm'?'温度曲线：绿色为电机，蓝色为 MOS。':'角度为转子单圈角度；电流显示协议原始值 raw。');
- const dm=Motors.profiles[m.config.profile].family==='dm';if(dm){$('detailQuery').checked=m.queryPending?!!m.queryTarget:!!m.polling;$('detailQuery').disabled=!connected||watchBusy()||!window.devicePollingSupported||!!m.queryPending;$('detailHz').disabled=watchBusy()||!!m.queryPending;if(document.activeElement!==$('detailHz'))$('detailHz').value=m.config.pollHz;setFrameText($('detailQueryNote'),m.queryMessage||'查询默认关闭；开启后 ESP32 按设定频率问询此电机。修改频率会停止查询。');}
+ const dm=Motors.profiles[m.config.profile].family==='dm';if(dm){$('detailQuery').checked=m.queryPending?!!m.queryTarget:!!m.polling;$('detailQuery').disabled=m.config.canPort===2||!connected||watchBusy()||!window.devicePollingSupported||!!m.queryPending;$('detailHz').disabled=watchBusy()||!!m.queryPending;if(document.activeElement!==$('detailHz'))$('detailHz').value=m.config.pollHz;setFrameText($('detailQueryNote'),m.config.canPort===2?'当前固件的持续查询只支持 CAN1':m.queryMessage||'查询默认关闭；开启后 ESP32 按设定频率问询此电机。修改频率会停止查询。');}
  for(const s of detailSeries)setFrameText(s.number||(s.number=s.card.querySelector('.detail-number')),detailSeriesValue(s));
  refreshDetailChart();
 }

@@ -8,6 +8,7 @@ function watchHex(id){return '0x'+id.toString(16).toUpperCase().padStart(3,'0')}
 function validateWatch(raw){
  const p=Motors.profiles[raw.profile];if(!p)throw Error('请选择有效型号');
  const c={profile:raw.profile,name:String(raw.name||'').trim().slice(0,32),id:Motors.number(raw.id,'电机 ID',1,p.family==='dji'?p.maxId:0x7fe,true)};
+ c.canPort=Motors.number(raw.canPort===undefined?1:raw.canPort,'物理 CAN 通道',1,2,true);
  if(p.family==='dm'){
   c.pollHz=Motors.number(raw.pollHz===undefined?100:raw.pollHz,'查询频率',1,1000,true);
   c.master=Motors.number(raw.master,'Master ID',0,0x7ff,true);
@@ -19,7 +20,7 @@ function validateWatch(raw){
  return c;
 }
 function watchConflict(a,b){
- if(a.feedbackId!==b.feedbackId)return false;
+ if(a.canPort!==b.canPort||a.feedbackId!==b.feedbackId)return false;
  const af=Motors.profiles[a.profile].family,bf=Motors.profiles[b.profile].family;
  return af!=='dm'||bf!=='dm'||(a.id&15)===(b.id&15);
 }
@@ -32,7 +33,7 @@ function commitWatch(raw,existing=null){
  const c=validateWatch(raw);
  const conflict=watchedMotors.find(m=>m!==existing&&watchConflict(c,m.config));
  if(conflict)throw Error('与「'+(conflict.config.name||Motors.profiles[conflict.config.profile].name)+'」的反馈地址重复或无法区分；请检查返回帧 ID 和电机 ID');
- if(watchedMotors.some(m=>m!==existing&&Motors.profiles[m.config.profile].family===Motors.profiles[c.profile].family&&m.config.id===c.id&&(Motors.profiles[c.profile].feedbackBase===Motors.profiles[m.config.profile].feedbackBase)))throw Error('此型号的电机 ID 已在列表中，请编辑已有电机');
+ if(watchedMotors.some(m=>m!==existing&&m.config.canPort===c.canPort&&Motors.profiles[m.config.profile].family===Motors.profiles[c.profile].family&&m.config.id===c.id&&(Motors.profiles[c.profile].feedbackBase===Motors.profiles[m.config.profile].feedbackBase)))throw Error('此型号的电机 ID 已在列表中，请编辑已有电机');
  if(existing)stopMotorPolling(existing,"配置已更新，查询已停止");
  const m=existing||{};Object.assign(m,{config:c,feedback:null,time:0,homeTemperature:null,temperatureAt:0,mode:null,polling:false,queryPending:false,queryTarget:false,queryMessage:''});
  if(!existing)watchedMotors.push(m);
@@ -41,12 +42,12 @@ function commitWatch(raw,existing=null){
 function openWatchEditor(m=null){
  if(m&&(m.polling||m.queryPending))stopMotorPolling(m,"正在编辑配置，查询已停止");
  if(watchBusy()){watchMessage('请等待设备设置保存完成后编辑');return}
- editingWatch=m;$('watchEditorTitle').textContent=m?'编辑监控设备':'添加监控设备';$('watchSave').textContent=m?'保存修改':'添加到列表';
+ editingWatch=m;$('watchCanPort').value=String(m?m.config.canPort:1);$('watchEditorTitle').textContent=m?'编辑监控设备':'添加监控设备';$('watchSave').textContent=m?'保存修改':'添加到列表';
  $('watchEditorError').textContent='';$('watchName').value=m?m.config.name:'';
  $('watchBrand').value=m&&Motors.profiles[m.config.profile].family!=='dji'?'dm':'dji';populateWatchProfiles(m?m.config.profile:'c620');watchEditorProfileChanged();
  if(m){const c=m.config;$('watchId').value=Motors.profiles[c.profile].family==='dji'?c.id:c.id.toString(16);$('watchFeedback').value=c.feedbackId.toString(16).padStart(3,'0');watchFeedbackAuto=Motors.profiles[c.profile].family==='dji'&&c.feedbackId===Motors.profiles[c.profile].feedbackBase+c.id;if(c.mode){for(const k of ['p','v','t'])$('watch'+k.toUpperCase()).value=c.limits[k]}}
  else { // Suggest a free number for the default profile; never auto-add or auto-send.
-  const p=Motors.profiles[$('watchProfile').value];for(let id=1;id<=p.maxId;id++)if(!watchedMotors.some(m=>m.config.feedbackId===p.feedbackBase+id)){ $('watchId').value=id;break }watchEditorIdChanged();
+  const p=Motors.profiles[$('watchProfile').value];for(let id=1;id<=p.maxId;id++)if(!watchedMotors.some(m=>m.config.canPort===Number($('watchCanPort').value)&&m.config.feedbackId===p.feedbackBase+id)){ $('watchId').value=id;break }watchEditorIdChanged();
  }
  previewWatchAddress();$('watchEditor').hidden=false;$('watchEditor').scrollIntoView({behavior:'smooth',block:'start'});$('watchBrand').focus({preventScroll:true});
 }
@@ -78,9 +79,9 @@ function watchEditorProfileChanged(){
 function watchEditorIdChanged(){const p=Motors.profiles[$('watchProfile').value];if(p.family==='dji'&&watchFeedbackAuto&&/^\d+$/.test($('watchId').value))$('watchFeedback').value=(p.feedbackBase+Number($('watchId').value)).toString(16);previewWatchAddress()}
 function watchEditorRaw(){
  const family=Motors.profiles[$('watchProfile').value].family,feedback=readWatchHex($('watchFeedback').value,'返回帧 ID');
- return {profile:$('watchProfile').value,name:$('watchName').value,id:family==='dji'?Motors.number($('watchId').value,'电机编号',1,8,true):readWatchHex($('watchId').value,'CAN ID'),feedbackId:feedback,master:feedback,pollHz:editingWatch?editingWatch.config.pollHz:100,mode:editingWatch&&editingWatch.config.mode||'mit',limits:{p:$('watchP').value,v:$('watchV').value,t:$('watchT').value}};
+ return {profile:$('watchProfile').value,canPort:Number($('watchCanPort').value),name:$('watchName').value,id:family==='dji'?Motors.number($('watchId').value,'电机编号',1,8,true):readWatchHex($('watchId').value,'CAN ID'),feedbackId:feedback,master:feedback,pollHz:editingWatch?editingWatch.config.pollHz:100,mode:editingWatch&&editingWatch.config.mode||'mit',limits:{p:$('watchP').value,v:$('watchV').value,t:$('watchT').value}};
 }
-function previewWatchAddress(){try{const raw=watchEditorRaw(),p=Motors.profiles[raw.profile];Motors.number(raw.id,'电机 ID',1,p.family==='dji'?p.maxId:0x7fe,true);$('watchAddressPreview').textContent='监听反馈 RX '+watchHex(raw.feedbackId)}catch(e){$('watchAddressPreview').textContent=e.message}}
+function previewWatchAddress(){try{const raw=watchEditorRaw(),p=Motors.profiles[raw.profile];Motors.number(raw.id,'电机 ID',1,p.family==='dji'?p.maxId:0x7fe,true);$('watchAddressPreview').textContent='监听 CAN'+raw.canPort+' · RX '+watchHex(raw.feedbackId)}catch(e){$('watchAddressPreview').textContent=e.message}}
 function saveWatchEditor(){try{
  const existing=editingWatch;
  const m=commitWatch(watchEditorRaw(),existing);closeWatchEditor();
@@ -99,7 +100,7 @@ function editSelectedWatch(){const m=selectedWatch();if(m)openWatchEditor(m)}
 function removeSelectedWatch(){const m=selectedWatch();if(m)removeWatchedMotor(m)}
 function renderWatchedMotors(){
  const select=$('watchSelect'),previous=select.value;select.replaceChildren();$('rosterCount').textContent=watchedMotors.length+' / 32';
- watchedMotors.forEach((m,i)=>{const c=m.config,p=Motors.profiles[c.profile];select.add(new Option((c.name||p.name)+' · ID '+watchHex(c.id)+' · RX '+watchHex(c.feedbackId),String(i)))});
+ watchedMotors.forEach((m,i)=>{const c=m.config,p=Motors.profiles[c.profile];select.add(new Option((c.name||p.name)+' · CAN'+c.canPort+' · ID '+watchHex(c.id)+' · RX '+watchHex(c.feedbackId),String(i)))});
  if(!watchedMotors.length)select.add(new Option('尚未添加电机',''));
  else if(previous!==''&&Number(previous)<watchedMotors.length)select.value=previous;
  refreshWatchedMotors();
@@ -111,9 +112,11 @@ function refreshWatchedMotors(){
  if(window.requestDetailPaint)requestDetailPaint();
 }
 function watchedPacket(a,age=0){
- if(document.body.classList.contains('motor-detail')||!connected||a[1]!==1||(a[2]&3)||a[3]>8)return;
- const id=u32(a,4),data=Array.from(a.slice(8,8+a[3]));
- for(const m of watchedMotors){try{const c=m.config,p=Motors.profiles[c.profile];
+ if(!watchedMotors.length||document.body.classList.contains('motor-detail')||!connected||a[1]!==1||(a[2]&3)||a[3]>8)return;
+ const id=u32(a,4),len=a[3],data=new Array(len);
+ for(let i=0;i<len;i++)data[i]=a[8+i];
+ const port=1+((a[2]>>5)&1);
+ for(const m of watchedMotors){try{const c=m.config;if(c.canPort!==port)continue;const p=Motors.profiles[c.profile];
   const f=p.family==='imu'?Motors.imuFeedback(c.feedbackId,id,data):p.family==='dji'?Motors.djiFeedback(c.profile,c.id,id,data,c.feedbackId):Motors.dmFeedback(c.id,c.master,id,data,c.limits);
   if(!f)continue;if(f.mode!==undefined){m.mode=f.mode;watchedDirty=true;continue}
   m.feedback=f;m.time=Date.now()-Math.max(0,age);watchedDirty=true;
@@ -126,16 +129,17 @@ populateWatchProfiles('c620');
 setInterval(()=>{if(watchedDirty||!$('view-motor').hidden)refreshWatchedMotors()},250);
 
 // Native Activity combines these independent channel snapshots into the home page.
-function dashboardSnapshot(){const now=Date.now();return watchedMotors.map(m=>{
+function usesPortFeedback(){return !!window.dualMotorBus||watchedMotors.some(m=>m.config.canPort===2)}
+function dashboardSnapshot(){const now=Date.now(),portFeedback=usesPortFeedback();return watchedMotors.map(m=>{
  const p=Motors.profiles[m.config.profile],temperatureSupported=p.family!=='imu'&&m.config.profile!=='c610'&&!p.rawAngle;
  const temperature=homeQuiet?m.homeTemperature:m.feedback&&m.feedback.values&&m.feedback.values.temperature;
  const temperatureAt=homeQuiet?m.temperatureAt:m.time;
  const sampleHz=window.detailRateFor?detailRateFor(m):100;
  if(!m.dashboardMetadata||m.dashboardMetadata.sampleHz!==sampleHz||m.dashboardMetadata.config!==m.config)m.dashboardMetadata={config:m.config,key:JSON.stringify(m.config),name:m.config.name||p.name,model:p.name,id:watchHex(m.config.id),feedbackId:watchHex(m.config.feedbackId),family:p.family,sampleHz,temperatureSupported};
  const {config,...metadata}=m.dashboardMetadata;
- return {...metadata,connectionStatus:homeQuiet?(summaryAt?m.summaryState||'waiting':'waiting'):(m.time?(now-m.time<2000?'online':'offline'):'waiting'),statusAge:homeQuiet?(summaryAt?now-summaryAt:3000):0,temperature:temperatureSupported&&Number.isFinite(temperature)?temperature:null,temperatureAge:temperatureAt?now-temperatureAt:3000};
+ return {...metadata,canPort:m.config.canPort,portFeedback,connectionStatus:homeQuiet?(summaryAt?m.summaryState||'waiting':'waiting'):(m.time?(now-m.time<2000?'online':'offline'):'waiting'),statusAge:homeQuiet?(summaryAt?now-summaryAt:3000):0,temperature:temperatureSupported&&Number.isFinite(temperature)?temperature:null,temperatureAge:temperatureAt?now-temperatureAt:3000};
  })}
-window.motorTelemetryMode=function(data){homeQuiet=!!data.quiet;summaryAt=0;for(const m of watchedMotors){m.summaryState='waiting';m.homeTemperature=null;m.temperatureAt=0;if(!homeQuiet){m.feedback=null;m.time=0;m.mode=null}}refreshWatchedMotors();publishDashboard()};
+window.motorTelemetryMode=function(data){homeQuiet=!!data.quiet&&!usesPortFeedback();summaryAt=0;for(const m of watchedMotors){m.summaryState='waiting';m.homeTemperature=null;m.temperatureAt=0;if(!homeQuiet){m.feedback=null;m.time=0;m.mode=null}}refreshWatchedMotors();publishDashboard()};
 window.motorOnlineSummary=function(data){if(!connected||!homeQuiet||data.count!==watchedMotors.length)return;summaryAt=Date.now()-Math.max(0,Number(data.age)||0);watchedMotors.forEach((m,i)=>{m.summaryState=(data.online>>>i)&1?'online':(data.seen>>>i)&1?'offline':'waiting'});scheduleDashboard()};
 window.motorTemperatures=function(data){
  if(!connected||!homeQuiet||data.count!==watchedMotors.length||!Number.isInteger(data.start)||data.start<0||!Array.isArray(data.temperatures)||data.start+data.temperatures.length>watchedMotors.length)return;
@@ -165,6 +169,7 @@ function stopMotorPolling(m,message){
 window.setMotorPolling=function(key,enabled){
  const m=watchedMotors.find(m=>JSON.stringify(m.config)===key);if(!m||Motors.profiles[m.config.profile].family!=='dm')return;
  if(m.queryPending&&(enabled||m.queryTarget===false))return;
+ if(enabled&&m.config.canPort===2){m.queryMessage='当前固件的持续查询只支持 CAN1';refreshWatchedMotors();return}
  if(enabled&&(!connected||watchBusy()||!window.devicePollingSupported)){m.queryMessage='请连接支持定时查询的新固件，并等待设置完成';m.polling=false;refreshWatchedMotors();publishDashboard();return}
  if(!window.CanAndroid||typeof CanAndroid.setPolling!=='function'){m.queryMessage='请使用新版安卓 App 开启查询';m.polling=false;refreshWatchedMotors();return}
  m.queryPending=true;m.queryTarget=!!enabled;m.queryMessage=enabled?'正在开启查询…':'正在关闭查询…';

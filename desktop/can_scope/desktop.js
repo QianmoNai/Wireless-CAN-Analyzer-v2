@@ -1,6 +1,7 @@
 // Desktop-only additions. Shared Android assets remain unchanged.
 (() => {
  document.body.classList.add('desktop-app');
+ if(window.removeAndroidSender)window.removeAndroidSender();else{const old=$('androidSendPanel');if(old)old.remove();}
  const version=String(window.CAN_SCOPE_VERSION||'development');
  const app=document.querySelector('.app');
  const sidebar=document.createElement('aside');sidebar.className='channel-sidebar';sidebar.setAttribute('aria-label','当前通道');
@@ -16,8 +17,8 @@
  document.head.append(detailLayout);
  $('connectionMode').add(new Option('USB直连','usb'));
  $('connectionMode').parentElement.classList.add('desktop-connection-field');
- const serialOptions=document.createElement('label');serialOptions.className='hint';serialOptions.style.cssText='display:flex;align-items:center;gap:8px;margin:10px 0';serialOptions.hidden=true;
- serialOptions.innerHTML='<input type="checkbox" id="desktopAllSerial" style="width:auto">显示系统串口 / 缺少 USB 描述的端口';
+ const serialOptions=document.createElement('label');serialOptions.className='checkbox-option';serialOptions.style.cssText='display:flex;margin:10px 0';serialOptions.hidden=true;
+ serialOptions.innerHTML='<input type="checkbox" class="ios-switch" id="desktopAllSerial">显示系统串口 / 缺少 USB 描述的端口';
  serialOptions.title='默认只列出 USB 串口；开启可查看系统串口和缺少 USB 信息的设备。';$('deviceList').before(serialOptions);
  function refreshUsbChooser(){const usb=transportMode==='usb';serialOptions.hidden=!usb;const title=usb?'选择 USB 串口':transportMode==='wifi'?'局域网设备':'附近的设备';setFrameText($('deviceModal').querySelector('h2'),title);}
  const originalScan=scan;
@@ -44,14 +45,47 @@
  const cards=document.createElement('section');cards.className='panel';cards.innerHTML='<h3>设备状态与曲线</h3><p class="hint">点击设备卡片查看实时曲线和反馈；在下方添加或编辑设备。</p><div id="desktopMotors" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px"></div>';$('view-motor').prepend(cards);
  const cardMap=new Map();
  const oldDashboard=window.publishDashboard;
- window.publishDashboard=function(){oldDashboard();const rows=dashboardSnapshot(),keys=new Set(rows.map(m=>m.key));for(const [key,button] of cardMap)if(!keys.has(key)){button.remove();cardMap.delete(key)}for(const m of rows){let button=cardMap.get(m.key);if(!button){button=document.createElement('button');button.className='secondary';button.style.cssText='text-align:left;line-height:1.8;min-height:100px;white-space:pre-line';button.onclick=()=>dashboardOpen(m.key);cardMap.set(m.key,button);$('desktopMotors').append(button)}const temperature=Number.isFinite(m.temperature)&&m.temperatureAge<2000?m.temperature+' °C':'—',online=m.connectionStatus==='online'&&m.statusAge<3000;setFrameText(button,m.name+' · '+m.id+'\nRX '+m.feedbackId+' · '+(connected?(online?'反馈在线':m.connectionStatus==='offline'||m.statusAge>=3000?'反馈超时':'等待反馈'):'未连接')+' · 温度 '+temperature);button.title=m.model+'；点击查看参数与曲线';} };
+ window.publishDashboard=function(){oldDashboard();const rows=dashboardSnapshot(),keys=new Set(rows.map(m=>m.key));for(const [key,button] of cardMap)if(!keys.has(key)){button.remove();cardMap.delete(key)}for(const m of rows){let button=cardMap.get(m.key);if(!button){button=document.createElement('button');button.className='secondary desktop-motor-card';button.onclick=()=>dashboardOpen(m.key);cardMap.set(m.key,button);$('desktopMotors').append(button)}const temperature=Number.isFinite(m.temperature)&&m.temperatureAge<2000?m.temperature+' °C':'—',online=m.connectionStatus==='online'&&m.statusAge<3000;setFrameText(button,m.name+' · '+m.id+'\nRX '+m.feedbackId+' · '+(connected?(online?'反馈在线':m.connectionStatus==='offline'||m.statusAge>=3000?'反馈超时':'等待反馈'):'未连接')+' · 温度 '+temperature);button.title=m.model+'；点击查看参数与曲线';} };
  publishDashboard();
  const panel=document.createElement('section');panel.className='panel desktop-send';
- panel.innerHTML='<h3>手动发送 CAN 帧</h3><p class="hint">按通道发送 · 经典 CAN / CAN FD · 标准帧 / 扩展帧 · 数据帧 / 远程帧</p><div class="form-grid"><div class="field"><label>通道</label><select id="sendChannel"><option value="1">CAN1</option><option value="2">CAN2</option></select></div><div class="field"><label>CAN ID（十六进制）</label><input id="sendId" value="123" maxlength="8"></div><div class="field"><label>帧格式</label><select id="sendFormat"><option value="std">标准帧</option><option value="ext">扩展帧</option></select></div><div class="field"><label>帧类型</label><select id="sendKind"><option value="data">数据帧</option><option value="rtr">远程帧</option></select></div><div class="field"><label>协议</label><select id="sendProtocol"><option value="classic">经典 CAN</option><option value="fd">CAN FD</option></select></div><div class="field"><label>DLC（FD 映射长度）</label><input id="sendDlc" type="number" min="0" max="15" value="8"></div><div class="field"><label><input type="checkbox" id="sendBrs" checked> BRS（FD）</label></div><div class="field"><label><input type="checkbox" id="sendEsi"> ESI（FD）</label></div></div><div class="field"><label>数据（空格分隔的十六进制字节）</label><input id="sendData" value="00 00 00 00 00 00 00 00" maxlength="191"></div><button class="primary" id="sendOnce">发送一次</button><p class="hint">FD 支持 0–8、12、16、20、24、32、48、64 字节；提交成功后继续等待 CAN 结果，超时显示结果未知且不自动重发。</p><div class="desktop-result" id="sendResult" role="status"></div>';
+ panel.innerHTML='<h3>手动发送 CAN 帧</h3><p class="hint">按通道发送 · 经典 CAN / CAN FD · 标准帧 / 扩展帧 · 数据帧 / 远程帧</p><div class="form-grid"><div class="field"><label for="sendChannel">通道</label><select id="sendChannel"><option value="1">CAN1</option><option value="2">CAN2</option></select></div><div class="field"><label for="sendId">CAN ID（十六进制）</label><input class="mono" id="sendId" value="123" maxlength="8" autocomplete="off" spellcheck="false"></div><div class="field"><label for="sendFormat">帧格式</label><select id="sendFormat"><option value="std">标准帧</option><option value="ext">扩展帧</option></select></div><div class="field"><label for="sendKind">帧类型</label><select id="sendKind"><option value="data">数据帧</option><option value="rtr">远程帧</option></select></div><div class="field"><label for="sendProtocol">协议</label><select id="sendProtocol"><option value="classic">经典 CAN</option><option value="fd" disabled>CAN FD</option></select></div><div class="field"><label for="sendDlc">DLC（FD 映射长度）</label><input id="sendDlc" type="number" min="0" max="8" value="8"></div></div><div class="checkbox-row"><label class="checkbox-option"><input type="checkbox" class="ios-switch" id="sendBrs" disabled> BRS（FD 加速）</label><label class="checkbox-option"><input type="checkbox" class="ios-switch" id="sendEsi" disabled> ESI（FD 错误状态）</label></div><div class="field"><label for="sendData">数据（空格分隔的十六进制字节）</label><input class="mono" id="sendData" value="00 00 00 00 00 00 00 00" maxlength="191" autocomplete="off" spellcheck="false"></div><button class="primary" id="sendOnce">发送一次</button><p class="hint" id="sendCapabilityHint"></p><p class="hint">FD 支持 0–8、12、16、20、24、32、48、64 字节；提交成功后继续等待 CAN 结果，超时显示结果未知且不自动重发。</p><div class="desktop-result" id="sendResult" role="status"></div>';
  $('view-live').append(panel);
- $('sendKind').onchange=()=>{$('sendData').disabled=$('sendKind').value==='rtr'};
- $('sendProtocol').onchange=()=>{$('sendDlc').max=$('sendProtocol').value==='fd'?15:8;$('sendBrs').disabled=$('sendProtocol').value!=='fd';$('sendEsi').disabled=$('sendProtocol').value!=='fd'};
- $('sendOnce').onclick=()=>{try{if(!connected)throw Error('请先连接设备');if(window.uartMode)throw Error('请先在设备设置切回 CAN');const id=$('sendId').value.trim().replace(/^0x/i,''),raw=$('sendData').value.trim(),remote=$('sendKind').value==='rtr',fd=$('sendProtocol').value==='fd',dlc=Number($('sendDlc').value);if(!/^[0-9a-f]{1,8}$/i.test(id))throw Error('请输入十六进制 CAN ID');if(!remote&&raw&&!/^[0-9a-f]{2}(\s+[0-9a-f]{2})*$/i.test(raw))throw Error('数据须为两位十六进制字节，以空格分隔');const data=remote?[]:raw?raw.split(/\s+/).map(x=>parseInt(x,16)):[];const lengths=fd?[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]:[0,1,2,3,4,5,6,7,8];if(!Number.isInteger(dlc)||dlc<0||dlc>=lengths.length||(!remote&&data.length!==lengths[dlc]))throw Error('DLC 与数据长度不一致');invoke('manual',{identifier:parseInt(id,16),data,extended:$('sendFormat').value==='ext',remote,dlc,channel:Number($('sendChannel').value),fd,brs:$('sendBrs').checked,esi:$('sendEsi').checked})}catch(e){toast(e.message)}};
+ const syncDesktopSegCh=typeof createIosSegmented==='function'?createIosSegmented($('sendChannel'),'通道'):(()=>{});
+ const syncDesktopSegProto=typeof createIosSegmented==='function'?createIosSegmented($('sendProtocol'),'协议'):(()=>{});
+ function desktopFdSupportedForChannel(ch){
+  return !!(connected&&window.deviceFdSupported&&(!window.deviceFdChannels||(window.deviceFdChannels&(1<<(ch-1)))));
+ }
+ function syncDesktopSenderState(){
+  const ch=Number($('sendChannel').value)||1;
+  const fdCapable=desktopFdSupportedForChannel(ch);
+  const fdOpt=$('sendProtocol').querySelector('option[value="fd"]');
+  if(fdOpt)fdOpt.disabled=!fdCapable;
+  if(!fdCapable&&$('sendProtocol').value==='fd')$('sendProtocol').value='classic';
+  const fd=$('sendProtocol').value==='fd'&&fdCapable;
+  if(!fd){
+   $('sendBrs').checked=false;$('sendBrs').disabled=true;
+   $('sendEsi').checked=false;$('sendEsi').disabled=true;
+   $('sendDlc').max='8';
+   if(Number($('sendDlc').value)>8)$('sendDlc').value='8';
+  }else{
+   $('sendBrs').disabled=false;$('sendEsi').disabled=false;
+   $('sendDlc').max='15';
+  }
+  const rtrOpt=$('sendKind').querySelector('option[value="rtr"]');
+  if(rtrOpt)rtrOpt.disabled=fd;
+  if(fd&&$('sendKind').value==='rtr')$('sendKind').value='data';
+  const remote=$('sendKind').value==='rtr';
+  $('sendData').disabled=remote;
+  $('sendData').placeholder=remote?'远程帧无数据字段（DLC 独立保留）':'例如 00 00 00 00 00 00 00 00（DLC=0 可留空）';
+  $('sendCapabilityHint').textContent=!connected?'连接设备并收到 type28 身份报告（fd_supported=1）后可选 CAN FD；经典 CAN 自动清除并禁用 BRS/ESI。':fdCapable?'CAN'+ch+' 已报告支持 CAN FD；经典模式自动清除并禁用 BRS/ESI。':'CAN'+ch+' 未报告 CAN FD 能力（fd_supported=0 或尚未收到身份报告），仅可选经典 CAN；BRS/ESI 已禁用。';
+  syncDesktopSegCh();syncDesktopSegProto();
+ }
+ $('sendChannel').onchange=syncDesktopSenderState;
+ $('sendKind').onchange=syncDesktopSenderState;
+ $('sendProtocol').onchange=syncDesktopSenderState;
+ window.manualSenderIdentityChanged=syncDesktopSenderState;
+ syncDesktopSenderState();
+ $('sendOnce').onclick=()=>{try{if(!connected)throw Error('请先连接设备');if(window.uartMode)throw Error('请先在设备设置切回 CAN');const channel=Number($('sendChannel').value);const id=$('sendId').value.trim().replace(/^0x/i,''),raw=$('sendData').value.trim(),extended=$('sendFormat').value==='ext',remote=$('sendKind').value==='rtr',fd=$('sendProtocol').value==='fd',dlcText=$('sendDlc').value.trim(),dlc=dlcText===''?NaN:Number(dlcText);if(fd&&!desktopFdSupportedForChannel(channel))throw Error('设备未报告 CAN'+channel+' 的 CAN FD 能力（fd_supported=1）');if(!/^[0-9a-f]{1,8}$/i.test(id))throw Error('请输入十六进制 CAN ID');const idVal=parseInt(id,16);if(!Number.isInteger(idVal)||idVal<0||idVal>(extended?0x1fffffff:0x7ff))throw Error(extended?'扩展帧 CAN ID 范围为 0x00000000–0x1FFFFFFF':'标准帧 CAN ID 范围为 0x000–0x7FF（发送扩展 ID 请先切换为扩展帧）');if(!remote&&raw&&!/^[0-9a-f]{2}(\s+[0-9a-f]{2})*$/i.test(raw))throw Error('数据须为两位十六进制字节，以空格分隔');const data=remote?[]:raw?raw.split(/\s+/).map(x=>parseInt(x,16)):[];const lengths=fd?[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]:[0,1,2,3,4,5,6,7,8];if(!Number.isInteger(dlc)||dlc<0||dlc>=lengths.length||(fd&&remote&&dlc!==0)||(!remote&&data.length!==lengths[dlc]))throw Error('DLC 与数据长度不一致');invoke('manual',{identifier:idVal,data,extended,remote,dlc,channel,fd,brs:fd?$('sendBrs').checked:false,esi:fd?$('sendEsi').checked:false})}catch(e){toast(e.message)}};
  // Keep one current result per request rather than leaving its old waiting line.
  const manualResultRows=new Map();
  function showManualResult(result){
@@ -85,7 +119,43 @@
  };
  $('uartCancel').onclick=()=>{if(uartActive){invoke('uartCancel',uartActive);$('uartResult').textContent='正在停止后续发送，等待已提交分段的结果…';}};
  const original=window.onNative;
+ // Desktop theme changes forward once via the existing bridge; incoming native
+ // broadcasts apply locally via applyAppTheme without calling setTheme back.
+ if(typeof window.applyAppTheme==='function'){
+  window.setAppTheme=function(mode){
+   const next=window.applyAppTheme(mode,{force:true,persist:true});
+   if(native()&&typeof native().setTheme==='function'){
+    try{invoke('setTheme',next);}catch(e){}
+   }
+   return next;
+  };
+ }
+ const desktopCsvButton=$('desktopCsv');
+ let lastDesktopCsvUart=null;
+ function syncDesktopCsvButton(){
+  const isUart=!!window.uartMode;
+  if(isUart===lastDesktopCsvUart)return;
+  lastDesktopCsvUart=isUart;
+  desktopCsvButton.disabled=isUart;
+  desktopCsvButton.title=isUart?'CSV 导出适用于 CAN 帧记录':'';
+ }
+ syncDesktopCsvButton();
  window.onNative=(type,d)=>{
+  if(type==='packets'){
+   original(type,d);
+   if(d&&d.uartTx&&d.uartTx.id===uartActive){
+    const t=d.uartTx;
+    $('uartResult').textContent=t.message?`已确认 ${t.confirmed} 字节；${t.message}。外部单片机是否处理成功需由其协议确认。`:`已确认输出 ${t.confirmed} / ${t.total} 字节`;
+    if(t.done){uartActive=null;uartRefreshControls();}
+   }
+   if(uartActive)uartControls();
+   syncDesktopCsvButton();
+   return;
+  }
+  if(type==='theme'){
+   if(typeof window.applyAppTheme==='function')window.applyAppTheme(typeof d==='string'?d:d&&d.mode);
+   return;
+  }
   if(type==='queryMetrics'){
    const m=watchedMotors.find(m=>JSON.stringify(m.config)===d.key);
    if(connected&&m&&m.polling&&!m.queryPending&&m.config.pollHz===d.requested){m.queryMessage=d.message;refreshWatchedMotors()}
@@ -93,12 +163,15 @@
   }
   if(type==='state'){if(uartActive)$('uartResult').textContent='连接状态改变；已提交分段结果未知，未自动重发';uartActive=null;}
   if(type==='manualResult')showManualResult(d);else original(type,d);
-  if(d.uartTx&&d.uartTx.id===uartActive){const t=d.uartTx;
+  if(d&&d.uartTx&&d.uartTx.id===uartActive){const t=d.uartTx;
    $('uartResult').textContent=t.message?`已确认 ${t.confirmed} 字节；${t.message}。外部单片机是否处理成功需由其协议确认。`:`已确认输出 ${t.confirmed} / ${t.total} 字节`;
    if(t.done){uartActive=null;uartRefreshControls();}
   }
   if(type==='networkMode'||type==='state')refreshUsbChooser();
-  uartControls();$('desktopCsv').disabled=!!window.uartMode;$('desktopCsv').title=window.uartMode?'CSV 导出适用于 CAN 帧记录':''};
+  if(type==='state')syncDesktopSenderState();
+  if(uartActive)uartControls();
+  syncDesktopCsvButton();
+ };
  // App lifecycle copy differs on desktop: minimizing does not disconnect.
  document.querySelectorAll('.protocol').forEach(p=>{p.textContent='CAN Scope Desktop '+version+' · 本地运行 · 关闭窗口断开连接；最小化继续监控。'});
  document.querySelectorAll('p').forEach(p=>{if(p.textContent.includes('在手机输入临时配对码'))p.textContent=p.textContent.replace('在手机输入临时配对码','在系统蓝牙配对窗口输入主机显示的临时码')});

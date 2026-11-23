@@ -69,6 +69,8 @@ int esp_now_add_peer(const esp_now_peer_info_t *p);
 int esp_now_del_peer(const uint8_t *mac);
 int esp_now_send(const uint8_t *mac, const uint8_t *p, size_t n);
 int nvs_open(const char *name, int mode, nvs_handle_t *h);
+int nvs_get_u8(nvs_handle_t h, const char *key, uint8_t *value);
+int nvs_set_u8(nvs_handle_t h, const char *key, uint8_t value);
 int nvs_get_blob(nvs_handle_t h, const char *key, void *data, size_t *n);
 int nvs_set_blob(nvs_handle_t h, const char *key, const void *data, size_t n);
 int nvs_erase_key(nvs_handle_t h, const char *key);

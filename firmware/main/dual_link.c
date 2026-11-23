@@ -1,5 +1,7 @@
 #include "dual_link.h"
 #include "dual_session.h"
+#include "board_status_led.h"
+#include "device_settings.h"
 #include "esp_mac.h"
 #include "esp_now.h"
 #include "esp_timer.h"
@@ -42,10 +44,12 @@ typedef struct {
   uint8_t mac[6], commit[32];
   uint32_t seen;
 } candidate_t;
+typedef struct { int button; unsigned mini_role; } button_event_t;
 static SemaphoreHandle_t lock;
 static QueueHandle_t radio_in, can_out, can_in, uart_out, uart_in, buttons;
 static TaskHandle_t worker, can_owner, uart_owner;
 static atomic_bool accepting, radio_busy, requested_uart, reset_data;
+static atomic_int data_sync_pending = ATOMIC_VAR_INIT(-1);
 static bool live_uart;
 static atomic_uint uart_drop_count;
 static atomic_uint requested_role, live_role;
@@ -56,7 +60,11 @@ enum { CAN_QUEUE_EXPIRED, CAN_PENDING_EXPIRED, CAN_RETRIES_EXHAUSTED,
        RADIO_SEND_FAILED, RADIO_SUBMIT_REJECTED, CAN_DELIVERY_EXPIRED,
        RADIO_QUEUE_FULL, CAN_QUEUE_FULL, CAN_ADMISSION_EXPIRED, DIAG_COUNT };
 static atomic_uint diagnostics[DIAG_COUNT];
-static uint8_t mac[6], role, record[48];
+static uint8_t mac[6], role, manual_peer[48], numbered_peer[48];
+static uint8_t *record = manual_peer;
+static uint8_t group, selected_group;
+static bool selecting_group;
+static uint32_t offline_since, group_retry_at;
 static bool running, bound, pair_saved, clear_selected, show_unbind, show_error;
 static candidate_t candidates[CANDIDATES];
 static unsigned candidate_count, candidate_index;
@@ -153,16 +161,20 @@ static bool save_pair(void) {
   next[4] = role;
   memcpy(next + 5, pair.peer, 6);
   memcpy(next + 11, pair.key, 32);
-  nvs_handle_t h;
-  if (nvs_open("can_dual", NVS_READWRITE, &h) != ESP_OK)
-    return false;
-  bool ok = nvs_set_blob(h, "peer", next, sizeof(next)) == ESP_OK &&
-            nvs_commit(h) == ESP_OK;
-  nvs_close(h);
+  // Numbered peers negotiate fresh keys after reboot. Only their group is durable.
+  bool ok = true;
+  if (!group) {
+    nvs_handle_t h;
+    ok = nvs_open("can_dual", NVS_READWRITE, &h) == ESP_OK;
+    if (ok) {
+      ok = nvs_set_blob(h, "peer", next, sizeof(next)) == ESP_OK && nvs_commit(h) == ESP_OK;
+      nvs_close(h);
+    }
+  }
   if (ok) {
     if (record_valid() && memcmp(record + 5, next + 5, 6))
       esp_now_del_peer(record + 5);
-    memcpy(record, next, sizeof(record));
+    memcpy(record, next, sizeof(next));
   }
   dual_zero(next, sizeof(next));
   return ok;
@@ -178,7 +190,7 @@ static bool erase_pair(void) {
   if (ok) {
     if (record_valid())
       esp_now_del_peer(record + 5);
-    dual_zero(record, sizeof(record));
+    dual_zero(record, sizeof(manual_peer));
     dual_pair_clear(&pair);
     pair_saved = false;
   }
@@ -191,6 +203,8 @@ static void restore_bound(void) {
     bound = false;
     show_error = true;
   }
+  if (group) board_status_led_group_link(true, false);
+  offline_since = now_ms();
   next_hello = 0;
 }
 static void cancel_pair(void) {
@@ -210,7 +224,7 @@ static void cancel_pair(void) {
 static void begin_pair(uint32_t now) {
   cancel_pair();
   purge();
-  show_error = !dual_pair_begin(&pair, role, mac, now);
+  show_error = !dual_pair_begin_group(&pair, role, mac, now, group);
   next_pair = 0;
 }
 static void button(int value, uint32_t now) {
@@ -255,10 +269,48 @@ static void button(int value, uint32_t now) {
   } else if (bound)
     clear_selected = !clear_selected;
 }
+static bool store_group(uint8_t value) {
+  nvs_handle_t h;
+  if (nvs_open("can_dual", NVS_READWRITE, &h) != ESP_OK) return false;
+  bool ok = nvs_set_u8(h, "group", value) == ESP_OK && nvs_commit(h) == ESP_OK;
+  nvs_close(h);
+  return ok;
+}
+static void mini_key(unsigned expected_role, bool k1) {
+  if (role != expected_role || role != atomic_load(&requested_role) ||
+      (usb_pair_token && pair.active && !pair_saved)) return;
+  if (!k1) {
+    unsigned previous = selecting_group ? selected_group : group;
+    selected_group = previous % 9 + 1;
+    selecting_group = true;
+  } else if (selecting_group) {
+    if (selected_group != group) {
+      if (!store_group(selected_group)) {
+        board_status_led_feedback(BOARD_FEEDBACK_ERROR);
+        return;
+      }
+      if (record_valid()) esp_now_del_peer(record + 5);
+      dual_zero(numbered_peer, sizeof(numbered_peer));
+      group = selected_group;
+      record = numbered_peer;
+      xQueueReset(radio_in);
+      cancel_pair();
+      group_retry_at = 0;
+      board_status_led_group_link(true, false);
+    }
+    selecting_group = false;
+  }
+  board_status_led_group(selecting_group ? selected_group : group, selecting_group);
+  board_status_led_beep();
+}
 static void discover(const radio_message_t *m, uint32_t now) {
   if (role != DUAL_A || !pair.active || pair.selected || m->size != 40 ||
-      m->data[4] != DUAL_BEACON || !dual_packet_valid(m->data, m->size, role))
+      m->data[4] != DUAL_BEACON)
     return;
+  if (group) {
+    dual_pair_select(&pair, m->mac, m->data + DUAL_HEADER);
+    return;
+  }
   unsigned index = 0;
   while (index < candidate_count && memcmp(candidates[index].mac, m->mac, 6))
     index++;
@@ -271,9 +323,8 @@ static void discover(const radio_message_t *m, uint32_t now) {
   candidates[index].seen = now;
 }
 static void consume_radio(const radio_message_t *m, uint32_t now) {
-  if (!dual_packet_valid(m->data, m->size, role))
-    return;
-  if (pair.active && m->data[4] <= DUAL_CONFIRM) {
+  if (m->data[4] <= DUAL_CONFIRM) {
+    if (!pair.active || !dual_pair_packet_valid(m->data, m->size, role, group)) return;
     if (usb_pair_token && memcmp(m->mac, usb_pair_peer, 6)) return;
     discover(m, now);
     unsigned before = pair.selected + 2 * pair.committed + 4 * pair.derived +
@@ -281,11 +332,13 @@ static void consume_radio(const radio_message_t *m, uint32_t now) {
     dual_pair_receive(&pair, m->mac, m->data, m->size);
     unsigned after = pair.selected + 2 * pair.committed + 4 * pair.derived +
                      8 * pair.remote_confirmed;
+    if (group && pair.derived) pair.local_confirmed = true;
     if (after != before)
       next_pair = 0;
     return;
   }
-  if (!bound || (pair.active && !pair_saved) || memcmp(m->mac, record + 5, 6))
+  if (!dual_packet_valid(m->data, m->size, role) || !bound ||
+      (pair.active && !pair_saved) || memcmp(m->mac, record + 5, 6))
     return;
   if (m->data[4] == DUAL_HELLO) {
     uint32_t old = session.generation;
@@ -309,6 +362,16 @@ static void consume_radio(const radio_message_t *m, uint32_t now) {
       pending_count = 0;
       session.last_seen = now;
     }
+    return;
+  }
+  if (m->data[4] == DUAL_CONFIG) {
+    if (size != 1 || plain[0] > 1) return;
+    if (seq <= session.rx_sequence) {
+      if (seq == session.rx_sequence) ack_sequence=seq;
+      return;
+    }
+    if (!device_settings_sync_data(plain[0] != 0)) return;
+    session.rx_sequence=seq;session.last_seen=now;ack_sequence=seq;
     return;
   }
   if (live_uart != atomic_load(&requested_uart)) return;
@@ -468,6 +531,16 @@ static void prepare_uart(uint32_t now) {
   next_retry = 0;
   pending_size = encoded;
 }
+static void prepare_config(uint32_t now) {
+  int requested=atomic_exchange(&data_sync_pending,-1);
+  if (requested < 0 || pending_size || !session.online) return;
+  uint8_t value=(uint8_t)(requested!=0);
+  if (session.tx_sequence == UINT32_MAX) { atomic_store(&data_sync_pending,requested); return; }
+  pending_sequence=++session.tx_sequence;
+  pending_size=dual_session_encode(&session,DUAL_CONFIG,pending_sequence,&value,1,pending);
+  if (!pending_size) { atomic_store(&data_sync_pending,requested); return; }
+  pending_type=DUAL_CONFIG;pending_count=0;pending_at=now;attempts=0;next_retry=0;
+}
 static void tick(uint32_t now) {
   if (atomic_exchange(&reset_data,false) || live_uart!=atomic_load(&requested_uart)) {
     live_uart=atomic_load(&requested_uart);
@@ -484,10 +557,24 @@ static void tick(uint32_t now) {
     } else
       i++;
   }
-  int input;
+  button_event_t input;
   for (unsigned i = 0; i < 4 && xQueueReceive(buttons, &input, 0) == pdTRUE;
-       i++)
-    button(input, now);
+       i++) {
+    if (input.mini_role) mini_key(input.mini_role, input.button == DUAL_BUTTON_MIDDLE);
+    else if (!group) button(input.button, now);
+  }
+  if (group && bound && !session.online && (int32_t)(now - offline_since) >= 3500) {
+    // The partner may have rebooted or been replaced by another board in the group.
+    esp_now_del_peer(record + 5);
+    dual_zero(numbered_peer, sizeof(numbered_peer));
+    cancel_pair();
+    group_retry_at = 0;
+  }
+  if (group && !bound && !pair.active &&
+      (!group_retry_at || (int32_t)(now - group_retry_at) >= 0)) {
+    begin_pair(now);
+    group_retry_at = now + 2000;
+  }
   radio_message_t incoming;
   for (unsigned i = 0;
        i < 16 && xQueueReceive(radio_in, &incoming, 0) == pdTRUE; i++)
@@ -515,8 +602,9 @@ static void tick(uint32_t now) {
   bool forwarding =
       bound && session.online && (!pair.active || pair_saved) && !show_unbind;
   bool was_forwarding=atomic_exchange(&accepting, forwarding);
-  // Admission can precede the online gate in this same radio turn. Re-wake
-  // output after opening the gate, so that earlier notification cannot be lost.
+  if (group && forwarding != was_forwarding)
+    board_status_led_group_link(true, forwarding);
+  // Re-wake UART after opening the gate in case its earlier wake has already run.
   if (forwarding && !was_forwarding && uart_owner) xTaskNotifyGive(uart_owner);
   if (pending_size &&
       ((uint32_t)(now - pending_at) >= (pending_type==DUAL_UART?CAN_DUAL_UART_TTL_MS:DUAL_FRAME_TTL_MS) ||
@@ -554,6 +642,7 @@ static void tick(uint32_t now) {
       return;
     }
   }
+  if (forwarding) prepare_config(now);
   if (!forwarding)
     return;
   if (live_uart) prepare_uart(now); else prepare_can(now);
@@ -580,17 +669,24 @@ bool dual_link_init(void) {
   can_in = xQueueCreate(CAN_QUEUE, sizeof(can_message_t));
   uart_out = xQueueCreate(UART_QUEUE,sizeof(uart_message_t));
   uart_in = xQueueCreate(UART_QUEUE,sizeof(uart_message_t));
-  buttons = xQueueCreate(8, sizeof(int));
+  buttons = xQueueCreate(8, sizeof(button_event_t));
   if (!lock || !radio_in || !can_out || !can_in || !uart_out || !uart_in || !buttons)
     return false;
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
+#if CONFIG_IDF_TARGET_ESP32C5
+  // v2mini always starts in a numbered group, including on older NVS layouts.
+  group = 1;
+#endif
   nvs_handle_t h;
   if (nvs_open("can_dual", NVS_READONLY, &h) == ESP_OK) {
-    size_t n = sizeof(record);
-    if (nvs_get_blob(h, "peer", record, &n) != ESP_OK || n != sizeof(record))
-      dual_zero(record, sizeof(record));
+    size_t n = sizeof(manual_peer);
+    if (nvs_get_blob(h, "peer", manual_peer, &n) != ESP_OK || n != sizeof(manual_peer))
+      dual_zero(manual_peer, sizeof(manual_peer));
+    uint8_t saved = 0;
+    if (nvs_get_u8(h, "group", &saved) == ESP_OK && saved >= 1 && saved <= 9) group = saved;
     nvs_close(h);
   }
+  record = group ? numbered_peer : manual_peer;
   return xTaskCreate(task, "can_dual", 8192, NULL, 3, &worker) == pdPASS;
 }
 void dual_link_request_mode(unsigned mode) {
@@ -614,6 +710,10 @@ bool dual_link_start(unsigned new_role) {
          esp_now_register_send_cb(sent) == ESP_OK && add_peer(broadcast);
   if (ok) {
     running = true;
+    group_retry_at = 0;
+    selecting_group = false;
+    board_status_led_group_link(group != 0, false);
+    board_status_led_group(group, false);
     live_uart=atomic_load(&requested_uart);
     atomic_store(&live_role, new_role);
     cancel_pair();
@@ -636,10 +736,13 @@ void dual_link_stop(void) {
     esp_now_deinit();
     dual_pair_clear(&pair);
     dual_zero(&session, sizeof(session));
+    dual_zero(numbered_peer, sizeof(numbered_peer));
     xQueueReset(radio_in);
     xQueueReset(buttons);
     atomic_store(&radio_busy, false);
   }
+  board_status_led_group_link(false, false);
+  board_status_led_group(0, false);
   role = 0;
   bound = false;
   usb_pair_token = 0;
@@ -660,7 +763,7 @@ int dual_link_usb_command(const uint8_t p[20], uint8_t out[20]) {
   xSemaphoreTake(lock,portMAX_DELAY);
   int result=0;
   uint32_t now=now_ms();
-  if (!read && (!running || role!=p[3] || atomic_load(&requested_role)!=role ||
+  if (!read && (group || !running || role!=p[3] || atomic_load(&requested_role)!=role ||
                 !memcmp(p+4,mac,6))) result=0x13;
   if (!result && op==1) {
     // A repeated BEGIN with the same live authorization is idempotent.
@@ -711,9 +814,22 @@ int dual_link_usb_command(const uint8_t p[20], uint8_t out[20]) {
 }
 void dual_link_set_owner(TaskHandle_t owner) { can_owner = owner; }
 void dual_link_set_uart_owner(TaskHandle_t owner) { uart_owner = owner; }
-void dual_link_button(int value) {
-  if (buttons && xQueueSend(buttons, &value, 0) == pdTRUE)
-    wake_worker();
+static void enqueue_button(int value, unsigned mini_role) {
+  button_event_t event = {.button = value, .mini_role = mini_role};
+  if (buttons && xQueueSend(buttons, &event, 0) == pdTRUE) wake_worker();
+}
+void dual_link_button(int value) { enqueue_button(value, 0); }
+void dual_link_mini_key(unsigned expected_role, bool k1) {
+  if ((expected_role == DUAL_A || expected_role == DUAL_B) &&
+      expected_role == atomic_load(&requested_role)) {
+    if (worker) {
+      xSemaphoreTake(lock, portMAX_DELAY);
+      if (running && role == expected_role)
+        mini_key(expected_role, k1);
+      xSemaphoreGive(lock);
+      wake_worker();
+    }
+  }
 }
 bool dual_link_connected(void) {
   unsigned desired = atomic_load(&requested_role);
@@ -815,6 +931,11 @@ void dual_link_set_uart(bool enabled) {
     if (uart_owner) xTaskNotifyGive(uart_owner);
     wake_worker();
   }
+}
+void dual_link_data_mode_changed(bool uart) {
+  unsigned wanted=atomic_load(&requested_role);
+  if (wanted==DUAL_A || wanted==DUAL_B) atomic_store(&data_sync_pending,uart?1:0);
+  wake_worker();
 }
 uint32_t dual_link_generation(void) { return atomic_load(&generation); }
 uint32_t dual_link_uart_dropped(void) { return atomic_load(&uart_drop_count); }

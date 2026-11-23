@@ -12,6 +12,8 @@ void dual_link_set_owner(TaskHandle_t owner);
 // Physical UART output notification; the B test loopback queue does not use it.
 void dual_link_set_uart_owner(TaskHandle_t owner);
 void dual_link_button(int button);
+// K2 previews the next group, K1 saves or displays the current one.
+void dual_link_mini_key(unsigned expected_role, bool k1);
 void dual_link_view(dual_view_t *out);
 // Physical USB management only. Never dispatch this from BLE or LAN commands.
 // No session keys are exported. Confirm binds target MAC, fresh host token and SAS.
@@ -28,6 +30,8 @@ uint32_t dual_link_dropped(void);
 
 // Data-type changes create a fresh session and discard queued old-type traffic.
 void dual_link_set_uart(bool enabled);
+// Notify the paired peer after a local CAN/UART selection is saved.
+void dual_link_data_mode_changed(bool uart);
 uint32_t dual_link_generation(void);
 bool dual_link_uart_rx(const uint8_t *data, size_t size);
 bool dual_link_uart_take(uint8_t *data, size_t *size);

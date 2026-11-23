@@ -50,6 +50,19 @@ int main(void)
     packet.bytes[1]=3;packet.bytes[2]=0x80;wire_put_u32(packet.bytes+16,0);
     assert(bridge_packet_is_raw(&packet)&&!bridge_packet_is_ack(&packet)); // Arbitration diagnostics remain low-priority raw.
 
+    packet=(bridge_packet_t){.bytes={1,0x1d,0x2c,15}};
+    wire_put_u32(packet.bytes+16,42); // RX timestamp or TX request identifier.
+    packet.bytes[9]=16;
+    for(unsigned index=0;index<16;index++){
+        packet.bytes[8]=index;
+        packet.bytes[2]=0x2c;
+        assert(bridge_packet_is_raw(&packet)&&!bridge_packet_is_ack(&packet));
+        packet.bytes[2]|=0x80;
+        assert(!bridge_packet_is_raw(&packet)&&!bridge_packet_is_ack(&packet));
+        packet.bytes[2]|=0x40;
+        assert(!bridge_packet_is_raw(&packet)&&!bridge_packet_is_ack(&packet));
+    }
+
     delivery_t d = {.online = true, .expected = packet};
     assert(bridge_deliver_ack(&packet, connected, send, delay, &d));
     assert(d.sends == 1 && d.delays == 0);

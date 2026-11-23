@@ -51,20 +51,44 @@ with sync_playwright() as p:
   resetMonitorMetrics();return [first,rate,stale,values()];
  }""")
  assert loads==[['≈ 11.10%','≈ 22.80%'],'500 kbit/s',['—','含 FD 帧'],['—','—']],loads
- # Device load is accepted with no raw frames, no type-4 status and no config.
- # 100 RX frames and 10 successful query TX frames occupy 12210 estimated bits.
+ # A steady stream must refresh freshness timestamps without replacing identical
+ # metric labels. The graph caption must also clear immediately on disconnect.
+ steady=page.evaluate("""() => {
+  const publish=()=>{
+   processPacket(hexOf(ratesPacket(1400,0)));
+   for(const port of [1,2]){
+    const a=new Uint8Array(20);a.set([1,0x22,port,0]);
+    put32(a,8,777);put32(a,12,1000000);put32(a,16,1000000);processPacket(hexOf(a));
+   }
+   updateMonitor();
+  };
+  publish();
+  const observer=new MutationObserver(()=>{});
+  for(const id of ['rxCount','txCount','rateHint','rate','channelLoad1','channelLoad2','channelLoadRate1','channelLoadRate2']){
+   observer.observe($(id),{subtree:true,childList:true,characterData:true});
+  }
+  for(let i=0;i<10;i++)publish();
+  const writes=observer.takeRecords().length;observer.disconnect();
+  onNative('state',{value:'idle'});
+  return [writes,$('rate').textContent,$('channelLoad1').textContent,$('channelLoad2').textContent];
+ }""")
+ assert steady==[0,'等待速率数据','—','—'],steady
+ # Per-port load is accepted with no raw frames, no type-4 status and no config.
  page.evaluate("""() => {
  connected=true;resetMonitorMetrics();bridgeBitrate=0;
- window.loadPacket=new Uint8Array(20);loadPacket[0]=1;loadPacket[1]=13;
- const pct=122;loadPacket[2]=pct&255;loadPacket[3]=pct>>8;
- put32(loadPacket,4,11100);put32(loadPacket,8,1110);put32(loadPacket,12,1000000);put32(loadPacket,16,1000000);
+ window.loadPacket=new Uint8Array(20);loadPacket[0]=1;loadPacket[1]=0x22;loadPacket[2]=1;
+ const pct=122;
+ put32(loadPacket,4,11100);put32(loadPacket,8,pct);put32(loadPacket,12,1000000);put32(loadPacket,16,1000000);
  onNative('busLoad',{hex:hexOf(loadPacket)});updateMonitor();
  }""")
- assert page.locator('#busLoad').inner_text()=='≈ 1.22%'
+ assert page.locator('#channelLoad1').inner_text()=='≈ 1.22%'
  assert page.evaluate('frames.length')==0
  assert page.locator('#rxCount').inner_text()=='—'
- assert page.locator('#loadBar').evaluate("el=>el.style.width")=='1.22%'
- assert '包含持续查询' in page.locator('#loadHint').inner_text()
+ assert page.locator('#channelLoadBar1').evaluate("el=>el.style.width")=='1.22%'
+ assert page.locator('#busLoad').count()==0
+ assert '设备合计' in page.locator('#view-live h3').all_text_contents()
+ page.evaluate("const old=loadPacket.slice();old[1]=13;processPacket(hexOf(old))")
+ assert page.locator('#txCount').inner_text()=='—'
  # App drops must update without waiting for a type-4 device status. Detail
  # delivery can suppress that status, including batches with stale config.
  page.evaluate("onNative('motorSamples',{dropped:23,key:'stale config',items:[]})")
@@ -87,57 +111,54 @@ with sync_playwright() as p:
  const a=new Uint8Array(20);a[0]=1;a[1]=4;put32(a,16,1200);processPacket(hexOf(a));
  updateMonitor();
  }""")
- assert page.locator('#busLoad').inner_text()=='≈ 1.22%'
- assert 'BLE 监控丢帧不会改变设备统计' in page.locator('#loadHint').inner_text()
+ assert page.locator('#channelLoad1').inner_text()=='≈ 1.22%'
  # Reject corrupt/unsupported windows without replacing the last valid sample.
  page.evaluate("""() => {
  for(const [offset,value] of [[12,0],[16,0],[16,333333]]){
  const a=loadPacket.slice();put32(a,offset,value);processPacket(hexOf(a));
  }
- const over=loadPacket.slice();over[2]=17;over[3]=39;processPacket(hexOf(over));
+ const over=loadPacket.slice();put32(over,8,10001);processPacket(hexOf(over));
  const badVersion=loadPacket.slice();badVersion[0]=2;processPacket(hexOf(badVersion));
  processPacket(hexOf(loadPacket).slice(2));updateMonitor();
  }""")
- assert page.locator('#busLoad').inner_text()=='≈ 1.22%'
- assert page.evaluate('deviceLoadSample.windowUs')==1000000
- assert page.evaluate('deviceLoadSample.bitrate')==1000000
+ assert page.locator('#channelLoad1').inner_text()=='≈ 1.22%'
+ assert page.evaluate('channelLoads[0].windowUs')==1000000
+ assert page.evaluate('channelLoads[0].bitrate')==1000000
  # Load has its own freshness; stale frame-rate statistics do not hide it.
  page.evaluate('rateSample={rx:0,tx:0,time:performance.now()-5000};updateMonitor()')
- assert page.locator('#rxCount').inner_text()=='—' and page.locator('#busLoad').inner_text()=='≈ 1.22%'
- page.evaluate('deviceLoadSample.time-=5000;updateMonitor()')
- assert page.locator('#busLoad').inner_text()=='—'
- assert page.locator('#loadBar').evaluate("el=>el.style.width")=='0%'
- assert '超时' in page.locator('#loadHint').inner_text()
+ assert page.locator('#rxCount').inner_text()=='—' and page.locator('#channelLoad1').inner_text()=='≈ 1.22%'
+ page.evaluate('channelLoads[0].time-=5000;updateMonitor()')
+ assert page.locator('#channelLoad1').inner_text()=='—'
+ assert page.locator('#channelLoadBar1').evaluate("el=>el.style.width")=='0%'
  # Quiet/home/detail/other channels clear caches and cannot reuse load windows.
  page.evaluate("onNative('telemetryMode',{mode:1});processPacket(hexOf(loadPacket))")
- assert page.evaluate('deviceLoadSample') is None and page.locator('#busLoad').inner_text()=='—'
+ assert page.evaluate('channelLoads[0]') is None and page.locator('#channelLoad1').inner_text()=='—'
  page.evaluate("onNative('telemetryMode',{mode:2});processPacket(hexOf(loadPacket))")
- assert page.evaluate('deviceLoadSample') is None
+ assert page.evaluate('channelLoads[0]') is None
  page.evaluate("onNative('telemetryMode',{mode:3});processPacket(hexOf(loadPacket))")
- assert page.evaluate('deviceLoadSample') is None
+ assert page.evaluate('channelLoads[0]') is None
  page.evaluate("onNative('telemetryMode',{mode:0});processPacket(hexOf(loadPacket));onNative('busLoadReset',{})")
- assert page.evaluate('deviceLoadSample') is None
+ assert page.evaluate('channelLoads[0]') is None
  # Reconnection and older firmware cannot fall back to BLE-derived estimation.
  page.evaluate("processPacket(hexOf(loadPacket));onNative('state',{value:'idle',message:'断线'});processPacket(hexOf(loadPacket))")
- assert page.locator('#busLoad').inner_text()=='—' and page.evaluate('deviceLoadSample') is None
+ assert page.locator('#channelLoad1').inner_text()=='—' and page.evaluate('channelLoads[0]') is None
  page.evaluate("""() => {
  onNative('state',{value:'ready',name:'旧固件'});
  const cfg=new Uint8Array(20);cfg[0]=1;cfg[1]=5;put32(cfg,4,1000000);processPacket(hexOf(cfg));
  for(let i=0;i<100;i++)processPacket('0101000801020000010203040506070800000000');
  updateMonitor();
  }""")
- assert page.locator('#busLoad').inner_text()=='—'
- assert '旧固件需更新' in page.locator('#loadHint').inner_text()
+ assert page.locator('#channelLoad1').inner_text()=='—'
  # A reported zero or 100 percent is valid; never clamp invalid percentages.
- page.evaluate('loadPacket[2]=loadPacket[3]=0;processPacket(hexOf(loadPacket))')
- assert page.locator('#busLoad').inner_text()=='≈ 0.00%'
- page.evaluate('loadPacket[2]=16;loadPacket[3]=39;processPacket(hexOf(loadPacket))')
- assert page.locator('#busLoad').inner_text()=='≈ 100.00%'
+ page.evaluate('put32(loadPacket,8,0);processPacket(hexOf(loadPacket))')
+ assert page.locator('#channelLoad1').inner_text()=='≈ 0.00%'
+ page.evaluate('put32(loadPacket,8,10000);processPacket(hexOf(loadPacket))')
+ assert page.locator('#channelLoad1').inner_text()=='≈ 100.00%'
  # Switching bitrate invalidates the previous window until a new device sample.
  page.evaluate("""() => {const a=new Uint8Array(20);a[0]=1;a[1]=5;put32(a,4,500000);processPacket(hexOf(a))}""")
- assert page.locator('#busLoad').inner_text()=='—'
+ assert page.locator('#channelLoad1').inner_text()=='—'
  page.evaluate('put32(loadPacket,16,500000);processPacket(hexOf(loadPacket))')
- assert page.locator('#busLoad').inner_text()=='≈ 100.00%'
+ assert page.locator('#channelLoad1').inner_text()=='≈ 100.00%'
  # Burst arrivals retain the device rate rather than turning 1000 Hz into ~7000 Hz.
  page.evaluate("onNative('busRates',{hex:hexOf(ratesPacket(1000,100))});rateSample.time-=143;onNative('busRates',{hex:hexOf(ratesPacket(1000,100))})")
  assert page.locator('#rxCount').inner_text()=='1,000' and page.locator('#txCount').inner_text()=='100'
@@ -292,6 +313,51 @@ with sync_playwright() as p:
  assert page.evaluate("consumeChannelBack()===false&&!$('watchEditor').hidden"),'An editor in an inactive tab must not consume Back'
  page.evaluate('closeWatchEditor()')
  assert page.evaluate('sent.length')==0,'Filtering, pause and history limits cannot send CAN/BLE commands'
+ page.reload()
+ # Use the production packet paths with deterministic arrival times and queue ages.
+ drop_rates=page.evaluate("""() => {
+  let clock=5000;
+  Object.defineProperty(performance,'now',{configurable:true,value:()=>clock});
+  try{
+   onNative('state',{value:'ready'});const results=[];
+   const note=()=>{updateMonitor();results.push([$('dropRates').textContent,$('dropRates').classList.contains('red')])};
+   const send=(count,app,age=0)=>{
+    const a=new Uint8Array(20);a.set([1,4]);put32(a,16,count);
+    onNative('packets',{dropped:app,items:[{hex:hexOf(a),age}]});
+   };
+   send(100,10);note();
+   clock+=1250;send(125,15);note();
+   clock+=10;send(101,15,1210);note(); // older status delivered out of order
+   clock+=1240;send(0,0);note(); // reset or wrap: wait for a new pair
+   clock+=1000;send(0,0);note();
+   clock+=3100;note();send(5000,300);note(); // stale period cannot count as one second
+   clock+=1000;send(5001,300);note();
+   onNative('busLoadReset',{});note();
+   clock+=100;send(6000,350,150); // pre-reset status; current App count is a baseline
+   clock+=1000;send(7000,351);note();
+   onNative('state',{value:'idle'});note();
+   return results;
+  }finally{delete performance.now;resetDropWindows();}
+ }""")
+ blank=['近期监控丢弃 · 设备 — · App —',False]
+ active=['近期监控丢弃 · 设备 20 条/秒（1.3 秒） · App 4 条/秒（1.3 秒）',True]
+ assert drop_rates==[blank,active,active,blank,
+  ['近期监控丢弃 · 设备 0 条/秒（1.0 秒） · App 0 条/秒（1.0 秒）',False],blank,blank,
+  ['近期监控丢弃 · 设备 1 条/秒（1.0 秒） · App 0 条/秒（1.0 秒）',True],blank,
+  ['近期监控丢弃 · 设备 — · App 1 条/秒（1.0 秒）',True],blank],drop_rates
+ # Row recycling must update changed presentation and skip identical class writes.
+ row_states=page.evaluate("""() => {
+  const row=createFrameRow(),p=row.parts;
+  const update=(kind,data,raw=false)=>updateFrameRow(row,{kind,data,id:1,flags:0},raw);
+  const state=()=>[row.className,p.direction.className,p.bytes.firstChild.className,p.reason.hidden,p.raw.hidden];
+  update(1,[0,1]);const rx=state();
+  const obs=new MutationObserver(()=>{});
+  obs.observe(row,{subtree:true,attributes:true,attributeFilter:['class']});update(1,[2,3]);
+  const count=obs.takeRecords().length;obs.disconnect();
+  update(3,[],true);const fail=state();update(2,[1]);return [rx,count,fail,state()];
+ }""")
+ assert row_states==[['frame','direction','byte',True,True],0,
+  ['frame failure-frame','direction fail','mini',False,False],['frame','direction tx','byte',True,True]],row_states
  assert not errors,errors
  b.close()
 print('PASS: RX/TX/failure card views, ID filters, actual/unknown/multiple failure reasons, pure-arbitration exclusion, keyboard, paused snapshots and retention/clear, 320/412/820px, no sends; 7FF payloads, counters, CAN load and legacy regressions.')

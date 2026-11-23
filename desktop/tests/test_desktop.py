@@ -457,6 +457,35 @@ class TlsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.auth,[])
 
 class BleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_winrt_batch_preference_lifetime_and_fallback(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from can_scope.protocol import BATCH_NOTIFY, COMPACT_NOTIFY, NOTIFY
+        for selected, rejected in ((COMPACT_NOTIFY, False), (BATCH_NOTIFY, False), (BATCH_NOTIFY, True), (NOTIFY, False)):
+            batched = selected != NOTIFY
+            with self.subTest(batched=batched, rejected=rejected):
+                lease = Mock()
+                request = Mock(return_value=lease, side_effect=OSError() if rejected else None)
+                device = SimpleNamespace(request_preferred_connection_parameters=request)
+                client = SimpleNamespace(
+                    _backend=SimpleNamespace(_requester=device), is_connected=True,
+                    connect=AsyncMock(), start_notify=AsyncMock(), disconnect=AsyncMock(),
+                    services=SimpleNamespace(get_service=lambda _: True,
+                                             get_characteristic=lambda uuid: uuid if uuid == selected else None))
+                api = SimpleNamespace(BluetoothLEPreferredConnectionParameters=SimpleNamespace(throughput_optimized=7))
+                modules = {'bleak': SimpleNamespace(BleakClient=lambda *a, **kw: client),
+                           'winrt.windows.devices.bluetooth': api}
+                transport = BleTransport(lambda _: None, lambda _: None)
+                with patch.dict(sys.modules, modules), patch('can_scope.transports.sys.platform', 'win32'):
+                    await transport.connect('example')
+                    client.start_notify.assert_awaited_once_with(
+                        selected, transport.compact_notification if selected == COMPACT_NOTIFY else transport.notification)
+                    transport.lost()
+                    await transport.close()
+                self.assertEqual(request.call_count, int(batched))
+                self.assertEqual(lease.close.call_count, int(batched and not rejected))
+                client.disconnect.assert_awaited_once()
+
     async def test_batched_notifications_validate_then_preserve_order(self):
         received = []
         link = BleTransport(received.append, lambda _: None)
@@ -466,6 +495,20 @@ class BleTests(unittest.IsolatedAsyncioTestCase):
         for invalid in (b'', bytes(19), bytes(241), b''.join(frames)+b'x', frames[0]+bytes(20)):
             link.notification(None, invalid)
             self.assertEqual(received, frames)
+
+    async def test_compact_notification_preserves_literal_and_rejects_partial_datagram(self):
+        received = []
+        link = BleTransport(received.append, lambda _: None)
+        frames = [packet(1, b=8, x=0x123, y=i, z=i+20) for i in range(3)]
+        tail = packet(0x1d, x=0x456)
+        value = b'\xd3\x17\x03\x01' + frames[0][:8] + b''.join(p[8:] for p in frames) + tail
+        for invalid in (value[:-1], value+b'x', value[:-20]+bytes(20)):
+            link.compact_notification(None, invalid)
+        link.notification(None, value)
+        self.assertEqual(received, [])
+        link.compact_notification(None, value)
+        link.compact_notification(None, tail)
+        self.assertEqual(received, frames+[tail, tail])
 
     async def test_native_gatt_and_authenticated_provisioning(self):
         import types

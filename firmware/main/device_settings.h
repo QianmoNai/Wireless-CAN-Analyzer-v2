@@ -14,3 +14,5 @@ int device_settings_command(const uint8_t packet[20],bridge_packet_t *reply);
 enum { DEVICE_LOCAL_CYCLE, DEVICE_LOCAL_BLE, DEVICE_LOCAL_MUTE, DEVICE_LOCAL_DATA };
 // Durable update under the shared settings mutex; false leaves live settings intact.
 bool device_settings_local(unsigned action);
+// Apply a paired peer's data-mode selection without sending it back.
+bool device_settings_sync_data(bool uart);

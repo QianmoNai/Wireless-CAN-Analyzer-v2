@@ -49,8 +49,10 @@ cc -std=c11 -Wall -Wextra -Werror -Itests/usb_stubs -Ifirmware/main tests/test_u
 "$test_build_dir/test_usb_link"
 compile_run test_usb_protocol -Wall -Wextra -Werror
 python3 tests/test_usb_crc.py
-cc -std=c11 -Wall -Wextra -Werror -Itests/settings_stubs -Itests/usb_stubs -Ifirmware/main tests/test_device_settings.c firmware/main/settings_model.c -o "$test_build_dir/test_device_settings"
-"$test_build_dir/test_device_settings"
+for settings_target in ESP32S3 ESP32C5; do
+    cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_$settings_target=1 -Itests/settings_stubs -Itests/usb_stubs -Ifirmware/main tests/test_device_settings.c firmware/main/settings_model.c -o "$test_build_dir/test_device_settings"
+    "$test_build_dir/test_device_settings"
+done
 compile_run test_network_protocol firmware/main/network_protocol.c
 compile_run test_network_diagnostics -Wall -Wextra -Werror firmware/main/network_diagnostics.c
 compile_run test_wifi_uart_diag -Wall -Wextra -Werror firmware/main/wifi_uart_diag.c
@@ -64,9 +66,13 @@ cc -std=c11 -Wall -Wextra -Werror -Ddual_mac=real_dual_mac -Ifirmware/main -c te
 cc -std=c11 -Wall -Wextra -Werror -Ifirmware/main tests/test_dual_session_cache.c "$test_build_dir/dual_cache_crypto.o" firmware/main/dual_protocol.c firmware/main/dual_session.c -lcrypto -o "$test_build_dir/test_dual_session_cache"
 "$test_build_dir/test_dual_session_cache"
 compile_run test_dual_can_retry -Wall -Wextra -Werror
-cc -std=c11 -Wall -Wextra -Werror -Itests/dual_stubs -Ifirmware/main tests/test_dual_runtime.c tests/dual_runtime_a.c tests/dual_runtime_b.c tests/dual_crypto_host.c firmware/main/dual_protocol.c firmware/main/dual_session.c -lcrypto -o "$test_build_dir/test_dual_runtime"
+cc -std=c11 -Wall -Wextra -Werror -Itests/dual_stubs -Itests/status_led_stubs -Ifirmware/main tests/test_dual_runtime.c tests/dual_runtime_a.c tests/dual_runtime_b.c tests/dual_crypto_host.c firmware/main/dual_protocol.c firmware/main/dual_session.c -lcrypto -o "$test_build_dir/test_dual_runtime"
 "$test_build_dir/test_dual_runtime"
-cc -std=c11 -Wall -Wextra -Werror -DCAN_DUAL_UART_LOOPBACK_TEST=1 -Itests/dual_stubs -Ifirmware/main tests/test_dual_runtime.c tests/dual_runtime_a.c tests/dual_runtime_b.c tests/dual_crypto_host.c firmware/main/dual_protocol.c firmware/main/dual_session.c -lcrypto -o "$test_build_dir/test_dual_uart_loopback"
+"$test_build_dir/test_dual_runtime" --group-boot
+cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_ESP32C5=1 -Itests/dual_stubs -Itests/status_led_stubs -Ifirmware/main tests/test_dual_runtime.c tests/dual_runtime_a.c tests/dual_runtime_b.c tests/dual_crypto_host.c firmware/main/dual_protocol.c firmware/main/dual_session.c -lcrypto -o "$test_build_dir/test_dual_mini"
+"$test_build_dir/test_dual_mini"
+"$test_build_dir/test_dual_mini" --group-boot
+cc -std=c11 -Wall -Wextra -Werror -DCAN_DUAL_UART_LOOPBACK_TEST=1 -Itests/dual_stubs -Itests/status_led_stubs -Ifirmware/main tests/test_dual_runtime.c tests/dual_runtime_a.c tests/dual_runtime_b.c tests/dual_crypto_host.c firmware/main/dual_protocol.c firmware/main/dual_session.c -lcrypto -o "$test_build_dir/test_dual_uart_loopback"
 "$test_build_dir/test_dual_uart_loopback"
 compile_run test_firmware -DCONFIG_IDF_TARGET_ESP32S3=1
 compile_run test_firmware -DCONFIG_IDF_TARGET_ESP32C5=1
@@ -121,14 +127,15 @@ node tests/test_motor_samples.cjs
 node tests/test_motor_query.cjs
 node tests/test_desktop_query_metrics.cjs
 node tests/test_device_info.cjs
+node tests/test_android_manual_fd.cjs
 node tests/test_uart_ui.cjs
 node tests/test_uart_render.cjs
 node tests/test_uart_waveform.cjs
 java_src=android/app/src/main/java/dev/qianmo/canview
 javac -encoding UTF-8 -d "$test_build_dir/java" \
-    "$java_src/LanTransport.java" "$java_src/MonitorCommands.java" "$java_src/FeedbackQueries.java" "$java_src/HomeTelemetry.java" \
+    "$java_src/LanTransport.java" "$java_src/MonitorCommands.java" "$java_src/CanWriteQueue.java" "$java_src/CanTxResult.java" "$java_src/FeedbackQueries.java" "$java_src/HomeTelemetry.java" \
     "$java_src/PollingStatus.java" "$java_src/ReconnectHistory.java" "$java_src/TelemetryInbox.java" "$java_src/ConnectionPriority.java" "$java_src/BleNotifications.java" "$java_src/LanSubnet.java" tests/*Test.java
-for name in FeedbackQueriesTest HomeTelemetryTest MonitorCommandsTest PollingStatusTest ReconnectHistoryTest TelemetryInboxTest ConnectionPriorityTest BleNotificationsTest LanSubnetTest LanDiscoveryTest LanPacketReadTest; do
+for name in FeedbackQueriesTest HomeTelemetryTest MonitorCommandsTest CanWriteQueueTest PollingStatusTest ReconnectHistoryTest TelemetryInboxTest ConnectionPriorityTest BleNotificationsTest LanSubnetTest LanDiscoveryTest LanPacketReadTest; do
     java -cp "$test_build_dir/java" "dev.qianmo.canview.$name"
 done
 

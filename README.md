@@ -161,7 +161,7 @@ cd Wireless-CAN-Analyzer-v2
 | 通过局域网连接 | 先通过认证 BLE 配置 2.4 / 5 GHz Wi-Fi（C5） 并保存信任信息，再切换设备和客户端模式；见 [Wi-Fi 指南](docs/WIFI.md) |
 | 用 USB 连接电脑 | 设备选 USB 直连，插入连接 GPIO13 / 14 的原生 USB 口，桌面端扫描串口；见 [USB 指南](docs/USB.md) |
 | 收发单片机串口数据 | 设备选 UART，与外部单片机交叉接线并共地；见 [UART 指南](docs/UART.md) |
-| 不用上位机做双机转发 | 两端通过远程设置选择 A / B，配对流程仍须按双机文档确认；见 [双机转发](docs/DUAL_CAN.md) |
+| 不用上位机做双机转发 | 两台 v2mini（2.0.11 起）分别选 A / B，K2 短按选号，K1 短按保存，同号自动连接。见[编号直连](docs/DUAL_CAN.md#v2mini-编号直连) |
 
 <a id="hardware"></a>
 

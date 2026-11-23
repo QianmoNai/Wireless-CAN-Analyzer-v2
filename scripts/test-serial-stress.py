@@ -310,7 +310,9 @@ def _run_load(probe, peer, baud, group, duration, pattern, progress, writer=None
                command_rejections=rejections, peer_write_ms=percentiles(peer_write_latencies),
                max_poll_gap_ms=round(max_poll_gap*1000, 3))
     interior = [(t,n) for t,n in rx_events if 1 <= t <= duration-1]
-    row.update(rx_only=rx_only, uid=os.getuid(),
+    # Windows has no os.getuid(). Keep the diagnostic field available on
+    # POSIX while allowing the same failure-path tests to run natively there.
+    row.update(rx_only=rx_only, uid=getattr(os, 'getuid', lambda: None)(),
                cpu_percent=round((time.process_time()-cpu_start)/elapsed*100,2),
                rss_max_bytes=rss_max or None, queue_age_ms=None,
                steady_rx_Bps=round((interior[-1][1]-interior[0][1])/(interior[-1][0]-interior[0][0]),2) if len(interior)>1 else None,

@@ -1,10 +1,11 @@
 """Burst handling, screen-paced painting, stale receipt times and home coalescing."""
+import os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 ASSETS=ROOT/'android/app/src/main/assets'
 with sync_playwright() as p:
-    browser=p.chromium.launch(args=['--no-sandbox'])
+    browser=p.chromium.launch(executable_path=os.getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE'),args=['--no-sandbox'])
     ctx=browser.new_context(viewport={'width':412,'height':915})
     ctx.route('https://**/*',lambda route:route.fulfill(path=str(ASSETS/route.request.url.rsplit('/',1)[-1])))
     ctx.add_init_script('window.sent=[];window.snapshots=[];window.priority=[];window.CanAndroid={send(h){sent.push(h)},dashboard(s){snapshots.push(JSON.parse(s))},showDetail(){},setMonitorVisible(v){priority.push(v)}};')
@@ -43,11 +44,11 @@ with sync_playwright() as p:
         await new Promise(requestAnimationFrame);
         if(document.querySelector('#detailCanRate').textContent!=='— Hz')throw Error('queued detail rate appeared fresh');
         showTab('live');onNative('telemetryMode',{mode:0,quiet:false});
-        const load=new Uint8Array(20);load[0]=1;load[1]=13;load[2]=50;put32(load,12,1000000);put32(load,16,1000000);
+        const load=new Uint8Array(20);load[0]=1;load[1]=0x22;load[2]=1;put32(load,8,50);put32(load,12,1000000);put32(load,16,1000000);
         onNative('busLoad',{hex:hexOf(load),age:3000,sentAt:Date.now()-1500});
         const rate=load.slice();rate[1]=14;rate[2]=0;put32(rate,4,1000);put32(rate,8,50);
         onNative('busRates',{hex:hexOf(rate),age:3000,sentAt:Date.now()-1500});
-        if(document.querySelector('#busLoad').textContent!=='—'||document.querySelector('#rxCount').textContent!=='—')throw Error('queued bus statistics appeared fresh');
+        if(document.querySelector('#channelLoad1').textContent!=='—'||document.querySelector('#rxCount').textContent!=='—')throw Error('queued bus statistics appeared fresh');
         showTab('motor');
     }""")
     assert page.evaluate('priority.slice(-2)')==[True,False]

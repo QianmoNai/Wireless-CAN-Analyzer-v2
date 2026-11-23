@@ -15,6 +15,7 @@
   void dual_##n##_stop(void);                                                  \
   void dual_##n##_request_mode(unsigned mode);                                 \
   void dual_##n##_button(int b);                                               \
+  void dual_##n##_mini_key(unsigned role, bool k1);                               \
   void dual_##n##_view(dual_view_t *v);                                        \
   bool dual_##n##_connected(void);                                             \
   void dual_##n##_can_rx(const uint8_t p[20]);                                 \
@@ -27,6 +28,14 @@
   uint32_t dual_##n##_uart_dropped(void);                                      \
   void dual_##n##_tick(void);
 DECLARE(a) DECLARE(b) static int current;
+#if CONFIG_IDF_TARGET_ESP32C5
+static unsigned shown_group[2];
+static bool missing_namespace[2];
+void board_status_led_group(unsigned group,bool preview) {(void)preview;shown_group[current]=group;}
+void board_status_led_group_link(bool enabled,bool connected) {(void)enabled;(void)connected;}
+void board_status_led_feedback(unsigned code) {(void)code;}
+void board_status_led_beep(void) {}
+#endif
 void dual_a_test_fresh_queue_time(void);
 void dual_a_test_can_origin_and_terminal_drop(void);
 static uint32_t time_ms;
@@ -188,10 +197,22 @@ static void deliver_air(void) {
   }
 }
 int nvs_open(const char *n, int m, nvs_handle_t *h) {
+#if CONFIG_IDF_TARGET_ESP32C5
+  if(m==NVS_READONLY && missing_namespace[current])return ESP_ERR_NVS_NOT_FOUND;
+#endif
   (void)n;
   (void)m;
   *h = current;
   return 0;
+}
+static uint8_t saved_groups[2];
+int nvs_get_u8(nvs_handle_t h,const char *key,uint8_t *value) {
+  assert(!strcmp(key,"group"));*value=saved_groups[h];return 0;
+}
+int nvs_set_u8(nvs_handle_t h,const char *key,uint8_t value) {
+  assert(!strcmp(key,"group") && value>=1 && value<=9);
+  if(fail_nvs[h])return 2;
+  saved_groups[h]=value;return 0;
 }
 int nvs_get_blob(nvs_handle_t h, const char *k, void *p, size_t *n) {
   (void)k;
@@ -326,13 +347,90 @@ static bool take(int node, uint8_t out[20]) {
   current = node;
   return node ? dual_b_can_take(out) : dual_a_can_take(out);
 }
-int main(void) {
+static void mini_press(int node, bool k1) {
+  current=node;
+  if(node)dual_b_mini_key(DUAL_B,k1);
+  else dual_a_mini_key(DUAL_A,k1);
+  ticks(10);
+}
+static void test_numbered_groups(void) {
+  // Both nodes already have a manual binding. It must survive numbered use.
+  uint8_t manual[2][48];
+  memcpy(manual,storage,sizeof(manual));
+  for(unsigned id=1;id<=9;id++) {
+    uint8_t out[20];
+    mini_press(0,false);
+    assert(saved_groups[0]==id-1 && dual_a_connected()); // Preview only.
+    input(0,0x310+id,0,1);ticks(50);
+    assert(take(1,out) && dual_u32(out+4)==0x310+id);
+    if(id==3) {
+      fail_nvs[0]=true; mini_press(0,true); fail_nvs[0]=false;
+      assert(saved_groups[0]==2 && dual_a_connected());
+    }
+    mini_press(0,true);
+    ticks(5000);
+    assert(saved_groups[0]==id && !dual_a_connected() && !dual_b_connected());
+    mini_press(1,false); mini_press(1,true);
+    ticks(3000);
+    assert(saved_groups[1]==id && dual_a_connected() && dual_b_connected());
+    input(0,0x120+id,0,8);input(1,0x240+id,0,8);ticks(50);
+    assert(take(1,out) && dual_u32(out+4)==0x120+id);
+    assert(take(0,out) && dual_u32(out+4)==0x240+id);
+    assert(!memcmp(manual,storage,sizeof(manual)));
+  }
+  // Restart one role with its ephemeral peer/key gone, while A is still online.
+  current=1;dual_b_stop();ticks(10);start(1);ticks(7000);
+  assert(dual_a_connected() && dual_b_connected());
+  // A second A with the same number cannot take B's place.
+  current=1;dual_b_stop();ticks(5);
+  dual_b_request_mode(DUAL_A);assert(dual_b_start(DUAL_A));ticks(5000);
+  assert(!dual_a_connected() && !dual_b_connected());
+  current=1;dual_b_stop();ticks(5);start(1);ticks(5000);
+  assert(dual_a_connected() && dual_b_connected());
+  for(int node=0;node<2;node++){mini_press(node,false);mini_press(node,true);}
+  ticks(2000);
+  assert(saved_groups[0]==1 && saved_groups[1]==1 && dual_a_connected() && dual_b_connected());
+  assert(!memcmp(manual,storage,sizeof(manual)));
+  puts("Numbered A/B: all nine groups, preview/save, rejection, isolation, role restart, bidirectional CAN and wrap to 1 PASS");
+}
+int main(int argc, char **argv) {
+  bool boot_group=argc==2 && !strcmp(argv[1],"--group-boot");
+  if(boot_group)saved_groups[0]=saved_groups[1]=7;
+#if CONFIG_IDF_TARGET_ESP32C5
+  // Start A with a legacy zero and B without a namespace.
+  missing_namespace[1]=!boot_group;
+#endif
   current = 0;
   assert(dual_a_init());
   current = 1;
   assert(dual_b_init());
   start(0);
   start(1);
+#if CONFIG_IDF_TARGET_ESP32C5
+  unsigned initial=boot_group?7:1;
+  assert(shown_group[0]==initial && shown_group[1]==initial);
+  ticks(3000);
+  assert(dual_a_connected() && dual_b_connected());
+  for(unsigned i=0;i<9;i++) {
+    unsigned next=(initial+i)%9+1;
+    for(int node=0;node<2;node++) {
+      mini_press(node,false);
+      assert(shown_group[node]==next);
+    }
+  }
+  for(int node=0;node<2;node++){mini_press(node,false);mini_press(node,true);}
+  ticks(3000);
+  assert(saved_groups[0]==initial%9+1 && saved_groups[1]==saved_groups[0]);
+  assert(dual_a_connected() && dual_b_connected());
+  puts("v2mini: boot group, full preview cycle, save and reconnect PASS");
+  return 0;
+#endif
+  if(boot_group) {
+    ticks(3000);
+    assert(dual_a_connected() && dual_b_connected() && !stored[0] && !stored[1]);
+    puts("Numbered A/B: cold start from saved group 7 without button or host PASS");
+    return 0;
+  }
   pair_devices_usb();
   pair_devices();
   current=0;dual_a_test_fresh_queue_time();
@@ -351,6 +449,13 @@ int main(void) {
   assert(take(0, p) && dual_u32(p + 4) == 0x1abcde && p[2] == 1 && p[3] == 3 &&
          p[10] == 3);
   assert(!take(0, p) && !take(1, p));
+#if CONFIG_IDF_TARGET_ESP32C5
+  input(0, 0x321, 0x20, 3);
+  input(1, 0x1abcde, 0x23, 7);
+  ticks(40);
+  assert(take(1, p) && dual_u32(p + 4) == 0x321 && p[2] == 0x20 && p[10] == 3);
+  assert(take(0, p) && dual_u32(p + 4) == 0x1abcde && p[2] == 0x23 && p[3] == 7);
+#endif
   // Age starts at CAN reception, not when the RX task finally handles it.
   uint8_t stale[20] = {1, 1, 0, 1};
   dual_put32(stale + 4, 0x125);
@@ -561,6 +666,9 @@ int main(void) {
   ticks(2000);
   assert(view(0).state == DUAL_UI_ERROR && !stored[0] && !dual_a_connected() &&
          !dual_b_connected());
+  fail_nvs[0]=false;
+  pair_devices();
+  test_numbered_groups();
   current = 0;
   dual_a_stop();
   current = 1;

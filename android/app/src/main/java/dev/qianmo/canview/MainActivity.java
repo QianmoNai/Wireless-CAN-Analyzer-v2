@@ -33,6 +33,49 @@ public class MainActivity extends Activity {
     private static final int MAX_CHANNELS = 4;
     private static final int SURFACE = Color.rgb(242, 242, 247);
     private static final int ACCENT = Color.rgb(0, 95, 199);
+    private static final String THEME_PREFERENCE = "app_theme";
+    private volatile String themeMode = "auto";
+
+    private boolean darkTheme() {
+        int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return "dark".equals(themeMode) || ("auto".equals(themeMode) && night == Configuration.UI_MODE_NIGHT_YES);
+    }
+    private int surfaceColor() { return darkTheme() ? Color.BLACK : SURFACE; }
+    private int accentColor() { return darkTheme() ? Color.rgb(10, 132, 255) : ACCENT; }
+    private void applyBarColors() {
+        int surface = surfaceColor();
+        Window window = getWindow();
+        window.setStatusBarColor(surface);
+        window.setNavigationBarColor(surface);
+        View decor = window.getDecorView();
+        int lightBars = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        int flags = decor.getSystemUiVisibility();
+        decor.setSystemUiVisibility(darkTheme() ? flags & ~lightBars : flags | lightBars);
+    }
+    private void applyWebTheme(WebView view) {
+        view.setBackgroundColor(surfaceColor());
+        view.evaluateJavascript("window.applyAppTheme && window.applyAppTheme(" +
+            JSONObject.quote(themeMode) + ",{force:true})", null);
+    }
+    private void refreshTheme() {
+        applyBarColors();
+        rootLayout.setBackgroundColor(surfaceColor());
+        if (home != null) applyWebTheme(home);
+        for (DevicePanel panel : panels) applyWebTheme(panel.web);
+        renderTabs();
+    }
+    private class ThemeBridge {
+        @JavascriptInterface public String getTheme() { return themeMode; }
+        @JavascriptInterface public void setTheme(String mode) {
+            String next = "dark".equals(mode) || "light".equals(mode) ? mode : "auto";
+            runOnUiThread(() -> {
+                if (next.equals(themeMode)) return;
+                themeMode = next;
+                getPreferences(MODE_PRIVATE).edit().putString(THEME_PREFERENCE, next).apply();
+                refreshTheme();
+            });
+        }
+    }
     private final ArrayList<DevicePanel> panels = new ArrayList<>();
     private DevicePanel selected, permissionPanel,manualResumePanel;
     private LinearLayout tabs,rootLayout;
@@ -69,13 +112,23 @@ public class MainActivity extends Activity {
     private int reconnectSucceeded,reconnectFailed;
     private static final int RECONNECT_PERMISSION=12,RECONNECT_ENABLE=13;
     private static final int EXPORT_CONFIG=20,IMPORT_CONFIG=21,MAX_CONFIG_BYTES=1048576;
+    @Override public void dump(String prefix,FileDescriptor fd,PrintWriter writer,String[] args){
+        if(args!=null&&Arrays.asList(args).contains("can-ble-stats")){
+            for(DevicePanel panel:panels){
+                BleNotifications.Counters stats=panel.bleCounters;
+                if(panel.ready&&stats!=null)
+                    writer.println(prefix+"can-ble-stats slot="+panel.slot+" session="+panel.generation+" "+stats.snapshot());
+            }
+            return;
+        }
+        super.dump(prefix,fd,writer,args);
+    }
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        getWindow().setStatusBarColor(SURFACE);
-        getWindow().setNavigationBarColor(SURFACE);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        themeMode = getPreferences(MODE_PRIVATE).getString(THEME_PREFERENCE, "auto");
+        applyBarColors();
         rootLayout=new LinearLayout(this);rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(SURFACE);
+        rootLayout.setBackgroundColor(surfaceColor());
         rootLayout.setOnApplyWindowInsetsListener((view,insets)->{
             if(Build.VERSION.SDK_INT>=30){
                 int types=chartFullscreen?WindowInsets.Type.displayCutout():WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout();
@@ -123,7 +176,7 @@ public class MainActivity extends Activity {
         return "text/html";
     }
     private void createHome(){
-        home=new WebView(this);home.setBackgroundColor(SURFACE);
+        home=new WebView(this);home.setBackgroundColor(surfaceColor());
         home.getSettings().setJavaScriptEnabled(true);home.getSettings().setDomStorageEnabled(true);home.getSettings().setAllowFileAccess(false);home.getSettings().setAllowContentAccess(false);
         home.addJavascriptInterface(new HomeBridge(),"HomeAndroid");
         home.setWebViewClient(new WebViewClient(){
@@ -133,7 +186,7 @@ public class MainActivity extends Activity {
                 return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",null,null);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
-            @Override public void onPageFinished(WebView v,String url){homeReady=true;updateHome();configNotice(configMessage,configBusy);}
+            @Override public void onPageFinished(WebView v,String url){homeReady=true;applyWebTheme(v);updateHome();configNotice(configMessage,configBusy);}
         });
         content.addView(home,new FrameLayout.LayoutParams(-1,-1));home.loadUrl("https://home.local/home.html");
     }
@@ -153,7 +206,7 @@ public class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=33)finish();else super.onBackPressed();
     }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&chartFullscreen){if(chartOwnerCurrent())applyChartImmersive();else exitChartFullscreen(true);}}
-    @Override public void onConfigurationChanged(Configuration configuration){super.onConfigurationChanged(configuration);if(chartFullscreen){if(chartOwnerCurrent())applyChartImmersive();else exitChartFullscreen(true);}if(rootLayout!=null)rootLayout.requestApplyInsets();}
+    @Override public void onConfigurationChanged(Configuration configuration){super.onConfigurationChanged(configuration);if(rootLayout!=null && "auto".equals(themeMode))refreshTheme();if(chartFullscreen){if(chartOwnerCurrent())applyChartImmersive();else exitChartFullscreen(true);}if(rootLayout!=null)rootLayout.requestApplyInsets();}
     private boolean chartOwnerCurrent(){return chartPanel!=null&&!chartPanel.closed&&selected==chartPanel&&chartSession==chartPanel.generation&&!chartMotorKey.isEmpty()&&chartMotorKey.equals(chartPanel.detailKey);}
     private void enterChartFullscreen(DevicePanel panel,int session,String motorKey){
         if(panel.closed||!panel.pageReady||selected!=panel||motorKey.isEmpty()||!motorKey.equals(panel.detailKey)||session!=panel.generation)return;
@@ -190,6 +243,7 @@ public class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=28){WindowManager.LayoutParams attributes=window.getAttributes();attributes.layoutInDisplayCutoutMode=previousCutoutMode;window.setAttributes(attributes);}
         if(Build.VERSION.SDK_INT>=30){WindowInsetsController controller=window.getInsetsController();if(controller!=null){if(previousBarBehavior>=0)controller.setSystemBarsBehavior(previousBarBehavior);int hidden=WindowInsets.Type.systemBars()&~previousVisibleBars;if(previousVisibleBars!=0)controller.show(previousVisibleBars);if(hidden!=0)controller.hide(hidden);}}
         else window.getDecorView().setSystemUiVisibility(previousUiFlags);
+        applyBarColors();
         if(getActionBar()!=null&&previousActionBarShowing)getActionBar().show();
         channelBar.setVisibility(previousChannelVisibility);setRequestedOrientation(previousOrientation);rootLayout.requestApplyInsets();
     }
@@ -208,7 +262,7 @@ public class MainActivity extends Activity {
         home.evaluateJavascript("window.updateHome("+channels.toString()+")",null);
         publishReconnectStatus();
     }
-    private class HomeBridge {
+    private class HomeBridge extends ThemeBridge {
         @JavascriptInterface public void exportConfig(){runOnUiThread(()->beginExport());}
         @JavascriptInterface public void importConfig(){runOnUiThread(()->beginImport());}
         @JavascriptInterface public void addChannel(){runOnUiThread(()->MainActivity.this.addChannel());}
@@ -263,9 +317,11 @@ public class MainActivity extends Activity {
         button.setPadding(dp(12), dp(4), dp(12), dp(4));
         button.setStateListAnimator(null);
         button.setSelected(active);
-        button.setTextColor(active ? ACCENT : Color.rgb(80, 80, 91));
+        int secondary = darkTheme() ? Color.rgb(174,174,178) : Color.rgb(80,80,91);
+        button.setTextColor(active ? accentColor() : secondary);
         GradientDrawable shape = new GradientDrawable();
-        shape.setColor(active ? Color.WHITE : SURFACE);
+        int selectedColor = darkTheme() ? Color.rgb(28,28,30) : Color.WHITE;
+        shape.setColor(active ? selectedColor : surfaceColor());
         shape.setCornerRadius(dp(13));
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x19005fc7), shape, null));
         return button;
@@ -293,7 +349,7 @@ public class MainActivity extends Activity {
             });
             tabs.addView(tab,new LinearLayout.LayoutParams(-2,-2));
         }
-        add=channelButton("＋ 添加设备",false);add.setTextColor(ACCENT);
+        add=channelButton("＋ 添加设备",false);add.setTextColor(accentColor());
         add.setEnabled(panels.size()<MAX_CHANNELS);add.setAlpha(add.isEnabled()?1f:.45f);add.setOnClickListener(v->addChannel());if(selected!=null)tabs.addView(add);updateHome();
     }
     private boolean reconnectBusy(){return reconnectGate.pending()||reconnectLaunching||!reconnectAttempts.isEmpty();}
@@ -532,6 +588,7 @@ public class MainActivity extends Activity {
     private final UUID WRITE = UUID.fromString("c0de0002-1212-efde-1523-785feabcd123");
     private final UUID NOTIFY = BleNotifications.LEGACY;
     private volatile UUID notificationUuid=BleNotifications.LEGACY;
+    private volatile BleNotifications.Counters bleCounters;
     private boolean awaitingNotificationMtu;
     private final UUID NETWORK = UUID.fromString("c0de0004-1212-efde-1523-785feabcd123");
     private final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
@@ -540,6 +597,10 @@ public class MainActivity extends Activity {
     private BluetoothAdapter adapter;
     private BluetoothLeScanner scanner;
     private volatile BluetoothGatt gatt;
+    private volatile BluetoothDevice bleDevice;
+    private volatile boolean bleBatch;
+    private boolean bleRetrying;
+    private int bleTransientRetries;
     private volatile BluetoothGattCharacteristic writer;
     private volatile LanTransport lan;
     private volatile boolean lanConnecting,deviceWifiMode;
@@ -585,7 +646,7 @@ public class MainActivity extends Activity {
         },target->LanNetwork.socket(MainActivity.this,target));lan=next;next.connect(ip,32323,networkPin,networkToken);
     }
     private void configureWifi(int op,String ssid,String password){
-        if(closed||configBusy||!ready||gatt==null||networkBusy()){error("请先通过蓝牙连接设备，并等待当前配置结束");return;}
+        if(closed||configBusy||!ready||gatt==null||writing||manualWrites.queued()>0||networkBusy()){error("请先通过蓝牙连接设备，并等待当前配置结束");return;}
         BluetoothGattService service=gatt.getService(SERVICE);BluetoothGattCharacteristic c=service==null?null:service.getCharacteristic(NETWORK);
         if(c==null){error("请将 ESP32 更新到支持 Wi-Fi 的固件");return;}
         int session=generation;
@@ -639,10 +700,13 @@ public class MainActivity extends Activity {
     private volatile int settingType,settingToken;
     private boolean queryWrite;
     private volatile boolean deviceUart,imuSupported,devicePolling,homeTelemetrySupported,detailSupported;
+    private volatile boolean fdSupported;
     private boolean telemetryWrite;
     private volatile String detailKey="";
     private int detailMaxHz;
     private boolean wantsBusLoad,busLoadActive;
+    private volatile boolean rawMotorView;
+    private volatile int detailPort,detailFeedback;
     private final HomeTelemetry telemetry=new HomeTelemetry();
     private final Object transportLock=new Object();
     private final HandlerThread controlThread;
@@ -650,12 +714,124 @@ public class MainActivity extends Activity {
     private long writeDeadline,telemetryRetryAt;
     private FeedbackQueries.Request currentQueryWrite;
     private final ArrayBlockingQueue<ControlEvent> controlEvents=new ArrayBlockingQueue<>(128);
+    private final Map<Integer,CanTxResult> manualPending=new HashMap<>();
+    private final Map<Integer,FdAssembly> fdAssemblies=new HashMap<>();
+    private final CanWriteQueue manualWrites;
     private final AtomicBoolean receiveOverflowPending=new AtomicBoolean();
     private final Map<String,Long> queryUiVersions=new HashMap<>();
     private long queryUiSequence;
+    private int read32(byte[] data,int offset){return (data[offset]&255)|((data[offset+1]&255)<<8)|((data[offset+2]&255)<<16)|((data[offset+3]&255)<<24);}
+    private boolean legacyClassicChannel;
+    private static final int MAX_MANUAL_COMMANDS=16;
+    private static final int MANUAL_RESULT_TIMEOUT_MS=6000;
+    private final class FdAssembly {
+        final byte[][] packets;
+        final byte[] header;
+        final long created=SystemClock.elapsedRealtime();
+        int received;
+        FdAssembly(byte[] data) {
+            header=data;
+            packets=new byte[data[9]&255][];
+        }
+        boolean add(byte[] data) {
+            for(int i=2;i<=11;i++)if(i!=8 && data[i]!=header[i])return false;
+            int index=data[8]&255;
+            if(packets[index]!=null)return false;
+            packets[index]=data;
+            received++;
+            return true;
+        }
+    }
     private final class ControlEvent {
         final BluetoothGatt source;final int session,sequence,status;final long arrived;final byte[] ack;
         ControlEvent(BluetoothGatt source,int status,byte[] ack,long arrived){this.source=source;this.session=generation;this.sequence=writeSequence;this.status=status;this.ack=ack;this.arrived=arrived;}
+    }
+    private boolean writeManualPacket(byte[] data){
+        writeSequence++;
+        if(gatt==null||writer==null)return false;
+        try{
+            if(Build.VERSION.SDK_INT>=33)return gatt.writeCharacteristic(writer,data,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)==BluetoothStatusCodes.SUCCESS;
+            writer.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);writer.setValue(data);return gatt.writeCharacteristic(writer);
+        }catch(Exception ignored){return false;}
+    }
+    private void manualWriteFailed(CanWriteQueue.Command command,String code,String message){
+        manualPending.remove(command.token);
+        rejectTx(code,message,command.token,command.channel);
+        if("CAN_WRITE_TIMEOUT".equals(code)){
+            // ATT callbacks have no request ID. Retire this GATT before issuing
+            // another write so a late callback cannot complete the next command.
+            ready=false;
+            int session=generation;
+            main.post(()->{if(session==generation)fail("蓝牙写入超时，请重新连接");});
+        }
+    }
+    private void manualSubmitted(CanWriteQueue.Command command){
+        CanTxResult pending=manualPending.get(command.token);
+        if(pending==null)return;
+        pending.submitted(SystemClock.elapsedRealtime()+MANUAL_RESULT_TIMEOUT_MS);
+        emit("writePending",obj("token",Integer.toUnsignedLong(command.token),"channel",command.channel,"kind",command.kind));
+        finishManual(pending);
+    }
+    private void finishManual(CanTxResult pending){
+        CanTxResult.Outcome outcome=pending.outcome();
+        if(outcome==CanTxResult.Outcome.WAITING)return;
+        manualPending.remove(pending.token);
+        boolean success=outcome==CanTxResult.Outcome.SENT;
+        emit("writeDone",obj("success",success,"code",success?"CAN_TX_OK":"CAN_TX_FAILED",
+            "message",success?"CAN 已发送并收到设备完成事件":"设备报告 CAN 发送失败",
+            "token",Integer.toUnsignedLong(pending.token),"channel",pending.channel));
+    }
+    private void rejectTx(String code,String message,int token,int channel){
+        emit("writeDone",obj("success",false,"code",code,"message",message,
+            "token",Integer.toUnsignedLong(token),"channel",channel));
+        error(message);
+    }
+    private void manualTimeouts(long now){
+        Iterator<CanTxResult> results=manualPending.values().iterator();
+        while(results.hasNext()){
+            CanTxResult p=results.next();
+            if(p.deadline!=0 && now>=p.deadline){
+                results.remove();rejectTx("CAN_RESULT_UNKNOWN","等待设备结果超时，未自动重发",p.token,p.channel);
+            }
+        }
+        Iterator<FdAssembly> groups=fdAssemblies.values().iterator();
+        while(groups.hasNext()){
+            FdAssembly group=groups.next();
+            if(now-group.created>=3000){
+                groups.remove();rejectTx("CAN_FD_INCOMPLETE","CAN FD 分片未收齐",read32(group.header,16),MonitorCommands.channel(group.header));
+            }
+        }
+    }
+    private void queueManual(byte[] data){
+        int token=read32(data,16),channel=MonitorCommands.channel(data);
+        boolean fd=data[1]==0x1e;
+        if(!ready||gatt==null||writer==null||writing||deviceWifiMode||deviceUart||networkBusy()||configBusy){
+            rejectTx("CAN_NOT_READY","请连接 BLE CAN 设备并等待设置完成",token,channel);return;
+        }
+        if(fd&&!fdSupported){
+            rejectTx("CAN_FD_UNSUPPORTED","设备未报告 CAN FD 能力",token,channel);return;
+        }
+        FdAssembly group=fdAssemblies.get(token);
+        if(manualPending.containsKey(token)||(!fd&&group!=null)){
+            rejectTx("CAN_TOKEN_BUSY","命令序号正在使用",token,channel);return;
+        }
+        if(group==null && manualPending.size()+fdAssemblies.size()>=MAX_MANUAL_COMMANDS){
+            rejectTx("CAN_QUEUE_FULL","CAN 写队列已满",token,channel);return;
+        }
+        byte[][] packets;
+        if(fd){
+            if(group==null){group=new FdAssembly(data);fdAssemblies.put(token,group);}
+            if(!group.add(data)){
+                fdAssemblies.remove(token);rejectTx("CAN_FD_FRAGMENT_INVALID","CAN FD 分片重复或帧头不一致",token,channel);return;
+            }
+            if(group.received!=group.packets.length)return;
+            fdAssemblies.remove(token);
+            packets=group.packets;
+        }else packets=new byte[][]{data};
+        manualPending.put(token,new CanTxResult(packets,legacyClassicChannel));
+        if(!manualWrites.enqueue(packets,token,channel,data[1],SystemClock.elapsedRealtime())){
+            manualPending.remove(token);rejectTx("CAN_QUEUE_FULL","CAN 写队列暂不可用",token,channel);
+        }
     }
     private void configureTelemetry(){synchronized(transportLock){
         updatePriority();
@@ -664,7 +840,17 @@ public class MainActivity extends Activity {
         try{int[][] rows=new int[snapshot.length()][3];
             for(int i=0;i<rows.length;i++){JSONObject m=snapshot.getJSONObject(i),c=new JSONObject(m.getString("key"));rows[i]=new int[]{"imu".equals(m.optString("family"))?(imuSupported?2:0):"dm".equals(m.optString("family"))?1:0,"imu".equals(m.optString("family"))&&!imuSupported?1:c.getInt("id"),"imu".equals(m.optString("family"))&&!imuSupported?0x7ff:c.getInt("feedbackId")};}
             boolean detail=selected!=null&&!selected.detailKey.isEmpty();
-            if(detail){
+            boolean portFeedback=rows.length>0&&snapshot.getJSONObject(0).optBoolean("portFeedback");
+            rawMotorView=portFeedback&&(!detail||selected==this);
+            detailPort=0;
+            if(rawMotorView){
+                if(detail&&!detailKey.isEmpty()){
+                    JSONObject c=new JSONObject(detailKey);
+                    detailPort=c.optInt("canPort",1);detailFeedback=c.getInt("feedbackId");
+                    emit("detailSupport",obj("supported",true,"maxHz",1000,"channel","通道 "+slot+" · "+deviceName));
+                }
+                telemetry.configure(0,0,new int[0][]);
+            }else if(detail){
                 int target=-1;for(int i=0;i<snapshot.length();i++)if(snapshot.getJSONObject(i).getString("key").equals(detailKey))target=i;
                 boolean supported=detailSupported&&(target<0||!"imu".equals(snapshot.getJSONObject(target).optString("family"))||imuSupported);
                 if(supported)telemetry.configure(selected==this&&target>=0?2:3,0,selected==this&&target>=0?new int[][]{rows[target]}:new int[0][],selected==this&&target>=0&&detailMaxHz>0?Math.max(1,Math.min(detailMaxHz,snapshot.getJSONObject(target).optInt("sampleHz",100))):0);
@@ -709,7 +895,9 @@ public class MainActivity extends Activity {
                 if(result!=null)queryStatus(result.key,result.enabled,PollingStatus.message(reason,event.ack[3]&255,hz,actual));
                 continue;
             }
-            if(!writing||event.sequence!=writeSequence)continue;
+            if(event.sequence!=writeSequence)continue;
+            if(manualWrites.onWriteResult(event.status,event.arrived))continue;
+            if(!writing)continue;
             writing=false;
             FeedbackQueries.Request request=currentQueryWrite;currentQueryWrite=null;
             if(request!=null){
@@ -723,16 +911,17 @@ public class MainActivity extends Activity {
     private final Runnable queryTick=new Runnable(){public void run(){
         synchronized(transportLock){
             if(closed)return;long now=SystemClock.elapsedRealtime();
+            manualTimeouts(now);
             // Consume management events in arrival order before checking timeouts.
             // This runs outside the WebView/UI Looper, so per-frame drawing cannot
             // delay lease renewals or discard a confirmation already in the inbox.
-            drainControlEvents();
+            drainControlEvents();manualWrites.tick(now);
             if(writing&&now>=writeDeadline){fail(LanTransport.commandTimeoutMessage(lan!=null));}
             queryFailure(queries.expire(now));
             for(String key:queries.recovered(now))queryStatus(key,false,"查询已停止，可重新开启");
-            FeedbackQueries.Request request=queries.poll(now,ready&&!deviceWifiMode&&!deviceUart&&devicePolling&&!writing&&!networkBusy()&&now>=settingsHoldUntil);
+            FeedbackQueries.Request request=queries.poll(now,ready&&!deviceWifiMode&&!deviceUart&&devicePolling&&!writing&&!networkBusy()&&manualWrites.queued()==0&&now>=settingsHoldUntil);
             if(request!=null)writePacket(packetHex(request.packet),request);
-            else if(ready&&!deviceWifiMode&&!deviceUart&&homeTelemetrySupported&&!writing&&!networkBusy()&&!queries.waiting()&&now>=settingsHoldUntil&&now>=telemetryRetryAt){byte[] packet=telemetry.poll(now,true);if(packet!=null)writePacket(packetHex(packet),null);}
+            else if(ready&&!deviceWifiMode&&!deviceUart&&homeTelemetrySupported&&!writing&&!networkBusy()&&manualWrites.queued()==0&&!queries.waiting()&&now>=settingsHoldUntil&&now>=telemetryRetryAt){byte[] packet=telemetry.poll(now,true);if(packet!=null)writePacket(packetHex(packet),null);}
         }
         control.postDelayed(this,20);
     }};
@@ -745,6 +934,10 @@ public class MainActivity extends Activity {
     DevicePanel(int slot) {
         this.slot = slot;
         controlThread=new HandlerThread("CAN-BLE-"+slot);controlThread.start();control=new Handler(controlThread.getLooper());
+        manualWrites=new CanWriteQueue(this::writeManualPacket,new CanWriteQueue.Listener(){
+            public void submitted(CanWriteQueue.Command command){manualSubmitted(command);}
+            public void failed(CanWriteQueue.Command command,String code,String message){manualWriteFailed(command,code,message);}
+        },2500);
         connectionMode=getPreferences(MODE_PRIVATE).getString("connection_mode_"+slot,"ble");
         networkAddress=getPreferences(MODE_PRIVATE).getString("network_address_"+slot,"");
         networkId=getPreferences(MODE_PRIVATE).getString("network_id_"+slot,"");networkIp=getPreferences(MODE_PRIVATE).getString("network_ip_"+slot,"");
@@ -754,7 +947,7 @@ public class MainActivity extends Activity {
         history=new ReconnectHistory(getPreferences(MODE_PRIVATE).getString("last_success_address_"+slot,""),getPreferences(MODE_PRIVATE).getString("last_success_name_"+slot,"ESP32-CAN"));
         origin = slot == 1 ? "https://app.local/" : "https://channel-" + slot + ".local/";
         web = new WebView(MainActivity.this);
-        web.setBackgroundColor(SURFACE);
+        web.setBackgroundColor(surfaceColor());
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
@@ -776,6 +969,7 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view, String url) {
                 if (closed) return;
+                applyWebTheme(view);
                 String version="";
                 try { version=getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
                 catch (PackageManager.NameNotFoundException ignored) {}
@@ -832,7 +1026,11 @@ public class MainActivity extends Activity {
         emit("state", obj("value", value, "message", message, "transport",connectionMode,"name", deviceName + (connectionMode.equals("wifi")?" · "+networkIp:address.isEmpty()?"":" · "+address)));
     }
     private void error(String message) { emit("error", obj("message", message)); }
-    private class Bridge {
+    private void manualRejected(String code,String message) {
+        emit("writeDone",obj("success",false,"code",code,"message",message));
+        error(message);
+    }
+    private class Bridge extends ThemeBridge {
         @JavascriptInterface public void connectionMode(String mode){main.post(()->chooseConnectionMode(mode));}
         @JavascriptInterface public void networkState(){main.post(()->DevicePanel.this.networkState());}
         @JavascriptInterface public void wifiConfigure(int operation,String ssid,String password){main.post(()->configureWifi(operation,ssid,password));}
@@ -845,7 +1043,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setMonitorVisible(boolean visible){int session=generation;main.post(()->{if(closed||session!=generation||monitorVisible==visible)return;monitorVisible=visible;configureTelemetry();});}
         @JavascriptInterface public void dashboard(String json) { main.post(()->{
             if(closed||!pageReady||json==null||json.length()>65536)return;
-            try{JSONArray list=new JSONArray(json);if(list.length()<=32){JSONArray rules=new JSONArray();for(int i=0;i<list.length();i++){JSONObject motor=list.getJSONObject(i);rules.put(motor.getString("key")+"|"+motor.optInt("sampleHz",100));}String signature=rules.toString();snapshot=list;snapshotTime=SystemClock.elapsedRealtime();if(!registrySignature.equals(signature)){registrySignature=signature;configureTelemetry();}scheduleHomeUpdate();}}catch(JSONException ignored){}
+            try{JSONArray list=new JSONArray(json);if(list.length()<=32){JSONArray rules=new JSONArray();for(int i=0;i<list.length();i++){JSONObject motor=list.getJSONObject(i);rules.put(motor.getString("key")+"|"+motor.optInt("sampleHz",100)+"|"+motor.optBoolean("portFeedback"));}String signature=rules.toString();snapshot=list;snapshotTime=SystemClock.elapsedRealtime();if(!registrySignature.equals(signature)){registrySignature=signature;configureTelemetry();}scheduleHomeUpdate();}}catch(JSONException ignored){}
         }); }
         @JavascriptInterface public void scan() { int epoch=connectionEpoch;main.post(() -> {if(epoch==connectionEpoch){if(connectionMode.equals("wifi"))scanLan();else beginScan();}}); }
         @JavascriptInterface public void connect(String address) { int epoch=connectionEpoch;main.post(() -> {if(epoch==connectionEpoch){if(address.startsWith("wifi:"))connectLan(address.substring(5));else connectDevice(address);}}); }
@@ -864,6 +1062,21 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void send(String hex) { int session=generation;control.post(() -> {synchronized(transportLock){
             if(closed||session!=generation)return;
             if(hex!=null&&hex.matches("(?i)0118[0-9a-f]{36}")){writePacket(hex,null);return;}
+            if(hex==null||!hex.matches("[0-9a-fA-F]{40}")){
+                manualRejected("CAN_COMMAND_INVALID","指令格式错误");return;
+            }
+            byte[] candidate=new byte[20];
+            for(int i=0;i<20;i++)candidate[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
+            String rejection=MonitorCommands.manualRejection(candidate);
+            if(rejection!=null){
+                rejectTx(rejection,"CAN 命令字段无效",read32(candidate,16),MonitorCommands.channel(candidate));
+                return;
+            }
+            if(candidate[1]==0x10||candidate[1]==0x1e){
+                if(lan!=null && MonitorCommands.allowed(candidate))writePacket(hex,null);
+                else queueManual(candidate);
+                return;
+            }
             clearQueries("设备设置变化，已停止续租；正在确认设备停止，完成后可重新开启");settingsHoldUntil=SystemClock.elapsedRealtime()+7000;
             settingType=0;settingToken=0;
             if(hex!=null&&hex.matches("[0-9a-fA-F]{40}")){settingType=Integer.parseInt(hex.substring(2,4),16);for(int i=0;i<4;i++)settingToken|=Integer.parseInt(hex.substring(32+i*2,34+i*2),16)<<(8*i);}
@@ -945,7 +1158,9 @@ public class MainActivity extends Activity {
         if(!connectionPermission()){if(batch){reconnectFailed++;reconnectResults.put(slot,"蓝牙连接权限已失效");}else error("需要附近设备权限，请先扫描授权");return;}
         int owner=ReconnectHistory.claimingSlot(reconnectChannels(),address,slot);
         if(owner!=0){String message="该设备已在通道 "+owner+" 连接，请切换到该通道操作";if(batch)reconnectResults.put(slot,message);else error(message);return;}
+        boolean preserveRetry=bleRetrying;
         disconnectDevice();
+        bleDevice=device;bleBatch=batch;if(!preserveRetry)bleTransientRetries=0;bleRetrying=false;
         if(!networkAddress.isEmpty()&&!networkAddress.equals(address))clearNetworkIdentity();
         connectionMode="ble";
         this.address = address;
@@ -958,20 +1173,43 @@ public class MainActivity extends Activity {
             gatt = device.connectGatt(MainActivity.this, false, callback, BluetoothDevice.TRANSPORT_LE);
             if(gatt==null){fail("蓝牙无法创建连接，请重新开启蓝牙后重试");return;}
             int token = generation;
-            main.postDelayed(() -> { if (token == generation && !ready && gatt != null) fail("连接超时，请靠近设备重试"); }, 15000);
+            main.postDelayed(() -> {
+                if (token == generation && !ready && gatt != null && !retryTransientBle(8))
+                    fail("连接超时，请靠近设备重试");
+            }, 15000);
         } catch (Exception e) { fail("连接失败：" + e.getMessage()); }
+    }
+    private boolean retryTransientBle(int status) {
+        if(status!=8||closed||!foreground||!pageReady||configBusy||bleDevice==null||bleTransientRetries>=1||gatt==null)return false;
+        bleTransientRetries++;
+        BluetoothDevice device=bleDevice;String target=address,name=deviceName;boolean batch=bleBatch;
+        disconnectDevice();
+        state("connecting","蓝牙连接短暂超时，正在重试（2/2）…");
+        int token=generation;
+        main.postDelayed(()->{
+            if(token==generation&&!closed&&foreground&&!ready&&gatt==null){
+                bleRetrying=true;
+                startConnection(device,target,name,batch);
+            }
+        },800);
+        return true;
     }
     private void disconnectDevice() {
         deviceUart=false;
+        bleRetrying=false;
         discoveryGeneration++;
         WifiProvisioner pending=provisioner;if(pending!=null)pending.cancel();provisioner=null;
         LanTransport oldLan=lan;lan=null;lanConnecting=false;if(oldLan!=null)oldLan.close();
         BluetoothGatt old;
         synchronized(transportLock){
             imuSupported=false;devicePolling=false;homeTelemetrySupported=false;detailSupported=false;detailMaxHz=0;busLoadActive=false;telemetry.reset();
-            generation++;for(String key:queries.keys())queryStatus(key,false,"连接已断开，查询已停止");queries.reset();queryUiVersions.clear();controlEvents.clear();settingsHoldUntil=0;
+            generation++;legacyClassicChannel=false;fdSupported=false;manualWrites.clear("CAN_WRITE_CANCELLED","连接已断开，CAN 发送结果未知");
+            for(CanTxResult tx:manualPending.values())rejectTx("CAN_RESULT_UNKNOWN","连接已断开，命令结果未知",tx.token,tx.channel);
+            for(FdAssembly group:fdAssemblies.values())rejectTx("CAN_FD_INCOMPLETE","连接已断开，分片未提交",read32(group.header,16),MonitorCommands.channel(group.header));
+            manualPending.clear();fdAssemblies.clear();
+            for(String key:queries.keys())queryStatus(key,false,"连接已断开，查询已停止");queries.reset();queryUiVersions.clear();controlEvents.clear();settingsHoldUntil=0;
             ready=false;deviceWifiMode=false;writing=false;writer=null;subscriptionDescriptor=null;awaitingNotificationMtu=false;notificationUuid=NOTIFY;currentQueryWrite=null;telemetryWrite=queryWrite=false;telemetryRetryAt=0;history.failed();
-            old=gatt;gatt=null;
+            old=gatt;gatt=null;bleCounters=null;
             emit("busLoadReset",obj());
         }
         closeChartForDisconnectedPanel(this);
@@ -997,6 +1235,7 @@ public class MainActivity extends Activity {
         @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) { main.post(() -> {
             if (g != gatt) return;
             if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
+                if(retryTransientBle(status))return;
                 disconnectDevice(); state("idle", "连接已断开（" + status + "），可重新扫描连接"); return;
             }
             if (newState == BluetoothProfile.STATE_CONNECTED && !g.discoverServices()) fail("无法发现 BLE 服务");
@@ -1007,8 +1246,9 @@ public class MainActivity extends Activity {
             if (status != 0 || service == null) { fail("设备没有 CAN Scope 服务，请检查固件"); return; }
             writer = service.getCharacteristic(WRITE);
             if(writer==null){fail("CAN 特征配置失败");return;}
-            notificationUuid=BleNotifications.select(service.getCharacteristic(BleNotifications.BATCH)!=null);
-            if(notificationUuid.equals(BleNotifications.BATCH)){
+            notificationUuid=BleNotifications.select(service.getCharacteristic(BleNotifications.COMPACT)!=null,service.getCharacteristic(BleNotifications.BATCH)!=null);
+            bleCounters=new BleNotifications.Counters(notificationUuid,service.getCharacteristic(BleNotifications.DIAGNOSTICS)!=null);
+            if(!notificationUuid.equals(BleNotifications.LEGACY)){
                 // Serialize MTU and CCCD operations. Never overlap a pending
                 // negotiation with a descriptor write or any CAN command.
                 awaitingNotificationMtu=true;
@@ -1021,7 +1261,9 @@ public class MainActivity extends Activity {
             subscribeNotifications(g);
         }); }
         @Override public void onMtuChanged(BluetoothGatt g,int mtu,int status){main.post(()->{
-            if(g!=gatt||!awaitingNotificationMtu)return;
+            if(g!=gatt)return;
+            if(status==BluetoothGatt.GATT_SUCCESS&&bleCounters!=null)bleCounters.mtu=mtu;
+            if(!awaitingNotificationMtu)return;
             awaitingNotificationMtu=false;
             // Failed negotiation keeps MTU23 valid: firmware emits one frame.
             subscribeNotifications(g);
@@ -1035,21 +1277,28 @@ public class MainActivity extends Activity {
             scheduleReceiveDrain();
         }); }
         @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic characteristic, byte[] value) {
-            if(g==gatt&&notificationUuid.equals(characteristic.getUuid()))BleNotifications.dispatch(value,notificationUuid.equals(BleNotifications.BATCH),p->receive(g,p));
+            receiveNotification(g,characteristic,value);
         }
         @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic characteristic) {
-            if(Build.VERSION.SDK_INT<33&&g==gatt&&notificationUuid.equals(characteristic.getUuid()))BleNotifications.dispatch(characteristic.getValue(),notificationUuid.equals(BleNotifications.BATCH),p->receive(g,p));
+            if(Build.VERSION.SDK_INT<33)receiveNotification(g,characteristic,characteristic.getValue());
         }
         @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value,int status){networkRead(g,c,value,status);}
         @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,int status){if(Build.VERSION.SDK_INT<33)networkRead(g,c,c.getValue(),status);}
         private void networkRead(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value,int status){if(NETWORK.equals(c.getUuid()))main.post(()->{WifiProvisioner p=provisioner;if(g==gatt&&p!=null&&p.gatt==g)p.readResult(status,value);});}
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic characteristic,int status){
             if(NETWORK.equals(characteristic.getUuid())){main.post(()->{WifiProvisioner p=provisioner;if(g==gatt&&p!=null&&p.gatt==g)p.written(status);});return;}
-
-            if(WRITE.equals(characteristic.getUuid()))enqueueControl(g,status,null,SystemClock.elapsedRealtime());
+            if(WRITE.equals(characteristic.getUuid())){
+                enqueueControl(g,status,null,SystemClock.elapsedRealtime());
+            }
         }
 
     };
+    private void receiveNotification(BluetoothGatt g,BluetoothGattCharacteristic characteristic,byte[] value){
+        BleNotifications.Counters stats=bleCounters;
+        if(stats==null||g!=gatt||!notificationUuid.equals(characteristic.getUuid()))return;
+        int decoded=BleNotifications.dispatch(value,stats.characteristic,p->receive(g,p));
+        stats.record(decoded,BleNotifications.compactHeader(value));
+    }
     private void receiveOverflow(){if(receiveOverflowPending.compareAndSet(false,true)){int session=generation;main.post(()->{if(session==generation&&!closed)fail("设备状态队列拥塞，请重新连接");});}}
     private void receive(BluetoothGatt g, byte[] data) {
         if(closed||g!=gatt||data==null||data.length!=20||data[0]!=1)return;
@@ -1060,6 +1309,14 @@ public class MainActivity extends Activity {
         });return;}
         long arrived=SystemClock.elapsedRealtime();
         if(data[1]==8){enqueueControl(g,0,data.clone(),arrived);return;}
+        int type=data[1]&255;
+        if(type==2||type==3||type==0x1d){
+            synchronized(transportLock){
+                if(g!=gatt)return;
+                CanTxResult pending=manualPending.get(read32(data,16));
+                if(pending!=null){pending.receive(data);finishManual(pending);}
+            }
+        }
         if(!received.offer(data,generation,arrived)){
             receiveOverflow();return;
         }
@@ -1068,6 +1325,12 @@ public class MainActivity extends Activity {
     private void processReceived(TelemetryInbox.Frame frame,JSONArray raw,JSONArray samples,String batchKey){
         byte[] data=frame.data;long age=Math.max(0,SystemClock.elapsedRealtime()-frame.arrived);
         String value=packetHex(data);
+            if(data[1]==28){
+                synchronized(transportLock){
+                    legacyClassicChannel=data[3]==3 && data[8]==2 && data[9]==0 && (data[10]&255)<=16;
+                    fdSupported=data[2]==2&&(data[14]&1)!=0&&(data[15]&3)!=0;
+                }
+            }
             if(data[1]==21){synchronized(transportLock){
                 boolean next=data[2]==1;
                 if(next!=deviceUart){deviceUart=next;clearQueries("数据类型改变，查询已停止");if(next){detailKey="";busLoadActive=false;}else configureTelemetry();}
@@ -1120,13 +1383,16 @@ public class MainActivity extends Activity {
                 emit("deviceInfo",obj("name",deviceName+" · "+(lan!=null?networkIp:address)));updateHome();
             }
             // Old queued raw packets cannot enter a motor detail page.
-            if(selected!=null&&!selected.detailKey.isEmpty()&&data[1]>=1&&data[1]<=4)return;
+            if(selected!=null&&!selected.detailKey.isEmpty()&&data[1]>=1&&data[1]<=4){
+                if(!rawMotorView||data[1]!=1||detailPort!=1+((data[2]>>5)&1)||
+                    detailFeedback!=java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(4))return;
+            }
             raw.put(obj("hex",value,"age",age));
     }
     private void writePacket(String hex,FeedbackQueries.Request queryRequest) {
         long now=SystemClock.elapsedRealtime();
         if(deviceWifiMode){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error("设备当前为 Wi-Fi 模式；请切换 App 通信方式，或把设备切回蓝牙");return;}
-        if(!ready||(lan==null&&(gatt==null||writer==null))||writing||networkBusy()){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error(writing?"上一项设置正在保存，请稍后重试":"请先连接 ESP32");return;}
+        if(!ready||(lan==null&&(gatt==null||writer==null))||writing||networkBusy()||manualWrites.queued()>0){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error(writing?"上一项设置正在保存，请稍后重试":"请先连接 ESP32");return;}
         if(hex==null||!hex.matches("[0-9a-fA-F]{40}")){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error("指令格式错误");return;}
         byte[] data=new byte[20];for(int i=0;i<20;i++)data[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
         if(!MonitorCommands.allowed(data)){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error("监控版仅支持设备设置和达妙反馈查询");return;}

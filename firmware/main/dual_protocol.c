@@ -1,4 +1,7 @@
 #include "dual_protocol.h"
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
 size_t dual_header(uint8_t *p, unsigned type, unsigned role, size_t size) {
   memcpy(p, "CDL1", 4);
   p[4] = type;
@@ -7,14 +10,26 @@ size_t dual_header(uint8_t *p, unsigned type, unsigned role, size_t size) {
   p[7] = size >> 8;
   return DUAL_HEADER + size;
 }
-bool dual_packet_valid(const uint8_t *p, size_t n, unsigned role) {
+static bool packet_valid(const uint8_t *p, size_t n, unsigned sender_role) {
   return n >= DUAL_HEADER && n <= DUAL_MAX_PACKET && !memcmp(p, "CDL1", 4) &&
-         p[5] == (role == DUAL_A ? DUAL_B : DUAL_A) &&
+         p[5] == sender_role &&
          (size_t)(p[6] | p[7] << 8) == n - DUAL_HEADER && p[4] >= DUAL_BEACON &&
-         p[4] <= DUAL_UART;
+         p[4] <= DUAL_CONFIG;
+}
+bool dual_packet_valid(const uint8_t *p, size_t n, unsigned role) {
+  return packet_valid(p, n, role == DUAL_A ? DUAL_B : DUAL_A);
+}
+bool dual_pair_packet_valid(const uint8_t *p, size_t n, unsigned role, unsigned group) {
+  unsigned peer_role = role == DUAL_A ? DUAL_B : DUAL_A;
+  return group <= 9 && packet_valid(p, n, (group << 4) | peer_role) && p[4] <= DUAL_CONFIRM;
 }
 bool dual_can_valid(const uint8_t p[DUAL_CAN_SIZE]) {
-  return !(p[0] & ~3) && p[1] <= 8 &&
+#if CONFIG_IDF_TARGET_ESP32C5
+  const unsigned allowed_flags = 0x23; /* EXT, RTR and CAN2 selector */
+#else
+  const unsigned allowed_flags = 0x03;
+#endif
+  return !(p[0] & ~allowed_flags) && p[1] <= 8 &&
          dual_u32(p + 2) <= ((p[0] & 1) ? 0x1fffffffU : 0x7ffU);
 }
 static bool commitment(unsigned role, const uint8_t mac[6],
@@ -34,15 +49,20 @@ void dual_pair_clear(dual_pair_t *p) {
 }
 bool dual_pair_begin(dual_pair_t *p, unsigned role, const uint8_t mac[6],
                      uint32_t now) {
+  return dual_pair_begin_group(p, role, mac, now, 0);
+}
+bool dual_pair_begin_group(dual_pair_t *p, unsigned role, const uint8_t mac[6],
+                           uint32_t now, unsigned group) {
   dual_pair_clear(p);
-  if (role != DUAL_A && role != DUAL_B)
+  if ((role != DUAL_A && role != DUAL_B) || group > 9)
     return false;
   p->role = role;
+  p->group = group;
   p->started = now;
   memcpy(p->mac, mac, 6);
   if (!dual_random(p->salt, 32) || !dual_random(p->id, 16) ||
       !dual_key_create(&p->private_key, p->pub) ||
-      !commitment(role, mac, p->pub, p->salt, p->commit)) {
+      !commitment((group << 4) | role, mac, p->pub, p->salt, p->commit)) {
     dual_pair_clear(p);
     return false;
   }
@@ -64,6 +84,7 @@ static bool derive(dual_pair_t *p, const uint8_t pub[65],
   uint8_t secret[32], transcript[238], digest[32], prk[32], code[32];
   bool a = p->role == DUAL_A;
   memcpy(transcript, "CAN-DUAL-PAIR-v1", 16);
+  if (p->group) transcript[15] = 'A' + p->group - 1;
   memcpy(transcript + 16, p->id, 16);
   memcpy(transcript + 32, a ? p->mac : p->peer, 6);
   memcpy(transcript + 38, a ? p->peer : p->mac, 6);
@@ -87,7 +108,7 @@ static bool derive(dual_pair_t *p, const uint8_t pub[65],
 }
 bool dual_pair_receive(dual_pair_t *p, const uint8_t from[6],
                        const uint8_t *data, size_t n) {
-  if (!p->active || !dual_packet_valid(data, n, p->role) || (from[0] & 1) ||
+  if (!p->active || !dual_pair_packet_valid(data, n, p->role, p->group) || (from[0] & 1) ||
       !memcmp(from, p->mac, 6))
     return false;
   const uint8_t *v = data + DUAL_HEADER;
@@ -135,15 +156,16 @@ size_t dual_pair_message(dual_pair_t *p, uint8_t out[DUAL_MAX_PACKET]) {
     return 0;
   uint8_t *v = out + DUAL_HEADER;
   unsigned round = p->round++;
+  unsigned sender = (p->group << 4) | p->role;
   if (!p->selected) {
     if (p->role != DUAL_B)
       return 0;
     memcpy(v, p->commit, 32);
-    return dual_header(out, DUAL_BEACON, p->role, 32);
+    return dual_header(out, DUAL_BEACON, sender, 32);
   }
   memcpy(v, p->id, 16);
   if (p->local_confirmed && p->derived && (round % 3 == 2)) {
-    size_t n = dual_header(out, DUAL_CONFIRM, p->role, 32);
+    size_t n = dual_header(out, DUAL_CONFIRM, sender, 32);
     uint8_t tag[32];
     if (!dual_mac(p->key, out, n - 16, tag))
       return 0;
@@ -155,9 +177,9 @@ size_t dual_pair_message(dual_pair_t *p, uint8_t out[DUAL_MAX_PACKET]) {
     memcpy(v + 16, p->commit, 32);
     memcpy(v + 48, p->peer_commit, 32);
     return dual_header(out, p->role == DUAL_A ? DUAL_REQUEST : DUAL_COMMIT,
-                       p->role, 80);
+                       sender, 80);
   }
   memcpy(v + 16, p->pub, 65);
   memcpy(v + 81, p->salt, 32);
-  return dual_header(out, DUAL_REVEAL, p->role, 113);
+  return dual_header(out, DUAL_REVEAL, sender, 113);
 }

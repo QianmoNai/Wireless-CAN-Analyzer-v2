@@ -14,15 +14,30 @@
 static atomic_uint activity[BOARD_ACTIVITY_COUNT];
 static atomic_bool linked, alert_pending, pairing_pending;
 static atomic_uint network_state, feedback_pending;
-static atomic_bool sound_enabled=true;
-static atomic_uint pairing_started;
+// Stay silent until device_settings_init has restored the saved preference.
+static atomic_bool sound_enabled, beep_pending;
+static atomic_uint pairing_started, group_display, group_display_at;
+static atomic_bool group_searching, group_preview;
 void board_status_led_feedback(unsigned code) {atomic_store(&feedback_pending,code);}
 void board_status_led_sound(bool enabled) {atomic_store(&sound_enabled,enabled);}
+void board_status_led_beep(void) {
+    if(atomic_load(&sound_enabled))atomic_store(&beep_pending,true);
+}
 void board_status_led_activity(unsigned channel) {
     if(channel<BOARD_ACTIVITY_COUNT)atomic_fetch_add_explicit(&activity[channel],1,memory_order_relaxed);
 }
 void board_status_led_alert(void) {atomic_store(&alert_pending,true);}
 void board_status_led_pairing(bool active) {if(active)atomic_store(&pairing_started,esp_timer_get_time()/1000);atomic_store(&pairing_pending,active);}
+// The selected number repeats as fast pulses followed by a one-second pause.
+void board_status_led_group(unsigned group, bool preview) {
+    atomic_store(&group_display_at,(uint32_t)(esp_timer_get_time()/1000));
+    atomic_store(&group_display,group <= 9 ? group : 0);
+    atomic_store(&group_preview,preview);
+}
+void board_status_led_group_link(bool enabled,bool connected) {
+    atomic_store(&group_searching,enabled && !connected);
+    if(!enabled)atomic_store(&group_display,0);
+}
 void board_status_led_network(unsigned state) {atomic_store(&network_state,state);}
 void board_status_led_update(bool connected,uint32_t rx,uint32_t tx,uint32_t now) {
     (void)rx;(void)tx;(void)now;atomic_store(&linked,connected);
@@ -79,28 +94,30 @@ static void status_task(void *arg) {
 #endif
     for(;;) {
         uint32_t now=esp_timer_get_time()/1000;
-        bool audible=atomic_load(&sound_enabled);
+        bool beep=atomic_exchange(&beep_pending,false);
         unsigned cue=atomic_exchange(&feedback_pending,0);
 #if CONFIG_CAN_STATUS_LED
         if(cue){feedback=cue;feedback_at=now;}
 #endif
-        if(cue && buzzer_ready && audible && board_buzzer_set(true,0)==ESP_OK){beeping=true;beep_at=now;}
-        if(!audible && beeping){board_buzzer_stop();beeping=false;}
         if(atomic_exchange(&alert_pending,false) && (!alarmed || now-alarm_at>=1000)){
             alarmed=true;alarm_at=now;
-            if(buzzer_ready && audible && board_buzzer_set(true,0)==ESP_OK){beeping=true;beep_at=now;}
+            beep=true;
         }
         bool pairing=atomic_load(&pairing_pending) && now-atomic_load(&pairing_started)<60000;
         if(pairing&&!pairing_seen){
             pairing_seen=true;
-            if(buzzer_ready && audible && board_buzzer_set(true,0)==ESP_OK){beeping=true;beep_at=now;}
+            beep=true;
         }else if(!pairing)pairing_seen=false;
         unsigned wifi_state=atomic_load(&network_state);
-        if(wifi_state!=previous_network && wifi_state && buzzer_ready && audible){
-            board_buzzer_set(true,0);beeping=true;beep_at=now;
-        }
+        if(wifi_state!=previous_network && wifi_state)beep=true;
         previous_network=wifi_state;
-        if(beeping && now-beep_at>=100){board_buzzer_stop();beeping=false;}
+        bool audible=atomic_load(&sound_enabled);
+        if((beep || cue) && audible && buzzer_ready && board_buzzer_set(true,0)==ESP_OK){
+            beeping=true;beep_at=now;
+        }
+        if(beeping && (!audible || now-beep_at>=100)){
+            board_buzzer_stop();beeping=false;
+        }
 #if CONFIG_CAN_STATUS_LED
         // The selected data source is shown continuously. UART mode lights LED-U,
         // while CAN mode lights both CAN indicators.
@@ -112,19 +129,42 @@ static void status_task(void *arg) {
         bool overlay=feedback && now-feedback_at<1200;
         bool settings_on=overlay ? (feedback==BOARD_FEEDBACK_CHANGED ? now-feedback_at<300 : ((now-feedback_at)/150)%2==0) :
             pairing ? (now/250)%2==0 : wifi_state==1 ? (now/500)%2==0 : wifi_state==4 ? (now/125)%2==0 : false;
+        unsigned display=atomic_load(&group_display);
+        uint32_t elapsed=now-atomic_load(&group_display_at);
+        if(display && !(overlay && feedback==BOARD_FEEDBACK_ERROR)) {
+            // Each pulse is 200 ms on and 200 ms off. The one-second dark
+            // pause makes the count unambiguous before the sequence repeats.
+            const uint32_t pulse_ms=200, pause_ms=1000;
+            uint32_t active_ms=display*pulse_ms*2;
+            uint32_t phase=elapsed%(active_ms+pause_ms);
+            settings_on=phase<active_ms && (phase%(pulse_ms*2)<pulse_ms);
+        }
         if(settings_enabled)gpio_set_level(BOARD_LED_SETTINGS,settings_on);
         // Base color identifies the selected transport. Pairing, setup feedback,
         // Wi-Fi progress, and errors temporarily take precedence below.
         // Transport IDs 0..4: BLE blue, Wi-Fi purple, dual A green, dual B yellow, USB red.
         static const uint8_t transport_colors[]={0,6,1,4,2};
         unsigned mode_color=transport_colors[network_get_mode()];
-        unsigned color=alarmed && now-alarm_at<1000?2:pairing?3:wifi_state==1?6:wifi_state==4?2:mode_color;
-        if(overlay)color=feedback==BOARD_FEEDBACK_ERROR?2:feedback==BOARD_FEEDBACK_CLEAR?4:8;
-        unsigned shown=color==3?(((now/250)&1)?4:5):color;
+        // Keep the selected transport's hue stable. Transient states are
+        // represented by blinking that same hue, so USB red cannot be
+        // confused with a Wi-Fi error.
+        unsigned blink_ms=0;
+        if(pairing)blink_ms=250;
+        else if(network_wifi_mode() && wifi_state==1)blink_ms=500;
+        else if(network_wifi_mode() && wifi_state==4)blink_ms=125;
+        if(overlay)blink_ms=feedback==BOARD_FEEDBACK_CHANGED?300:150;
+        if(alarmed && now-alarm_at<1000)blink_ms=125;
+        if(atomic_load(&group_searching) && !overlay)blink_ms=500;
+        bool visible=!blink_ms || ((now/blink_ms)&1)==0;
+        if(atomic_load(&group_preview) && (mode_color==1 || mode_color==4) &&
+           !(overlay && feedback==BOARD_FEEDBACK_ERROR))
+            visible=display && settings_on;
+        unsigned shown=visible?mode_color:UINT32_MAX;
         if(shown!=previous_color){
-            rgb_set(shown==2||shown==4||shown==6?12:0,
-                    shown==1||shown==4||shown==8?8:0,
-                    shown==0||shown==5||shown==7||shown==8?8:shown==6?6:0);
+            if(shown==UINT32_MAX)rgb_set(0,0,0);
+            else rgb_set(shown==2||shown==4||shown==6?12:0,
+                        shown==1||shown==4?8:0,
+                        shown==0||shown==8?8:shown==6?6:0);
             previous_color=shown;
         }
 #endif

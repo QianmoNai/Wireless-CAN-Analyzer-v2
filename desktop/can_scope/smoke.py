@@ -39,18 +39,26 @@ def run(app, window, output):
     def detail():
         capture('')
         # Click the actual desktop card to open shared charts.
-        sample=bytearray(packet(11,b=8,x=1001,token=1000))
-        sample[8:16]=bytes([0x10,0,0,0x60,0,0x20,42,0])
+        sample = packet(1,b=8,x=0x201).hex()
         code="""
         document.querySelector('#desktopMotors button').click();
         onNative('detailSupport',{supported:true,maxHz:1000,channel:'模拟设备'});
-        onNative('telemetryMode',{mode:2,hz:100});
-        for(let n=0;n<50;n++){let a=parsePacket(SAMPLE);put32(a,16,1000+n*10);a[8]=Math.floor(16+n/3);onNative('motorSample',{key:JSON.stringify(watchedMotors[0].config),hex:hexOf(a),age:0});}
+        onNative('telemetryMode',{mode:0});
+        const items=[];
+        for(let n=0;n<50;n++){
+            const frame=parsePacket(SAMPLE);
+            frame.set([Math.floor(16+n/3),0,0,96,0,32,42,0],8);
+            put32(frame,16,1000+n*10);
+            items.push({hex:hexOf(frame),age:(49-n)*10});
+            frame[2]=32;frame[11]=192;
+            items.push({hex:hexOf(frame),age:(49-n)*10});
+        }
+        onNative('packets',{items,dropped:0});
         detailTogglePause();
         document.getElementById('detailPlots').scrollIntoView();
         const sample=$('detailSampleHz').closest('.panel'),boxes=[sample.querySelector('.query-frequency'),$('detailSampleSave'),$('detailCanRate').parentElement,$('detailAppRate').parentElement].map(e=>e.getBoundingClientRect());
-        JSON.stringify({detail:!!detailMotor,ready:detailReady,samples:detailSamples.length,connectionHidden:!$('connectionMode').getClientRects().length,toolsHidden:!document.querySelector('.desktop-bar').getClientRects().length,sampleCompact:sample.getBoundingClientRect().height<180&&boxes.every((r,i)=>r.width>0&&(!i||boxes[i-1].right<=r.left))});
-        """.replace('SAMPLE',json.dumps(sample.hex()))
+        JSON.stringify({detail:!!detailMotor,ready:detailReady,samples:detailSamples.length,portIsolated:detailSamples.length===50&&detailSamples.every(s=>s.values.speed===96),connectionHidden:!$('connectionMode').getClientRects().length,toolsHidden:!document.querySelector('.desktop-bar').getClientRects().length,sampleCompact:sample.getBoundingClientRect().height<180&&boxes.every((r,i)=>r.width>0&&(!i||boxes[i-1].right<=r.left))});
+        """.replace('SAMPLE',json.dumps(sample))
         def done(value):
             checks['detail']=json.loads(value or '{}')
             QTimer.singleShot(600, fullscreen)
@@ -79,7 +87,7 @@ def run(app, window, output):
         def done(value):
             checks['live']=json.loads(value or '{}')
             QTimer.singleShot(600, settings)
-        js("showTab('live');document.getElementById('sendOnce').scrollIntoView();JSON.stringify({visible:!document.getElementById('view-live').hidden,send:document.getElementById('sendOnce').textContent})",done)
+        js("showTab('live');document.getElementById('sendOnce').scrollIntoView();JSON.stringify({visible:!document.getElementById('view-live').hidden,send:document.getElementById('sendOnce').textContent,dropRates:document.getElementById('dropRates').textContent})",done)
     def settings():
         capture('-live')
         js("showTab('settings');document.getElementById('view-settings').scrollIntoView();JSON.stringify({identity:$('deviceIdentity').textContent,port:$('deviceCanPort').textContent,compatibility:$('deviceCompatibility').textContent})", settings_checked)
@@ -172,6 +180,8 @@ def run(app, window, output):
         ok=(not window.js_errors and checks.get('isolated') and checks.get('overview',{}).get('cards')==1 and checks.get('detail',{}).get('samples')==50 and checks.get('detail',{}).get('connectionHidden') and checks.get('detail',{}).get('toolsHidden') and checks.get('detail',{}).get('sampleCompact') and checks.get('live',{}).get('visible'))
         ok=ok and checks.get('overview',{}).get('version')==__version__ and ('Desktop '+__version__+' ·') in checks.get('overview',{}).get('versionLabel','')
         ok=ok and checks.get('native_fullscreen') and checks.get('fullscreen_state_restored')
+        ok=ok and checks.get('live',{}).get('dropRates','').startswith('近期监控丢弃')
+        ok=ok and checks.get('detail',{}).get('ready') and checks.get('detail',{}).get('portIsolated')
         uart=checks.get('uart',{})
         ok=ok and all(uart.get(k) for k in ('visible','canHidden','motorsHidden','sendEnabled','bitrateDisabled','csvDisabled')) and uart.get('binary')=='00 FF 41 E4 B8 AD' and '中' in checks.get('uart_text','') and all(checks.get('uart_restored',{}).get(k) for k in ('can','motorsVisible'))
         info=checks.get('identity',{})

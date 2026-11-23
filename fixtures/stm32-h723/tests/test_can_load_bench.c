@@ -125,7 +125,7 @@ int main(void) {
     CAN_LoadPollClocks(&control,&state,14,345268,true,send_frame,&control);
     assert(!control.active && !control.result && control.done==control.request);
   }
-  // DWT conversion carries fractional cycles and handles the 32-bit wrap.
+  // Timer conversion carries fractional cycles and handles the 32-bit wrap.
   uint32_t previous=UINT32_MAX-199,remainder=0,micros=UINT32_MAX;
   assert(CAN_LoadClock(0,400,&previous,&remainder,&micros)==UINT32_MAX && remainder==200);
   assert(CAN_LoadClock(200,400,&previous,&remainder,&micros)==0 && !remainder);
