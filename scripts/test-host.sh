@@ -10,10 +10,16 @@ compile_run() {
 }
 python3 tests/test_board_pins.py
 python3 tests/test_local_clear.py
+python3 tests/test_usb_wifi_clear.py
+python3 tests/test_network_status_fallback.py
 QT_QPA_PLATFORM=offscreen python3 tests/test_usb_pairing_display.py
 compile_run test_key_debounce -Wall -Wextra -Werror
 cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_ESP32C5=1 -Itests/key_stubs -Itests/status_led_stubs -Itests/settings_stubs -Itests/usb_stubs -Ifirmware/main tests/test_board_keys.c -o "$test_build_dir/test_board_keys"
 "$test_build_dir/test_board_keys"
+cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_ESP32C5=1 \
+    -Itests/connection_approval_stubs -Itests/mini_status_stubs -Itests/status_led_stubs -Ifirmware/main \
+    tests/test_connection_approval.c firmware/main/connection_approval.c -o "$test_build_dir/test_connection_approval"
+"$test_build_dir/test_connection_approval"
 for identity_config in "ESP32C5 1" "ESP32C5 2" "ESP32S3 1" "ESP32 1"; do
     read -r identity_target identity_port <<< "$identity_config"
     cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_$identity_target=1 -DCONFIG_CAN_LOCAL_PORT="$identity_port" \
@@ -45,7 +51,7 @@ cc -std=c11 -Wall -Wextra -Werror -Itests/uart_stubs -Itests/dual_stubs -Ifirmwa
 cc -std=c11 -Wall -Wextra -Werror -DCONFIG_BLE_TEST_DIAGNOSTICS=1 -Itests/uart_stubs -Itests/dual_stubs -Ifirmware/main tests/test_uart_bridge.c firmware/main/wifi_uart_diag.c -o "$test_build_dir/test_uart_bridge_diag"
 "$test_build_dir/test_uart_bridge_diag"
 "$test_build_dir/test_uart_bridge"
-cc -std=c11 -Wall -Wextra -Werror -Itests/usb_stubs -Ifirmware/main tests/test_usb_link.c -o "$test_build_dir/test_usb_link"
+cc -std=c11 -Wall -Wextra -Werror -Itests/usb_stubs -Ifirmware/main tests/test_usb_link.c firmware/main/ack_delivery.c -o "$test_build_dir/test_usb_link"
 "$test_build_dir/test_usb_link"
 compile_run test_usb_protocol -Wall -Wextra -Werror
 python3 tests/test_usb_crc.py
@@ -79,7 +85,7 @@ compile_run test_firmware -DCONFIG_IDF_TARGET_ESP32C5=1
 compile_run test_firmware -DCONFIG_IDF_TARGET_ESP32C5=1 -DCONFIG_CAN_LOCAL_PORT=2
 cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_ESP32C5=1 -Itests/uart_stubs -Itests/dual_stubs -Ifirmware/main tests/test_uart_bridge.c firmware/main/wifi_uart_diag.c -o "$test_build_dir/test_uart_c5"
 "$test_build_dir/test_uart_c5"
-cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_ESP32C5=1 -Itests/usb_stubs -Ifirmware/main tests/test_usb_link.c -o "$test_build_dir/test_usb_c5"
+cc -std=c11 -Wall -Wextra -Werror -DCONFIG_IDF_TARGET_ESP32C5=1 -Itests/usb_stubs -Ifirmware/main tests/test_usb_link.c firmware/main/ack_delivery.c -o "$test_build_dir/test_usb_c5"
 "$test_build_dir/test_usb_c5"
 compile_run test_home_status firmware/main/home_status.c
 bash fixtures/stm32-h723/tests/run.sh

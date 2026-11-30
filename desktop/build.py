@@ -9,6 +9,21 @@ import os
 from can_scope import __version__
 
 ROOT = Path(__file__).resolve().parent
+try:
+    import PySide6
+except ImportError:
+    PySide6 = None
+
+qt_platform_plugins = []
+if sys.platform == 'win32' and PySide6 is not None:
+    plugin_dir = Path(PySide6.__file__).resolve().parent / 'plugins' / 'platforms'
+    for name in ('qwindows.dll', 'qminimal.dll', 'qoffscreen.dll', 'qdirect2d.dll'):
+        plugin = plugin_dir / name
+        if plugin.exists():
+            qt_platform_plugins.extend([
+                '--add-binary',
+                f'{plugin}{os.pathsep}PySide6/plugins/platforms',
+            ])
 subprocess.run([
     sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--windowed',
     '--name', 'CAN-Scope', '--distpath', str(ROOT/'dist'), '--workpath', str(ROOT/'build'),
@@ -18,6 +33,7 @@ subprocess.run([
     '--add-data', str(ROOT/'can_scope/desktop.js') + os.pathsep + 'can_scope',
     '--runtime-hook', str(ROOT/'pyi_rth_can_scope.py'),
     '--collect-submodules', 'bleak', '--collect-submodules', 'serial', str(ROOT/'main.py'),
+    *qt_platform_plugins,
 ], check=True, cwd=ROOT)
 output = ROOT/'dist/CAN-Scope'
 # PyInstaller may pick up an unrelated ICU pair from the build machine's PATH
@@ -27,6 +43,20 @@ for name in ('icuuc.dll', 'icudt78.dll'):
     candidate = output/'_internal'/name
     if candidate.exists():
         candidate.unlink()
+if sys.platform == 'win32':
+    # The conda Python used on this workstation keeps OpenSSL beside the
+    # interpreter rather than next to _ssl.pyd. PyInstaller collects _ssl.pyd
+    # but can miss libssl, which makes the windowed executable hang before the
+    # smoke runner can write its report. Copy only the runtime DLL when it is
+    # available in the active Python distribution.
+    ssl_candidates = [
+        Path(sys.prefix) / 'Library' / 'bin' / 'libssl-3-x64.dll',
+        Path(sys.prefix) / 'DLLs' / 'libssl-3-x64.dll',
+    ]
+    for candidate in ssl_candidates:
+        if candidate.exists():
+            shutil.copy2(candidate, output / candidate.name)
+            break
 if sys.platform == 'linux':
     (output/'CAN-Scope').chmod(0o755)
     for helper in output.rglob('QtWebEngineProcess'):

@@ -4,6 +4,7 @@ import csv
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import threading
@@ -141,6 +142,10 @@ class Bridge(QObject):
                 if len(args) != 1 or args[0] not in ('auto', 'light', 'dark'):
                     raise ValueError('主题模式无效')
                 self.window.set_theme(args[0])
+            elif name == 'setThemeAccent':
+                if len(args) != 1 or not isinstance(args[0], str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', args[0]):
+                    raise ValueError('主题色无效')
+                self.window.set_theme_accent(args[0])
             elif name in ('setMonitorVisible', 'connectionMode', 'networkState', 'wifiConfigure', 'connectLan', 'showDetail', 'leaveDetail', 'dashboard', 'scan', 'connect', 'disconnect', 'setPolling', 'send', 'manual', 'delivered', 'reconnect', 'deviceSettings', 'blePair', 'uartSend', 'uartCancel'):
                 self.window.runtime.call(self.slot, name, args)
         except Exception as e:
@@ -208,6 +213,13 @@ class Window(QMainWindow):
         self.statusBar().showMessage('就绪')
         self._ios_theme_mode = 'auto'
         self._ios_theme_name = None
+        self._ios_theme_accent = '#65E6CB'
+        try:
+            saved_accent = (folder/'accent.txt').read_text(encoding='ascii').strip()
+            if re.fullmatch(r'#[0-9a-fA-F]{6}', saved_accent):
+                self._ios_theme_accent = saved_accent.upper()
+        except (OSError, UnicodeError):
+            pass
         try:
             saved_mode = (folder/'theme.txt').read_text(encoding='ascii').strip()
         except (OSError, UnicodeError):
@@ -285,6 +297,10 @@ class Window(QMainWindow):
             return resolved_mode
         self._ios_theme_name = name
         t = IOS_PALETTES[name]
+        t = dict(t)
+        t['accent'] = getattr(self, '_ios_theme_accent', t['accent'])
+        rgb = tuple(int(t['accent'][i:i+2], 16) for i in (1, 3, 5))
+        t['tint'] = f'rgba({rgb[0]}, {rgb[1]}, {rgb[2]}, 0.14)'
         self.setStyleSheet(f"""
             QWidget {{ font-family: "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif; }}
             QMainWindow, QTabWidget, QTabWidget::pane {{ background: {t['bg']}; color: {t['ink']}; border: 0; }}
@@ -430,10 +446,22 @@ class Window(QMainWindow):
         for slot in self.ready:
             self.deliver(slot, 'theme', json.dumps({'mode': mode}))
 
+    def set_theme_accent(self, accent):
+        accent = accent.upper()
+        file = QSaveFile(str(self.folder/'accent.txt'))
+        encoded = accent.encode('ascii')
+        if not file.open(QIODevice.OpenModeFlag.WriteOnly) or file.write(encoded) != len(encoded) or not file.commit():
+            raise OSError('无法保存主题色设置')
+        self._ios_theme_accent = accent
+        self.apply_ios_theme()
+        for slot in self.ready:
+            self.deliver(slot, 'themeAccent', json.dumps({'accent': accent}))
+
     def loaded(self, slot, ok):
         if ok:
             self.ready.add(slot)
             self.deliver(slot, 'theme', json.dumps({'mode': self._ios_theme_mode}))
+            self.deliver(slot, 'themeAccent', json.dumps({'accent': self._ios_theme_accent}))
             self.runtime.call(slot, 'networkState', [])
             self.runtime.call(slot, 'delivered', [])
             self.views[slot].page().runJavaScript("CanAndroid.setMonitorVisible(!$('view-live').hidden||!$('view-uart').hidden)")

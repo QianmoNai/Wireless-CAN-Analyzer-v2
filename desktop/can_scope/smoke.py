@@ -90,7 +90,7 @@ def run(app, window, output):
         js("showTab('live');document.getElementById('sendOnce').scrollIntoView();JSON.stringify({visible:!document.getElementById('view-live').hidden,send:document.getElementById('sendOnce').textContent,dropRates:document.getElementById('dropRates').textContent})",done)
     def settings():
         capture('-live')
-        js("showTab('settings');document.getElementById('view-settings').scrollIntoView();JSON.stringify({identity:$('deviceIdentity').textContent,port:$('deviceCanPort').textContent,compatibility:$('deviceCompatibility').textContent})", settings_checked)
+        js("showTab('settings');document.getElementById('view-settings').scrollIntoView();JSON.stringify({identity:$('deviceIdentity').textContent,port:$('deviceCanPort').textContent,compatibility:$('deviceCompatibility').textContent,authenticationHints:/配对|快闪|双键/.test($('view-settings').textContent),pairingControls:document.querySelectorAll('[onclick^=blePairing]').length})", settings_checked)
     def settings_checked(value):
         checks['identity']=json.loads(value or '{}')
         QTimer.singleShot(600,wifi)
@@ -128,6 +128,21 @@ def run(app, window, output):
         js("onNative('networkMode',{mode:'usb',busy:false});onNative('device',{address:'usb:TEST',name:'ESP32 USB',transport:'usb',rssi:0});JSON.stringify({mode:$('connectionMode').value,badge:$('transportBadge').textContent,manualHidden:$('lanManual').hidden,port:$('deviceList').textContent.includes('usb:TEST')})", usb_checked)
     def usb_checked(value):
         checks['usb']=json.loads(value or '{}')
+        code = '''(() => {
+            const unsupportedDisabled=$('wifiSave').disabled&&$('wifiScan').disabled;
+            onNative('wifiResult',{busy:true,message:'清除中'});
+            const pending=$('wifiClear').disabled;
+            onNative('wifiResult',{busy:false,message:'清除失败'});
+            const recovered=!$('wifiClear').disabled;
+            $('wifiSsid').value='Previously configured';
+            onNative('wifiStatus',{state:0,error:0,busy:false,transport:'usb',cleared:true});
+            return JSON.stringify({unsupportedDisabled,pending,recovered,
+                cleared:$('wifiSsid').value===''&&$('wifiPassword').value==='',
+                usbLabel:$('wifiState').textContent.includes('设备模式：USB')});
+        })()'''
+        js(code,usb_wifi_checked)
+    def usb_wifi_checked(value):
+        checks['usb_wifi']=json.loads(value or '{}')
         code = '''(() => {
             const original=invoke,calls=[];invoke=(name,...args)=>{if(name==='scan')calls.push(args);else original(name,...args)};
             try{
@@ -185,11 +200,13 @@ def run(app, window, output):
         uart=checks.get('uart',{})
         ok=ok and all(uart.get(k) for k in ('visible','canHidden','motorsHidden','sendEnabled','bitrateDisabled','csvDisabled')) and uart.get('binary')=='00 FF 41 E4 B8 AD' and '中' in checks.get('uart_text','') and all(checks.get('uart_restored',{}).get(k) for k in ('can','motorsVisible'))
         info=checks.get('identity',{})
+        ok=ok and info.get('authenticationHints') is False and info.get('pairingControls')==0
         ok=ok and 'ESP32-C5' in info.get('identity','') and '2.0.4' in info.get('identity','') and 'CAN2 · CN5' in info.get('port','') and 'v2 C5' in info.get('compatibility','')
         ok=ok and '5 GHz · CH 36' in checks.get('wifi',{}).get('networks','')
         ok=ok and 'TX=GPIO11，RX=GPIO12' in uart.get('wiring','')
         usb=checks.get('usb',{})
         ok=ok and usb.get('mode')=='usb' and usb.get('badge')=='USB直连' and usb.get('manualHidden') and usb.get('port')
+        ok=ok and all(checks.get('usb_wifi',{}).get(k) for k in ('unsupportedDisabled','pending','recovered','cleared','usbLabel'))
         chooser=checks.get('usb_chooser',{})
         ok=ok and chooser.get('visible') and chooser.get('title')=='选择 USB 串口' and chooser.get('wifiHidden') and chooser.get('wifiTitle')=='局域网设备' and chooser.get('calls')==[[False],[True],[]]
         manual=checks.get('manual_results',{})

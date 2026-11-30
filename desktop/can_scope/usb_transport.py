@@ -10,6 +10,8 @@ from .protocol import device_settings_command, device_settings_status
 HANDSHAKE_TIMEOUT = 4.0
 HANDSHAKE_INTERVAL = 0.5
 USB_READ_TIMEOUT = .02
+HELLO_READY = HELLO[:2] + b'\x01' + HELLO[3:]
+HELLO_PENDING = HELLO[:2] + b'\x02' + HELLO[3:]
 
 
 def _port_identity(port):
@@ -131,7 +133,7 @@ async def scan_usb(found, include_all=False):
 
 
 class UsbTransport:
-    def __init__(self, received, disconnected):
+    def __init__(self, received, disconnected, approval_pending=None):
         self.received, self.disconnected = received, disconnected
         self.port = None
         self.tasks = []
@@ -156,17 +158,16 @@ class UsbTransport:
             self.tasks = [asyncio.create_task(self.read())]
             deadline = time.monotonic() + HANDSHAKE_TIMEOUT
             while True:
-                # HELLO is idempotent for this session. Never retry data commands.
-                await self.write(HELLO)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise ConnectionError('USB 握手超时，请确认固件支持 USB直连、设备已选择该模式，并连接原生 USB 口')
+                # HELLO is idempotent for this session. Never retry data commands.
+                await self.write(HELLO)
                 try:
                     await asyncio.wait_for(asyncio.shield(self.ready), min(HANDSHAKE_INTERVAL, remaining))
                     break
-                except asyncio.TimeoutError as exc:
-                    if time.monotonic() >= deadline:
-                        raise ConnectionError('USB 握手超时，请确认固件支持 USB直连、设备已选择该模式，并连接原生 USB 口') from exc
+                except asyncio.TimeoutError:
+                    continue
             self.last_ping = time.monotonic()
             # Public status only; no credentials or TLS keys are returned.
             await self.write(bytes([1, 0x1b]) + bytes(14) + (1).to_bytes(4, 'little'))
@@ -187,9 +188,11 @@ class UsbTransport:
                 for session, p in self.decoder.feed(data):
                     if session != self.session or p[0] != 1:
                         continue
-                    if p == HELLO[:2]+b'\x01'+HELLO[3:]:
+                    if p == HELLO_READY:
                         if not self.ready.done():
                             self.ready.set_result(True)
+                    elif p == HELLO_PENDING:
+                        raise ConnectionError('设备固件仍要求连接认证，请更新无需认证固件')
                     elif p == PING:
                         self.last_ping = time.monotonic()
                     elif self.ready.done() and not self.ready.cancelled():
@@ -241,8 +244,9 @@ class UsbTransport:
     async def close(self):
         if self.closed:
             return
-        # Best effort immediate lease cancellation; heartbeat timeout is fallback.
-        if self.ready and self.ready.done() and not self.ready.cancelled() and self.ready.exception() is None and self.port and self.port.is_open:
+        # Best effort immediate cancellation of the active session.
+        ready = self.ready and self.ready.done() and not self.ready.cancelled() and self.ready.exception() is None
+        if ready and self.port and self.port.is_open:
             try:
                 await self.write(BYE)
             except Exception:

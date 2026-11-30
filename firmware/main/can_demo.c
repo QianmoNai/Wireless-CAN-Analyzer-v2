@@ -84,6 +84,42 @@ static atomic_bool tx_inflight;
 static uint8_t fd_data[64], fd_count, fd_index, fd_len, fd_dlc, fd_flags, fd_channel;
 static uint32_t fd_id, fd_token;
 static bool fd_tx_active;
+
+// The CAN owner consumes fragments in order. fd_count is nonzero only while
+// assembling. The completed metadata and buffer stay valid through TX done.
+static bool fd_accept_fragment(const bridge_packet_t *packet)
+{
+    const uint8_t *p = packet->bytes;
+    unsigned index = p[8], count = p[9], length = p[10];
+    if (index == 0) {
+        fd_count = 0;
+        if (p[3] > 15 || length != can_fd_len(p[3]) ||
+            count != (length ? (length + 3) / 4 : 1) ||
+            p[11] != 1 + ((p[2] >> 5) & 1) || !(p[2] & 4) ||
+            (p[2] & 0xc0) || ((p[2] & 2) && length))
+            return false;
+        fd_index = 0;
+        fd_count = count;
+        fd_len = length;
+        fd_dlc = p[3];
+        fd_flags = p[2];
+        fd_channel = p[11];
+        fd_id = wire_u32(p + 4);
+        fd_token = wire_u32(p + 16);
+    }
+    if (!fd_count || index != fd_index || count != fd_count || length != fd_len ||
+        p[2] != fd_flags || p[3] != fd_dlc || p[11] != fd_channel ||
+        wire_u32(p + 4) != fd_id || wire_u32(p + 16) != fd_token)
+        return false;
+    unsigned offset = index * 4;
+    unsigned remaining = length - offset;
+    memcpy(fd_data + offset, p + 12, remaining < 4 ? remaining : 4);
+    if (++fd_index != fd_count)
+        return false;
+    fd_count = 0;
+    return true;
+}
+
 typedef struct { bool success; uint8_t errors; } tx_result_t;
 static bool on_error(twai_node_handle_t node, const twai_error_event_data_t *event, void *ctx)
 {
@@ -142,40 +178,56 @@ static bool on_tx(twai_node_handle_t node, const twai_tx_done_event_data_t *even
     if(owner_task) vTaskNotifyGiveFromISR(owner_task, &wake);
     return wake == pdTRUE;
 }
+enum { RX_BUSY_US = 10000 };
 static void rx_task(void *arg)
 {
     rx_message_t message;
+    int64_t busy_us = 0;
     for (;;) {
-        if (xQueueReceive(rx_queue, &message, portMAX_DELAY) != pdTRUE) continue;
-        if(uart_bridge_selected())continue;
-        unsigned len = message.header.rtr ? 0 : (message.header.fdf ? can_fd_len(message.header.dlc) : message.header.dlc);
-        if (len > 64) len = 64;
-        if(message.header.fdf){
-            unsigned count=(len+3)/4;if(!count)count=1;
-            for(unsigned i=0;i<count;i++){
-                bridge_packet_t packet={.bytes={1,0x1d}};
-                packet.bytes[2]=(message.header.ide?1:0)|(message.header.rtr?2:0)|4|((message.channel-1)<<5);
+        int64_t started = esp_timer_get_time();
+        if (xQueueReceive(rx_queue, &message, 0) != pdTRUE) {
+            busy_us = 0;
+            if (xQueueReceive(rx_queue, &message, portMAX_DELAY) != pdTRUE) continue;
+            started = esp_timer_get_time();
+        }
+        if (!uart_bridge_selected()) {
+            unsigned len = message.header.rtr ? 0 : (message.header.fdf ? can_fd_len(message.header.dlc) : message.header.dlc);
+            if (len > 64) len = 64;
+            if(message.header.fdf){
+                unsigned count=(len+3)/4;if(!count)count=1;
+                for(unsigned i=0;i<count;i++){
+                    bridge_packet_t packet={.bytes={1,0x1d}};
+                    packet.bytes[2]=(message.header.ide?1:0)|(message.header.rtr?2:0)|4|((message.channel-1)<<5);
 #if CONFIG_IDF_TARGET_ESP32C5
-                packet.bytes[2]|=(message.header.brs?8:0)|(message.header.esi?16:0);
+                    packet.bytes[2]|=(message.header.brs?8:0)|(message.header.esi?16:0);
 #endif
-                packet.bytes[3]=message.header.dlc;wire_put_u32(packet.bytes+4,message.header.id);
-                packet.bytes[8]=i;packet.bytes[9]=count;packet.bytes[10]=len;packet.bytes[11]=message.channel;
-                memcpy(packet.bytes+12,message.data+i*4,(len>i*4?((len-i*4)>4?4:len-i*4):0));wire_put_u32(packet.bytes+16,message.timestamp);
+                    packet.bytes[3]=message.header.dlc;wire_put_u32(packet.bytes+4,message.header.id);
+                    packet.bytes[8]=i;packet.bytes[9]=count;packet.bytes[10]=len;packet.bytes[11]=message.channel;
+                    memcpy(packet.bytes+12,message.data+i*4,(len>i*4?((len-i*4)>4?4:len-i*4):0));wire_put_u32(packet.bytes+16,message.timestamp);
+                    if(network_dual_mode()) dual_link_can_rx(packet.bytes);
+                    publish_local_and_ble(&packet);
+                }
+            }else{
+                bridge_packet_t packet={.bytes={1,1}};
+                packet.bytes[2]=(message.header.ide?1:0)|(message.header.rtr?2:0)|((message.channel-1)<<5);packet.bytes[3]=message.header.dlc;wire_put_u32(packet.bytes+4,message.header.id);
+                memcpy(packet.bytes+8,message.data,message.header.rtr?0:message.header.dlc);wire_put_u32(packet.bytes+16,message.timestamp);
                 if(network_dual_mode()) dual_link_can_rx(packet.bytes);
                 publish_local_and_ble(&packet);
             }
-        }else{
-            bridge_packet_t packet={.bytes={1,1}};
-            packet.bytes[2]=(message.header.ide?1:0)|(message.header.rtr?2:0)|((message.channel-1)<<5);packet.bytes[3]=message.header.dlc;wire_put_u32(packet.bytes+4,message.header.id);
-            memcpy(packet.bytes+8,message.data,message.header.rtr?0:message.header.dlc);wire_put_u32(packet.bytes+16,message.timestamp);
-            if(network_dual_mode()) dual_link_can_rx(packet.bytes);
-            publish_local_and_ble(&packet);
+        }
+        busy_us += esp_timer_get_time() - started;
+        if (busy_us >= RX_BUSY_US) {
+            // A continuously replenished RX queue must leave CPU time for
+            // transport notifications, UART reconfiguration and the idle task.
+            // Finish every FD frame's fragments before yielding.
+            vTaskDelay(1);
+            busy_us = 0;
         }
     }
 }
 static void report_tx(const bridge_packet_t *command, bool success, uint8_t errors, bool log_frame)
 {
-    if(fd_tx_active){
+    if(fd_tx_active && (command->bytes[2] & 4)){
         unsigned count=(fd_len+3)/4;if(!count)count=1;
         for(unsigned i=0;i<count;i++){
             bridge_packet_t event={.bytes={1,0x1d}};event.bytes[2]=fd_flags|0x80|(success?0:0x40);event.bytes[3]=fd_dlc;wire_put_u32(event.bytes+4,fd_id);
@@ -340,6 +392,7 @@ void app_main(void)
             }
         }
         if(uart_bridge_selected()) {
+            fd_count = 0;
             if(now>=next_status){
                 bridge_packet_t identity;
                 device_info_packet(&identity,esp_app_get_description()->version);
@@ -364,6 +417,7 @@ void app_main(void)
         poll_expire(&polls,esp_timer_get_time());
         unsigned stop_reason=ble_bridge_take_stop();
         if (stop_reason) {
+            fd_count = 0;
             poll_clear(&polls,1);
             // Session reset already clears old queues synchronously before
             // HELLO/reconnect succeeds. A delayed owner must preserve commands
@@ -466,9 +520,12 @@ void app_main(void)
                     next_pulse = now;
                     publish_pulse(1, &pulse_command, 0, 0);
                 } else if(command.bytes[1]==0x1e) {
-                    if(command.bytes[8]==0){ fd_count=command.bytes[9];fd_index=0;fd_len=command.bytes[10];fd_dlc=command.bytes[3];fd_flags=command.bytes[2];fd_channel=command.bytes[11];fd_id=wire_u32(command.bytes+4);fd_token=wire_u32(command.bytes+16);memset(fd_data,0,sizeof(fd_data)); }
-                    if(command.bytes[8]==fd_index && command.bytes[9]==fd_count && command.bytes[10]==fd_len){ unsigned off=fd_index*4; if(off<64)memcpy(fd_data+off,command.bytes+12,(fd_len-off)>4?4:fd_len-off);fd_index++; }
-                    if(fd_index==fd_count){ active=command;active.bytes[1]=0x10;active.bytes[2]=fd_flags;active.bytes[3]=fd_dlc;wire_put_u32(active.bytes+4,fd_id);wire_put_u32(active.bytes+16,fd_token);fd_tx_active=true;have_frame=true; }
+                    if (fd_accept_fragment(&command)) {
+                        active = command;
+                        active.bytes[1] = 0x10;
+                        fd_tx_active = true;
+                        have_frame = true;
+                    }
                 } else { active = command; have_frame = true; }
             } else if (!pulse && demo && now >= next_demo && !recovering) {
                 active = (bridge_packet_t){.bytes = {1, 0x10, 0, 8}};

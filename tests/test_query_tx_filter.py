@@ -56,6 +56,12 @@ static atomic_bool subscribed;
 static atomic_uint dropped;
 bool ble_bridge_connected(void){return atomic_load(&subscribed);}
 bool network_wifi_mode(void){return false;}
+static bool usb_mode,usb_accept;
+static unsigned usb_writes;
+bool network_usb_mode(void){return usb_mode;}
+bool usb_link_send(const bridge_packet_t *p){
+    assert(bridge_packet_is_fd_tx(p));usb_writes++;return usb_accept;
+}
 int64_t esp_timer_get_time(void){return 0;}
 BaseType_t xQueueSend(QueueHandle_t q,const void *p,unsigned wait){
     if(q->count==q->limit)return pdFALSE;
@@ -71,6 +77,18 @@ static void reset(unsigned mode){
 
 TEST = r'''
 int main(void){
+    reset(0);usb_mode=true;usb_accept=true;control.count=control.limit;
+    bridge_packet_t fd={.bytes={1,0x1d,0xac,15}};
+    ble_bridge_publish(&fd);
+    fd.bytes[2]=0xec; // Failed FD completion still belongs to the sender.
+    ble_bridge_publish(&fd);
+    assert(usb_writes==2 && dropped==0 && control.count==control.limit && acks.count==0);
+    usb_accept=false;ble_bridge_publish(&fd);assert(usb_writes==3 && dropped==1);
+    fd.bytes[2]=0x2c;ble_bridge_publish(&fd);assert(raw.count==1 && usb_writes==3);
+    atomic_store(&subscribed,false);fd.bytes[2]=0xac;
+    ble_bridge_publish(&fd);assert(usb_writes==3 && dropped==1);
+    usb_mode=false;reset(0);ble_bridge_publish(&fd);
+    assert(control.count==1 && acks.count==0 && usb_writes==3);
     reset(1);selected_uart=true;
     bridge_packet_t serial={.bytes={1,19,3,0,0,128,255}};
     ble_bridge_publish(&serial);assert(raw.count==1);

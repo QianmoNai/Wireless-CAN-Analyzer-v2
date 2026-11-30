@@ -7,9 +7,32 @@
  const sidebar=document.createElement('aside');sidebar.className='channel-sidebar';sidebar.setAttribute('aria-label','当前通道');
  app.prepend(sidebar);
  sidebar.append(app.querySelector('header'),app.querySelector('.hero'),app.querySelector('.tabs'));
+ const renameButton=document.createElement('button');
+ renameButton.type='button';
+ renameButton.className='secondary';
+ renameButton.id='desktopRenameBluetooth';
+ renameButton.textContent='修改蓝牙名称';
+ renameButton.onclick=()=>{
+  showTab('settings');
+  const input=$('bleNameInput');
+  input.closest('.setting').scrollIntoView({block:'center'});
+  if(connected&&!$('saveBleName').disabled)input.focus({preventScroll:true});
+ };
+ $('connectionMessage').after(renameButton);
+
+ window.deviceNameReported=name=>{
+  if(connected)setFrameText($('deviceName'),name);
+ };
+
  const workspace=document.createElement('main');workspace.className='channel-workspace';
  app.append(workspace);
  for(const view of app.querySelectorAll('.view'))workspace.append(view);
+ // The shared page can contain one parser-created empty strong node after
+ // WebView startup. Remove only that empty node so it cannot create a blank
+ // implicit grid row or push the workspace below the sidebar.
+ for(const child of Array.from(app.children)){
+  if(child.tagName==='STRONG'&&!child.textContent.trim())child.remove();
+ }
  const samplePanel=$('detailSampleHz').closest('.panel');samplePanel.classList.add('desktop-sample-panel');
  $('detailCanRate').parentElement.classList.add('desktop-can-rate');$('detailAppRate').parentElement.classList.add('desktop-app-rate');
  const detailLayout=document.createElement('style');
@@ -45,7 +68,16 @@
  const cards=document.createElement('section');cards.className='panel';cards.innerHTML='<h3>设备状态与曲线</h3><p class="hint">点击设备卡片查看实时曲线和反馈；在下方添加或编辑设备。</p><div id="desktopMotors" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px"></div>';$('view-motor').prepend(cards);
  const cardMap=new Map();
  const oldDashboard=window.publishDashboard;
- window.publishDashboard=function(){oldDashboard();const rows=dashboardSnapshot(),keys=new Set(rows.map(m=>m.key));for(const [key,button] of cardMap)if(!keys.has(key)){button.remove();cardMap.delete(key)}for(const m of rows){let button=cardMap.get(m.key);if(!button){button=document.createElement('button');button.className='secondary desktop-motor-card';button.onclick=()=>dashboardOpen(m.key);cardMap.set(m.key,button);$('desktopMotors').append(button)}const temperature=Number.isFinite(m.temperature)&&m.temperatureAge<2000?m.temperature+' °C':'—',online=m.connectionStatus==='online'&&m.statusAge<3000;setFrameText(button,m.name+' · '+m.id+'\nRX '+m.feedbackId+' · '+(connected?(online?'反馈在线':m.connectionStatus==='offline'||m.statusAge>=3000?'反馈超时':'等待反馈'):'未连接')+' · 温度 '+temperature);button.title=m.model+'；点击查看参数与曲线';} };
+ let lastDesktopEmptyDashboard=false;
+ window.publishDashboard=function(){
+  if(!watchedMotors.length&&!cardMap.size){
+   if(!lastDesktopEmptyDashboard){lastDesktopEmptyDashboard=true;oldDashboard();}
+   return;
+  }
+  lastDesktopEmptyDashboard=false;
+  oldDashboard();
+  const rows=dashboardSnapshot(),keys=new Set(rows.map(m=>m.key));for(const [key,button] of cardMap)if(!keys.has(key)){button.remove();cardMap.delete(key)}for(const m of rows){let button=cardMap.get(m.key);if(!button){button=document.createElement('button');button.className='secondary desktop-motor-card';button.onclick=()=>dashboardOpen(m.key);cardMap.set(m.key,button);$('desktopMotors').append(button)}const temperature=Number.isFinite(m.temperature)&&m.temperatureAge<2000?m.temperature+' °C':'—',online=m.connectionStatus==='online'&&m.statusAge<3000;setFrameText(button,m.name+' · '+m.id+'\nRX '+m.feedbackId+' · '+(connected?(online?'反馈在线':m.connectionStatus==='offline'||m.statusAge>=3000?'反馈超时':'等待反馈'):'未连接')+' · 温度 '+temperature);button.title=m.model+'；点击查看参数与曲线';}
+ };
  publishDashboard();
  const panel=document.createElement('section');panel.className='panel desktop-send';
  panel.innerHTML='<h3>手动发送 CAN 帧</h3><p class="hint">按通道发送 · 经典 CAN / CAN FD · 标准帧 / 扩展帧 · 数据帧 / 远程帧</p><div class="form-grid"><div class="field"><label for="sendChannel">通道</label><select id="sendChannel"><option value="1">CAN1</option><option value="2">CAN2</option></select></div><div class="field"><label for="sendId">CAN ID（十六进制）</label><input class="mono" id="sendId" value="123" maxlength="8" autocomplete="off" spellcheck="false"></div><div class="field"><label for="sendFormat">帧格式</label><select id="sendFormat"><option value="std">标准帧</option><option value="ext">扩展帧</option></select></div><div class="field"><label for="sendKind">帧类型</label><select id="sendKind"><option value="data">数据帧</option><option value="rtr">远程帧</option></select></div><div class="field"><label for="sendProtocol">协议</label><select id="sendProtocol"><option value="classic">经典 CAN</option><option value="fd" disabled>CAN FD</option></select></div><div class="field"><label for="sendDlc">DLC（FD 映射长度）</label><input id="sendDlc" type="number" min="0" max="8" value="8"></div></div><div class="checkbox-row"><label class="checkbox-option"><input type="checkbox" class="ios-switch" id="sendBrs" disabled> BRS（FD 加速）</label><label class="checkbox-option"><input type="checkbox" class="ios-switch" id="sendEsi" disabled> ESI（FD 错误状态）</label></div><div class="field"><label for="sendData">数据（空格分隔的十六进制字节）</label><input class="mono" id="sendData" value="00 00 00 00 00 00 00 00" maxlength="191" autocomplete="off" spellcheck="false"></div><button class="primary" id="sendOnce">发送一次</button><p class="hint" id="sendCapabilityHint"></p><p class="hint">FD 支持 0–8、12、16、20、24、32、48、64 字节；提交成功后继续等待 CAN 结果，超时显示结果未知且不自动重发。</p><div class="desktop-result" id="sendResult" role="status"></div>';
@@ -76,8 +108,9 @@
   if(fd&&$('sendKind').value==='rtr')$('sendKind').value='data';
   const remote=$('sendKind').value==='rtr';
   $('sendData').disabled=remote;
-  $('sendData').placeholder=remote?'远程帧无数据字段（DLC 独立保留）':'例如 00 00 00 00 00 00 00 00（DLC=0 可留空）';
-  $('sendCapabilityHint').textContent=!connected?'连接设备并收到 type28 身份报告（fd_supported=1）后可选 CAN FD；经典 CAN 自动清除并禁用 BRS/ESI。':fdCapable?'CAN'+ch+' 已报告支持 CAN FD；经典模式自动清除并禁用 BRS/ESI。':'CAN'+ch+' 未报告 CAN FD 能力（fd_supported=0 或尚未收到身份报告），仅可选经典 CAN；BRS/ESI 已禁用。';
+  const placeholder=remote?'远程帧无数据字段（DLC 独立保留）':'例如 00 00 00 00 00 00 00 00（DLC=0 可留空）';
+  if($('sendData').placeholder!==placeholder)$('sendData').placeholder=placeholder;
+  setFrameText($('sendCapabilityHint'),!connected?'连接设备并收到 type28 身份报告（fd_supported=1）后可选 CAN FD；经典 CAN 自动清除并禁用 BRS/ESI。':fdCapable?'CAN'+ch+' 已报告支持 CAN FD；经典模式自动清除并禁用 BRS/ESI。':'CAN'+ch+' 未报告 CAN FD 能力（fd_supported=0 或尚未收到身份报告），仅可选经典 CAN；BRS/ESI 已禁用。');
   syncDesktopSegCh();syncDesktopSegProto();
  }
  $('sendChannel').onchange=syncDesktopSenderState;
@@ -130,6 +163,13 @@
    return next;
   };
  }
+ if(typeof window.applyAppAccent==='function'){
+  window.setAppAccent=function(value){
+   const next=window.applyAppAccent(value,{persist:true});
+   try{invoke('setThemeAccent',next);}catch(e){}
+   return next;
+  };
+ }
  const desktopCsvButton=$('desktopCsv');
  let lastDesktopCsvUart=null;
  function syncDesktopCsvButton(){
@@ -156,12 +196,16 @@
    if(typeof window.applyAppTheme==='function')window.applyAppTheme(typeof d==='string'?d:d&&d.mode);
    return;
   }
+  if(type==='themeAccent'){
+   if(typeof window.applyAppAccent==='function')window.applyAppAccent(typeof d==='string'?d:d&&d.accent,{persist:false});
+   return;
+  }
   if(type==='queryMetrics'){
    const m=watchedMotors.find(m=>JSON.stringify(m.config)===d.key);
    if(connected&&m&&m.polling&&!m.queryPending&&m.config.pollHz===d.requested){m.queryMessage=d.message;refreshWatchedMotors()}
    return;
   }
-  if(type==='state'){if(uartActive)$('uartResult').textContent='连接状态改变；已提交分段结果未知，未自动重发';uartActive=null;}
+  if(type==='state'){lastDesktopEmptyDashboard=false;if(uartActive)$('uartResult').textContent='连接状态改变；已提交分段结果未知，未自动重发';uartActive=null;}
   if(type==='manualResult')showManualResult(d);else original(type,d);
   if(d&&d.uartTx&&d.uartTx.id===uartActive){const t=d.uartTx;
    $('uartResult').textContent=t.message?`已确认 ${t.confirmed} 字节；${t.message}。外部单片机是否处理成功需由其协议确认。`:`已确认输出 ${t.confirmed} / ${t.total} 字节`;
@@ -174,5 +218,4 @@
  };
  // App lifecycle copy differs on desktop: minimizing does not disconnect.
  document.querySelectorAll('.protocol').forEach(p=>{p.textContent='CAN Scope Desktop '+version+' · 本地运行 · 关闭窗口断开连接；最小化继续监控。'});
- document.querySelectorAll('p').forEach(p=>{if(p.textContent.includes('在手机输入临时配对码'))p.textContent=p.textContent.replace('在手机输入临时配对码','在系统蓝牙配对窗口输入主机显示的临时码')});
 })();

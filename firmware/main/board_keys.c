@@ -1,4 +1,5 @@
 #include "board_keys.h"
+#include "ble_bridge.h"
 #include "board_pins.h"
 #include "key_debounce.h"
 #include "device_settings.h"
@@ -9,7 +10,8 @@
 #include "esp_timer.h"
 #include "freertos/task.h"
 
-typedef enum { ACTION_NONE, ACTION_MODE, ACTION_PAIR, ACTION_MUTE, ACTION_DATA, ACTION_CLEAR } key_action_t;
+typedef enum { ACTION_NONE, ACTION_MODE, ACTION_MUTE, ACTION_DATA, ACTION_CLEAR } key_action_t;
+typedef enum { CHORD_IDLE, CHORD_PENDING, CHORD_PRESSED, CHORD_LONG } key_chord_t;
 // Individual long presses retain their mode actions. In a dual-device mode,
 // short presses are routed to the local pairing state machine instead of the
 // settings actions used by the other transports.
@@ -24,12 +26,8 @@ static void dispatch(key_action_t action) {
     case ACTION_MODE:ok=device_settings_local(DEVICE_LOCAL_CYCLE);break;
     case ACTION_MUTE:ok=device_settings_local(DEVICE_LOCAL_MUTE);break;
     case ACTION_DATA:ok=device_settings_local(DEVICE_LOCAL_DATA);break;
-    case ACTION_PAIR:
-        // Physical presence authorizes the window, never Just Works. The phone
-        // obtains the passkey from physical USB or an already authenticated host.
-        ok=device_settings_local(DEVICE_LOCAL_BLE) && ble_bridge_pairing_local(1);break;
     case ACTION_CLEAR:
-        // Manager confirms only after both durable erasures have completed.
+        // The manager confirms after the saved Wi-Fi configuration is cleared.
         if(network_factory_clear_local())return;
         break;
     }
@@ -40,32 +38,43 @@ static void dispatch(key_action_t action) {
 static void keys_task(void *arg) {
     (void)arg;key_debounce_t keys[2]={0};
     bool both_raw=false,both_stable=false,both_fired=false;
-    bool chord=false;
+    key_chord_t chord=CHORD_IDLE;
     uint32_t both_changed=0,both_pressed=0;
     for(;;){
         uint32_t now=esp_timer_get_time()/1000;
         bool down[]={gpio_get_level(bindings[0].pin)==0,gpio_get_level(bindings[1].pin)==0};
         bool both_down=down[0] && down[1];
-        if(both_down)chord=true;
+        if(both_down&&chord==CHORD_IDLE)chord=CHORD_PENDING;
         for(unsigned i=0;i<2;i++){
+            // A release on the long-press boundary can suppress KEY_LONG.
+            bool long_release=keys[i].down&&keys[i].raw&&!down[i]&&
+                now-keys[i].pressed_at>=bindings[i].long_ms;
             unsigned event=key_debounce_step(&keys[i],down[i],now,bindings[i].long_ms);
-            if(event && !chord) {
+            if(chord!=CHORD_IDLE){
+                if(keys[i].fired||long_release)chord=CHORD_LONG;
+            }else if(event){
                 if (event == KEY_SHORT && network_dual_mode())
                     dual_link_mini_key(network_get_mode(), i == 0);
                 else
                     dispatch(event==KEY_LONG?bindings[i].long_action:bindings[i].short_action);
             }
         }
-        if(!keys[0].down && !keys[1].down && !down[0] && !down[1])chord=false;
         if(both_down!=both_raw){both_raw=both_down;both_changed=now;}
         if(now-both_changed>=30 && both_down!=both_stable){
             both_stable=both_down;
             if(both_down){both_pressed=now;both_fired=false;}
             else both_fired=false;
         }
+        if(chord==CHORD_PENDING&&both_stable&&both_down&&keys[0].down&&keys[1].down){
+            chord=CHORD_PRESSED;
+        }
         if(both_stable&&!both_fired&&now-both_pressed>=1000){
             both_fired=true;
+            chord=CHORD_LONG;
             dispatch(ACTION_MUTE);
+        }
+        if(chord!=CHORD_IDLE&&!keys[0].down&&!keys[1].down&&!down[0]&&!down[1]){
+            chord=CHORD_IDLE;
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }

@@ -257,7 +257,7 @@ public class MainActivity extends Activity {
         if(!homeReady||selected!=null)return;
         JSONArray channels=new JSONArray();
         for(DevicePanel p:panels)try{
-            JSONObject data=new JSONObject();data.put("slot",p.slot);data.put("name",p.deviceName);data.put("address",p.address);data.put("connected",p.ready);data.put("connecting",(p.gatt!=null||p.lanConnecting)&&!p.ready);data.put("canReconnect",(p.connectionMode.equals("wifi")?!p.networkPin.isEmpty()&&!p.networkIp.isEmpty():p.history.known())&&!p.ready&&p.gatt==null&&!p.lanConnecting&&!p.scanning&&p.pageReady);data.put("connectionMessage",p.connectionMessage);data.put("label",p.label);data.put("motors",p.snapshot);data.put("imuSupported",p.imuSupported);data.put("age",SystemClock.elapsedRealtime()-p.snapshotTime);channels.put(data);
+            JSONObject data=new JSONObject();data.put("slot",p.slot);data.put("name",p.deviceName);data.put("address",p.address);data.put("connected",p.ready);data.put("connecting",(p.gatt!=null||p.lanConnecting)&&!p.ready);data.put("canReconnect",(p.connectionMode.equals("wifi")?!p.networkIp.isEmpty():p.history.known())&&!p.ready&&p.gatt==null&&!p.lanConnecting&&!p.scanning&&p.pageReady);data.put("connectionMessage",p.connectionMessage);data.put("label",p.label);data.put("motors",p.snapshot);data.put("imuSupported",p.imuSupported);data.put("age",SystemClock.elapsedRealtime()-p.snapshotTime);channels.put(data);
         }catch(JSONException ignored){}
         home.evaluateJavascript("window.updateHome("+channels.toString()+")",null);
         publishReconnectStatus();
@@ -359,7 +359,7 @@ public class MainActivity extends Activity {
     }
     private List<ReconnectHistory.Channel> reconnectChannels(){
         List<ReconnectHistory.Channel> result=new ArrayList<>();
-        for(DevicePanel p:panels)result.add(new ReconnectHistory.Channel(p.slot,p.connectionMode.equals("wifi")?(!p.networkPin.isEmpty()&&!p.networkIp.isEmpty()?p.networkAddress:""):p.history.address(),p.gatt==null&&p.lan==null?"":p.address,p.ready,p.gatt!=null||p.lanConnecting||p.scanning,p.pageReady,p.closed));
+        for(DevicePanel p:panels)result.add(new ReconnectHistory.Channel(p.slot,p.connectionMode.equals("wifi")?(!p.networkIp.isEmpty()?p.networkAddress:""):p.history.address(),p.gatt==null&&p.lan==null?"":p.address,p.ready,p.gatt!=null||p.lanConnecting||p.scanning,p.pageReady,p.closed));
         return result;
     }
     private boolean connectionPermission(){return Build.VERSION.SDK_INT<31||checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED;}
@@ -606,16 +606,16 @@ public class MainActivity extends Activity {
     private volatile boolean lanConnecting,deviceWifiMode;
     private volatile WifiProvisioner provisioner;
     private String connectionMode="ble";
-    private String networkId="",networkIp="",networkPin="",networkToken="",networkAddress="";
+    private String networkId="",networkIp="",networkAddress="";
     private int discoveryGeneration;
     private void clearNetworkIdentity(){
-        networkId=networkIp=networkPin=networkToken=networkAddress="";connectionMode="ble";
+        networkId=networkIp=networkAddress="";connectionMode="ble";
         android.content.SharedPreferences.Editor edit=getPreferences(MODE_PRIVATE).edit();
         for(String key:new String[]{"network_id_","network_ip_","network_pin_","network_token_","network_address_","connection_mode_"})edit.remove(key+slot);
         edit.apply();networkState();
     }
     private boolean networkBusy(){return provisioner!=null&&provisioner.active();}
-    private void networkState(){emit("networkMode",obj("mode",connectionMode,"id",networkId,"ip",networkIp,"paired",!networkPin.isEmpty(),"busy",networkBusy()));}
+    private void networkState(){emit("networkMode",obj("mode",connectionMode,"id",networkId,"ip",networkIp,"configured",!networkIp.isEmpty(),"busy",networkBusy()));}
     private void chooseConnectionMode(String mode){
         if(!mode.equals("ble")&&!mode.equals("wifi"))return;
         if(networkBusy()){error("请先完成 Wi-Fi 配置");networkState();return;}
@@ -624,26 +624,24 @@ public class MainActivity extends Activity {
     }
     private void scanLan(){
         if(closed||!foreground||configBusy||ready||lanConnecting)return;
-        if(networkId.isEmpty()||networkPin.isEmpty()){error("请先通过蓝牙进入设备设置，完成 Wi-Fi 配置和安全配对");return;}
-        int scan=++discoveryGeneration;state("scanning","正在搜索局域网中的已配对设备…");emit("scanStart",obj());
+        int scan=++discoveryGeneration;state("scanning","正在搜索局域网设备…");emit("scanStart",obj());
         if(!networkIp.isEmpty())emit("device",obj("address","wifi:"+networkIp,"name",deviceName,"rssi",0,"transport","wifi"));
-        LanTransport.discover(networkId,new LanTransport.Discovery(){
+        LanTransport.discover("",new LanTransport.Discovery(){
             public void found(String ip,String id){main.post(()->{if(scan!=discoveryGeneration||closed||!foreground)return;networkIp=ip;getPreferences(MODE_PRIVATE).edit().putString("network_ip_"+slot,ip).apply();networkState();emit("device",obj("address","wifi:"+ip,"name",deviceName,"rssi",0,"transport","wifi"));});}
             public void finished(){main.post(()->{if(scan==discoveryGeneration&&!closed&&!ready&&!lanConnecting)state("idle","搜索完成；未发现时可输入设备的 IP 地址（通过 BLE 网络状态查询）");});}
         });
     }
     private void connectLan(String ip){
         if(closed||!foreground||!pageReady||configBusy||networkBusy()||ready||lanConnecting)return;
-        if(networkPin.isEmpty()||networkToken.isEmpty()){error("请先通过蓝牙完成配网");return;}
         try{LanTransport.validateIp(ip);}catch(IllegalArgumentException e){error(e.getMessage());return;}
-        for(DevicePanel p:panels)if(p!=this&&(p.ready||p.lanConnecting)&&networkId.equals(p.networkId)){error("设备已由通道 "+p.slot+" 连接");return;}
+        for(DevicePanel p:panels)if(p!=this&&(p.ready||p.lanConnecting)&&ip.equals(p.networkIp)){error("设备已由通道 "+p.slot+" 连接");return;}
         disconnectDevice();networkIp=ip;connectionMode="wifi";getPreferences(MODE_PRIVATE).edit().putString("network_ip_"+slot,ip).putString("connection_mode_"+slot,"wifi").apply();
-        lanConnecting=true;state("connecting","正在验证设备并连接局域网…");networkState();
+        lanConnecting=true;state("connecting","正在连接局域网设备…");networkState();
         LanTransport next=new LanTransport(new LanTransport.Listener(){
             public void connected(LanTransport source){main.post(()->{if(lan!=source||closed||!foreground){source.close();return;}synchronized(transportLock){ready=true;lanConnecting=false;}state("ready","局域网已连接 · "+networkIp);networkState();scheduleReceiveDrain();});}
             public void packet(LanTransport source,byte[] packet){if(lan!=source)return;if(packet[1]==18){enqueueControl(null,packet[2]&255,null,SystemClock.elapsedRealtime());return;}receive(null,packet);}
             public void failed(LanTransport source,String message){main.post(()->{if(lan==source)fail(message);});}
-        },target->LanNetwork.socket(MainActivity.this,target));lan=next;next.connect(ip,32323,networkPin,networkToken);
+        },target->LanNetwork.socket(MainActivity.this,target));lan=next;next.connect(ip,32323);
     }
     private void configureWifi(int op,String ssid,String password){
         if(closed||configBusy||!ready||gatt==null||writing||manualWrites.queued()>0||networkBusy()){error("请先通过蓝牙连接设备，并等待当前配置结束");return;}
@@ -654,18 +652,18 @@ public class MainActivity extends Activity {
             WifiProvisioner next=new WifiProvisioner(gatt,c,main,new WifiProvisioner.Listener(){
                 public void status(JSONObject data){
                     if(session!=generation)return;
-                    String id=data.optString("id"),pin=data.optString("fp"),token=data.optString("token");
-                    if(id.matches("[0-9a-f]{12}")&&pin.matches("[0-9a-f]{64}")&&token.matches("[0-9a-f]{64}")){
-                        networkId=id;networkPin=pin;networkToken=token;networkAddress=address;
+                    String id=data.optString("id");
+                    if(id.matches("[0-9a-f]{12}")){
+                        networkId=id;networkAddress=address;
                         if(!data.optString("ip").isEmpty())networkIp=data.optString("ip");
-                        getPreferences(MODE_PRIVATE).edit().putString("network_id_"+slot,networkId).putString("network_pin_"+slot,networkPin).putString("network_token_"+slot,networkToken).putString("network_address_"+slot,networkAddress).putString("network_ip_"+slot,networkIp).apply();
+                        getPreferences(MODE_PRIVATE).edit().putString("network_id_"+slot,networkId).putString("network_address_"+slot,networkAddress).putString("network_ip_"+slot,networkIp).remove("network_pin_"+slot).remove("network_token_"+slot).apply();
                     }
                     data.remove("token");data.remove("fp");emit("wifiStatus",data);networkState();
                 }
                 public void networks(JSONArray rows){if(session==generation)emit("wifiScan",obj("rows",rows));}
                 public void finished(String message){if(session==generation){emit("wifiResult",obj("message",message,"busy",false));}}
             },op,ssid,password);
-            provisioner=next;emit("wifiResult",obj("message","正在安全配对；未弹出输入框时，请打开手机通知栏的蓝牙配对请求，输入主机显示的临时码；首次配对需先用 USB 直连开启窗口","busy",true));
+            provisioner=next;emit("wifiResult",obj("message","正在配置 Wi-Fi…","busy",true));
             long until=SystemClock.elapsedRealtime()+6500;
             main.post(new Runnable(){public void run(){if(session!=generation||!next.active())return;if(writing){if(SystemClock.elapsedRealtime()>until){next.cancel();emit("wifiResult",obj("message","设备忙，请稍后重试","busy",false));}else main.postDelayed(this,50);return;}next.start();}});
         }catch(IllegalArgumentException e){error(e.getMessage());}
@@ -941,7 +939,6 @@ public class MainActivity extends Activity {
         connectionMode=getPreferences(MODE_PRIVATE).getString("connection_mode_"+slot,"ble");
         networkAddress=getPreferences(MODE_PRIVATE).getString("network_address_"+slot,"");
         networkId=getPreferences(MODE_PRIVATE).getString("network_id_"+slot,"");networkIp=getPreferences(MODE_PRIVATE).getString("network_ip_"+slot,"");
-        networkPin=getPreferences(MODE_PRIVATE).getString("network_pin_"+slot,"");networkToken=getPreferences(MODE_PRIVATE).getString("network_token_"+slot,"");
         deviceName=getPreferences(MODE_PRIVATE).getString("name_"+slot,"ESP32-CAN");
         address=getPreferences(MODE_PRIVATE).getString("address_"+slot,"");
         history=new ReconnectHistory(getPreferences(MODE_PRIVATE).getString("last_success_address_"+slot,""),getPreferences(MODE_PRIVATE).getString("last_success_name_"+slot,"ESP32-CAN"));

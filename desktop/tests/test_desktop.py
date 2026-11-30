@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from can_scope.protocol import can_command, packet, u32, setting_command, wifi_commands, ipv4, device_settings_command, device_settings_status, decode_can_fd_fragment
 from can_scope.engine import Channel
 from can_scope.transports import LanTransport, BleTransport
+from can_scope.usb_transport import UsbTransport
 
 
 class ProtocolTests(unittest.TestCase):
@@ -147,10 +148,52 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         raw = bytes([1, 19, 3, 0, 0, 255, 65]) + bytes(9) + (1).to_bytes(4, 'little')
         c.receive(raw)
         self.assertEqual(c.packets[-1][0], raw)
+        c.subscription = ('stale',)
         c.receive(packet(21, a=0))
         with self.assertRaises(ValueError):
             await c.handle('send', [uart.hex()])
         self.assertFalse(c.uart)
+        self.assertIsNone(c.subscription)
+
+    async def test_settings_reads_names_and_legacy_commands_preserve_query_renewal(self):
+        c = self.channel
+        await c.handle('setPolling', [self.key, 1, True, 100])
+        c.receive(packet(8, x=1, y=100, z=98))
+        confirmed = dict(c.polls)
+        metrics = dict(c.query_metrics)
+        name = bytearray(packet(0x13, a=5))
+        name[4:9] = b'Bench'
+        commands = (device_settings_command(token=7), bytes(name), packet(0x1f, a=4, token=8))
+        for command in commands:
+            with self.subTest(opcode=command[1]):
+                await c.handle('send', [command.hex()])
+                self.assertEqual(c.polls, confirmed)
+                self.assertEqual(c.query_metrics, metrics)
+        c.polls[self.key] = (1, 100, 0)
+        await c.handle('renew', [])
+        self.assertEqual(c.transport.writes[-1][1], 0x14)
+        self.assertIn(self.key, c.polls)
+
+    async def test_bitrate_stops_queries_only_after_write_and_rejected_settings_keep_them(self):
+        c = self.channel
+        await c.handle('setPolling', [self.key, 1, True, 100])
+        c.receive(packet(8, x=1, y=100, z=98))
+        confirmed, metrics = dict(c.polls), dict(c.query_metrics)
+        with self.assertRaises(ValueError):
+            await c.handle('send', [packet(0x12, x=123).hex()])
+        self.assertEqual(c.polls, confirmed)
+        self.assertEqual(c.query_metrics, metrics)
+        bitrate = packet(0x12, x=500000, token=9).hex()
+        with patch.object(c.transport, 'write', side_effect=OSError('write failed')):
+            with self.assertRaises(OSError):
+                await c.handle('send', [bitrate])
+        self.assertEqual(c.polls, confirmed)
+        self.assertEqual(c.query_metrics, metrics)
+        await c.handle('send', [bitrate])
+        self.assertFalse(c.polls or c.query_metrics)
+        self.assertTrue(any(kind == 'queryState' and value['key'] == self.key
+                            and not value['enabled'] and '波特率' in value['message']
+                            for kind, value in self.events))
 
     async def test_manual_success_requires_can_result(self):
         c = self.channel
@@ -176,6 +219,98 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         c.receive(packet(2, a=0x20, token=first))
         c.flush_once()
         self.assertEqual([row['txChannel'] for row in self.events[-1][1]['items']], [2, 1])
+
+    async def test_fd_completion_burst_flushes_before_eviction(self):
+        c = self.channel
+        events = []
+        for token in range(1, 6):
+            for p in can_command(0x636, bytes(range(64)), channel=2, fd=True, brs=True, token=token):
+                events.append(bytes((1, 0x1d, p[2] | 0x80)) + p[3:])
+        for p in events:
+            c.receive(p)
+        self.assertEqual(c.dropped, 0)
+        name, first = self.events.pop()
+        self.assertEqual(name, 'packets')
+        c.flush_once()
+        self.assertEqual(self.events, [])  # One control delivery can be in flight.
+        c.submit('delivered', [first['delivery']])
+        c.flush_once()
+        name, second = self.events.pop()
+        self.assertEqual(name, 'packets')
+        self.assertEqual([r['hex'] for r in first['items'] + second['items']], [p.hex() for p in events])
+
+        # If the page holds a batch, normal bounded overflow still counts evictions.
+        for p in events:
+            c.receive(p)
+        self.assertEqual(c.dropped, len(events) - c.controls.maxlen)
+        self.assertEqual(self.events, [])
+
+    async def test_manual_fd_requires_all_matching_tx_fragments(self):
+        c = self.channel
+        await c.handle('manual', [dict(identifier=0x6a0, channel=2, fd=True, brs=True,
+                                       data=bytes(range(64)), dlc=15)])
+        token = c.token
+        events = [bytearray(part) for part in c.transport.writes]
+        for event in events:
+            event[1] = 0x1d
+            event[2] |= 0x80
+        for event in reversed(events[1:]):
+            c.receive(event)
+        c.receive(events[1])
+        for offset, flip in ((2, 0x80), (2, 0x20), (3, 1), (4, 1), (8, 16),
+                             (9, 1), (11, 1), (12, 1), (16, 1)):
+            wrong = events[0].copy()
+            wrong[offset] ^= flip
+            c.receive(wrong)
+        c.receive(packet(2, token=token))
+        self.assertIn(token, c.pending_tx)
+        self.assertEqual(len(self.events), 1)
+        c.receive(events[0])
+        c.receive(events[0])
+        self.assertNotIn(token, c.pending_tx)
+        self.assertEqual(len(self.events), 2)
+        self.assertIn('成功', self.events[-1][1]['status'])
+
+    async def test_manual_fd_early_result_and_write_failure(self):
+        c = self.channel
+        fail_write = False
+        async def write(part):
+            event = bytearray(part)
+            event[1] = 0x1d
+            event[2] |= 0xc0
+            c.receive(event)
+            self.assertIn(c.token, c.pending_tx)
+            if fail_write:
+                raise OSError('write interrupted')
+        c.transport.write = write
+        args = [dict(identifier=1, data=[], fd=True)]
+        await c.handle('manual', args)
+        self.assertEqual(self.events[-1][1]['status'], 'CAN FD 发送失败')
+        fail_write = True
+        with self.assertRaises(OSError):
+            await c.handle('manual', args)
+        self.assertFalse(c.pending_tx)
+        self.assertEqual([d['status'] for _, d in self.events if d['token'] == c.token],
+                         ['等待 CAN 发送结果', '提交失败；结果未知'])
+
+    async def test_manual_fd_missing_fragment_times_out_without_retry(self):
+        c = self.channel
+        await c.handle('manual', [dict(identifier=1, data=list(range(8)), fd=True)])
+        first, second = c.transport.writes
+        def tx_event(part):
+            return bytes((1, 0x1d, part[2] | 0x80)) + part[3:]
+        c.receive(tx_event(first))
+        c.pending_tx[c.token].deadline = 0
+        async def tick(_):
+            if not c.pending_tx:
+                raise asyncio.CancelledError
+        with patch('can_scope.engine.asyncio.sleep', tick):
+            with self.assertRaises(asyncio.CancelledError):
+                await c.maintenance()
+        c.receive(tx_event(second))
+        self.assertIn('等待超时', self.events[-1][1]['status'])
+        self.assertEqual(len(self.events), 2)
+        self.assertEqual(len(c.transport.writes), 2)
 
     async def test_query_confirm_and_disconnect(self):
         c = self.channel
@@ -349,7 +484,245 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.channel.network_status(dict(id='0123456789ab',fp='11'*32,token='22'*32,state=2))
         self.assertNotIn('22'*32,json.dumps(self.events))
         self.assertNotIn('11'*32,json.dumps(self.events))
-        self.assertEqual(self.channel.saved['token'],'22'*32)
+        self.assertNotIn('token', self.channel.saved)
+        self.assertNotIn('fp', self.channel.saved)
+        self.assertEqual(self.channel.saved['id'], '0123456789ab')
+
+    async def test_wifi_scan_without_saved_authentication(self):
+        c = self.channel
+        c.ready = False
+        c.mode = 'wifi'
+        c.saved.clear()
+        device = dict(address='wifi:192.168.1.42', id='0123456789ab', transport='wifi')
+        async def discovered(identity, found):
+            self.assertIsNone(identity)
+            found(device)
+        with patch('can_scope.engine.discover', discovered):
+            await c.handle('scan', [])
+        self.assertEqual(c.devices[device['address']], device)
+
+    async def test_ble_wifi_read_and_scan_preserve_can_queries(self):
+        c = self.channel
+        c.mode = 'ble'
+        c.ready = True
+        c.polls[self.key] = (1, 100, 0)
+        c.query_metrics[self.key] = '100 Hz'
+        class WifiRead(BleTransport):
+            def __init__(self):
+                pass
+            async def provision(self, operation, ssid, password, status, networks):
+                self.operation = operation
+                status(dict(state=0, error=0, busy=False, ip=''))
+                if operation == 2:
+                    networks([])
+            async def close(self):
+                pass
+        c.transport = WifiRead()
+        for operation in (1, 2):
+            with self.subTest(operation=operation):
+                await c.handle('wifiConfigure', [operation, '', ''])
+                self.assertIn(self.key, c.polls)
+                self.assertIn(self.key, c.query_metrics)
+        results = [value for kind, value in self.events if kind == 'wifiResult']
+        self.assertEqual([value['busy'] for value in results], [True, False, True, False])
+
+    async def test_ble_wifi_failure_and_cancel_release_busy_ui(self):
+        c = self.channel
+        c.mode = 'ble'
+        c.ready = True
+        class WifiFail(BleTransport):
+            def __init__(self):
+                pass
+            async def provision(self, *args):
+                raise OSError('synthetic BLE failure')
+            async def close(self):
+                pass
+        c.transport = WifiFail()
+        with self.assertRaises(OSError):
+            await c.handle('wifiConfigure', [1, '', ''])
+        self.assertFalse(c.busy)
+        self.assertEqual([value for kind, value in self.events if kind == 'wifiResult'][-1],
+                         {'busy': False, 'message': 'Wi-Fi 操作失败：synthetic BLE failure'})
+        cancelled = asyncio.Event()
+        class WifiCancel(BleTransport):
+            def __init__(self):
+                pass
+            async def provision(self, *args):
+                await cancelled.wait()
+            async def close(self):
+                pass
+        c.transport = WifiCancel()
+        task = asyncio.create_task(c.handle('wifiConfigure', [1, '', '']))
+        await asyncio.sleep(0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(c.busy)
+        self.assertFalse([value for kind, value in self.events if kind == 'wifiResult'][-1]['busy'])
+
+    async def test_ble_wifi_apply_and_clear_stop_can_queries(self):
+        c = self.channel
+        c.mode = 'ble'
+        c.ready = True
+        c.polls[self.key] = (1, 100, 0)
+        c.query_metrics[self.key] = '100 Hz'
+        class WifiMutate(BleTransport):
+            def __init__(self):
+                pass
+            async def provision(self, operation, ssid, password, status, networks, **kwargs):
+                self.handoff = kwargs.get('handoff', False)
+                status(dict(state=0, error=0, busy=False, ip=''))
+            async def close(self):
+                pass
+        transport = WifiMutate()
+        c.transport = transport
+        await c.handle('wifiConfigure', [5, 'Test', '12345678'])
+        self.assertFalse(c.polls or c.query_metrics)
+        self.assertTrue(transport.handoff)
+        self.assertTrue(c.mode == 'wifi' and not c.ready and c.transport is None)
+
+    async def test_busy_wifi_rejects_late_mutating_commands_without_queueing(self):
+        c = self.channel
+        c.busy = True
+        for name, args in (
+                ('send', [packet(0x12, x=500000, token=7).hex()]),
+                ('deviceSettings', [{'data': 1}]), ('blePair', [1]),
+                ('uartSend', [1, '00']), ('manual', [dict(identifier=1, data=[])]),
+                ('setPolling', [self.key, 1, True, 100]), ('subscribe', []),
+                ('connectionMode', ['wifi'])):
+            with self.subTest(name=name):
+                before = list(getattr(c.transport, 'writes', []))
+                c.submit(name, args)
+                self.assertEqual(getattr(c.transport, 'writes', []), before)
+                self.assertFalse(c.commands.qsize())
+                self.assertIn('Wi-Fi 配置进行中', self.events[-1][1]['message'])
+        c.busy = False
+        c.submit('deviceSettings', [{'data': 1}])
+        self.assertEqual(c.commands.qsize(), 1)
+
+    def usb_wifi_fixture(self, replies):
+        c = self.channel
+        c.mode = 'usb'
+        c.transport = UsbTransport(c.receive, lambda _: None)
+        writes = []
+        async def write(payload):
+            writes.append(bytes(payload))
+            response = replies.pop(0) if len(replies) > 1 else replies[0]
+            if response is None:
+                return
+            if isinstance(response, Exception):
+                raise response
+            capability, sequence, busy, error = response
+            status = bytearray(packet(23, a=error, b=4 if error else 0, token=1))
+            status[4:6] = bytes((busy, capability))
+            status[12:16] = sequence.to_bytes(4, 'little')
+            c.receive(bytes(status))
+        c.transport.write = write
+        return writes
+
+    async def test_usb_wifi_clear_polls_receipt_without_replaying_clear(self):
+        c = self.channel
+        writes = self.usb_wifi_fixture([(1, 0xffffffff, 0, 0), (1, 0xffffffff, 1, 0),
+                                        (1, 0xffffffff, 1, 0), (1, 0, 0, 0)])
+        c.saved['ip'] = '192.168.1.42'
+        c.uart = False
+        c.polls['retained'] = (1, 100, 0)
+        c.query_metrics['retained'] = '100 Hz'
+        with patch('can_scope.engine.USB_WIFI_POLL_SECONDS', .001):
+            await c.handle('wifiConfigure', [6, '', ''])
+        self.assertEqual([p[0] for p in writes], [1, 6, 1, 1])
+        self.assertNotIn('ip', c.saved)
+        self.assertTrue(c.ready and not c.uart)
+        self.assertIn('retained', c.polls)
+        self.assertEqual(c.query_metrics['retained'], '100 Hz')
+        self.assertTrue(any(kind == 'wifiStatus' and value.get('cleared') and value['transport'] == 'usb'
+                            for kind, value in self.events))
+        self.assertEqual([value['busy'] for kind, value in self.events if kind == 'wifiResult'], [True, False])
+
+    async def test_usb_wifi_clear_refuses_old_firmware_without_sending_mutation(self):
+        writes = self.usb_wifi_fixture([(0, 0, 0, 0)])
+        with self.assertRaisesRegex(ValueError, '更新固件'):
+            await self.channel.handle('wifiConfigure', [6, '', ''])
+        self.assertEqual([p[0] for p in writes], [1])
+        self.assertFalse(self.channel.busy)
+        self.assertFalse([value for kind, value in self.events if kind == 'wifiResult'][-1]['busy'])
+
+    async def test_usb_wifi_clear_failure_is_not_reported_as_success(self):
+        c = self.channel
+        writes = self.usb_wifi_fixture([(1, 7, 0, 0), (1, 8, 0, 5)])
+        c.saved['ip'] = '192.168.1.42'
+        with self.assertRaisesRegex(ValueError, '错误码 5'):
+            await c.handle('wifiConfigure', [6, '', ''])
+        self.assertEqual([p[0] for p in writes], [1, 6])
+        self.assertIn('ip', c.saved)
+        self.assertFalse(any(kind == 'wifiStatus' and value.get('cleared') for kind, value in self.events))
+        self.assertFalse(c.busy)
+
+    async def test_usb_wifi_rejected_clear_ack_fails_immediately(self):
+        c = self.channel
+        writes = self.usb_wifi_fixture([(1, 7, 0, 0)])
+        status_write = c.transport.write
+        async def write(payload):
+            if payload[0] != 6:
+                return await status_write(payload)
+            writes.append(bytes(payload))
+            # A different opcode/session must not reject this operation.
+            c.receive(packet(18, a=3, b=1, x=c.transport.session))
+            c.receive(packet(18, a=3, b=6, x=c.transport.session ^ 1))
+            c.receive(packet(18, a=3, b=6, x=c.transport.session))
+            c.receive(bytes((1, 23, 0, 0, 0, 1)) + bytes(6) + (7).to_bytes(4, 'little') + bytes(4))
+        c.transport.write = write
+        with self.assertRaisesRegex(ValueError, '错误码 3'):
+            await asyncio.wait_for(c.handle('wifiConfigure', [6, '', '']), .1)
+        self.assertEqual([p[0] for p in writes], [1, 6])
+        self.assertFalse(c.busy)
+
+    async def test_usb_wifi_clear_wrong_completion_is_not_success(self):
+        c = self.channel
+        writes = self.usb_wifi_fixture([(1, 7, 0, 0), (1, 9, 0, 0)])
+        with self.assertRaisesRegex(ValueError, '响应无效'):
+            await c.handle('wifiConfigure', [6, '', ''])
+        self.assertEqual([p[0] for p in writes], [1, 6])
+        self.assertFalse(any(kind == 'wifiStatus' and value.get('cleared') for kind, value in self.events))
+
+    async def test_usb_wifi_clear_idle_without_receipt_times_out_and_unblocks_ui(self):
+        c = self.channel
+        writes = self.usb_wifi_fixture([(1, 7, 0, 0)])
+        with patch('can_scope.engine.USB_WIFI_CLEAR_TIMEOUT', .02), \
+             patch('can_scope.engine.USB_WIFI_POLL_SECONDS', .001):
+            with self.assertRaisesRegex(TimeoutError, '结果未知'):
+                await c.handle('wifiConfigure', [6, '', ''])
+        self.assertEqual(sum(p[0] == 6 for p in writes), 1)
+        self.assertFalse(c.busy)
+        self.assertIsNone(c.usb_wifi_waiter)
+        self.assertFalse([value for kind, value in self.events if kind == 'wifiResult'][-1]['busy'])
+
+    async def test_usb_wifi_clear_cancel_and_transport_failure_unblock_ui(self):
+        c = self.channel
+        for response in (None, OSError('write failed')):
+            with self.subTest(response=response):
+                self.events.clear()
+                writes = self.usb_wifi_fixture([(1, 0, 0, 0), response])
+                task = asyncio.create_task(c.handle('wifiConfigure', [6, '', '']))
+                while len(writes) < 2:
+                    await asyncio.sleep(0)
+                if response is None:
+                    task.cancel()
+                with self.assertRaises(asyncio.CancelledError if response is None else OSError):
+                    await task
+                self.assertFalse(c.busy)
+                self.assertIsNone(c.usb_wifi_waiter)
+                self.assertFalse([value for kind, value in self.events if kind == 'wifiResult'][-1]['busy'])
+
+    async def test_usb_wifi_status_accepts_legacy_and_rejects_radio_operations(self):
+        c = self.channel
+        writes = self.usb_wifi_fixture([(0, 0, 0, 0)])
+        await c.handle('wifiConfigure', [1, '', ''])
+        self.assertEqual([p[0] for p in writes], [1])
+        for operation in (2, 5):
+            with self.assertRaisesRegex(ValueError, '请使用 BLE'):
+                await c.handle('wifiConfigure', [operation, 'not sent', ''])
+        self.assertEqual([p[0] for p in writes], [1])
 
     async def test_owner_cancel_connect_drops_old_commands(self):
         c = self.channel
@@ -432,31 +805,148 @@ class TlsTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.done.wait(),2)
         self.tmp.cleanup()
 
-    async def test_fragmented_tls_and_token(self):
+    async def test_fragmented_tls_without_token(self):
         packets=[]
         client=LanTransport(packets.append,lambda _:None)
         try:
             await client.connect('127.0.0.1',self.pin,'12'*32,self.port)
             await asyncio.sleep(.08)
-            self.assertEqual(self.auth,[b'CAN1'+bytes.fromhex('12'*32)])
+            self.assertEqual(self.auth,[b'CAN1'+bytes(32)])
             self.assertEqual(packets,[packet(4),packet(14)])
         finally:
             await client.close()
 
-    async def test_bad_pin_never_sends_token(self):
+    async def test_connection_ignores_saved_pin(self):
         client=LanTransport(lambda _:None,lambda _:None)
-        with self.assertRaises(ValueError):
+        try:
             await client.connect('127.0.0.1','00'*32,'12'*32,self.port)
-        self.assertEqual(self.auth,[])
+            self.assertEqual(self.auth,[b'CAN1'+bytes(32)])
+        finally:
+            await client.close()
 
-    async def test_interface_hint_cannot_bypass_certificate_pin(self):
+    async def test_interface_hint_keeps_no_auth_greeting(self):
         client=LanTransport(lambda _:None,lambda _:None)
-        with patch('can_scope.lan_routes.interface_for', new=AsyncMock(return_value='test')), patch('can_scope.lan_routes.bind_device'):
-            with self.assertRaises(ValueError):
+        try:
+            with patch('can_scope.lan_routes.interface_for', new=AsyncMock(return_value='test')), patch('can_scope.lan_routes.bind_device'):
                 await client.connect('127.0.0.1','00'*32,'12'*32,self.port,identity='0123456789ab')
-        self.assertEqual(self.auth,[])
+            self.assertEqual(self.auth,[b'CAN1'+bytes(32)])
+        finally:
+            await client.close()
 
 class BleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tls_session_without_saved_credentials(self):
+        from unittest.mock import Mock
+        reader = asyncio.StreamReader()
+        writer = Mock(drain=AsyncMock(), wait_closed=AsyncMock())
+        client = LanTransport(lambda _: None, lambda _: None)
+        route = AsyncMock(return_value=None)
+        opened = AsyncMock(return_value=(reader, writer))
+        try:
+            with patch('can_scope.lan_routes.interface_for', route), \
+                 patch('can_scope.lan_routes.open_connection', opened):
+                result = await client.open_authenticated('192.168.1.42', None, None,
+                                                         32323, None, b'CAN1')
+            self.assertIs(result, reader)
+            writer.write.assert_called_once_with(b'CAN1' + bytes(32))
+            writer.get_extra_info.assert_not_called()
+            self.assertEqual(opened.call_args.args[2].verify_mode, ssl.CERT_NONE)
+            route.assert_awaited_once_with('192.168.1.42', None, 32323)
+        finally:
+            await client.close()
+
+    async def test_platform_service_cache_options_without_pairing(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        for platform in ('win32', 'linux'):
+            with self.subTest(platform=platform):
+                client = SimpleNamespace(
+                    is_connected=True, connect=AsyncMock(), start_notify=AsyncMock(),
+                    disconnect=AsyncMock(), pair=AsyncMock(side_effect=AssertionError('Unexpected pairing')),
+                    services=SimpleNamespace(get_service=lambda _: True,
+                                             get_characteristic=lambda _: None))
+                constructor = Mock(return_value=client)
+                transport = BleTransport(lambda _: None, lambda _: None)
+                with patch('bleak.BleakClient', constructor), patch('can_scope.transports.sys.platform', platform):
+                    await transport.connect('example')
+                    await transport.close()
+                constructor.assert_called_once()
+                if platform == 'win32':
+                    self.assertEqual(constructor.call_args.kwargs['winrt'], {'use_cached_services': False})
+                else:
+                    self.assertNotIn('winrt', constructor.call_args.kwargs)
+                client.pair.assert_not_awaited()
+                client.disconnect.assert_awaited_once()
+
+    async def test_ble_connect_timeout_cleans_up(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        async def hang():
+            await asyncio.sleep(60)
+        client = SimpleNamespace(
+            is_connected=True,
+            connect=AsyncMock(side_effect=hang),
+            disconnect=AsyncMock(),
+            services=SimpleNamespace(get_service=lambda _: True,
+                                     get_characteristic=lambda _: None),
+        )
+        transport = BleTransport(lambda _: None, lambda _: None)
+        with patch('bleak.BleakClient', Mock(return_value=client)), \
+             patch('can_scope.transports.BLE_CONNECT_TIMEOUT', .01):
+            with self.assertRaisesRegex(TimeoutError, '连接或通知订阅超时'):
+                await transport.connect('example')
+        client.disconnect.assert_awaited_once()
+
+    async def test_ble_notify_timeout_cleans_up(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        async def hang(*_):
+            await asyncio.sleep(60)
+        client = SimpleNamespace(
+            is_connected=True,
+            connect=AsyncMock(),
+            start_notify=AsyncMock(side_effect=hang),
+            disconnect=AsyncMock(),
+            services=SimpleNamespace(get_service=lambda _: True,
+                                     get_characteristic=lambda _: None),
+        )
+        transport = BleTransport(lambda _: None, lambda _: None)
+        with patch('bleak.BleakClient', Mock(return_value=client)), \
+             patch('can_scope.transports.BLE_NOTIFY_TIMEOUT', .01):
+            with self.assertRaisesRegex(TimeoutError, '连接或通知订阅超时'):
+                await transport.connect('example')
+        client.disconnect.assert_awaited_once()
+
+    async def test_ble_close_timeout_and_late_disconnect_are_quiet(self):
+        from types import SimpleNamespace
+        async def hang():
+            await asyncio.sleep(60)
+        lost = []
+        transport = BleTransport(lambda _: None, lost.append)
+        transport.client = SimpleNamespace(is_connected=True,
+                                           disconnect=AsyncMock(side_effect=hang))
+        client = transport.client
+        with patch('can_scope.transports.BLE_CLOSE_TIMEOUT', .01):
+            await asyncio.wait_for(transport.close(), .1)
+            await transport.close()
+        transport.lost()
+        self.assertTrue(transport.closed)
+        self.assertIsNone(transport.client)
+        client.disconnect.assert_awaited_once()
+        self.assertEqual(lost, [])
+
+    async def test_ble_cleanup_error_preserves_connection_failure(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from bleak.exc import BleakError
+        client = SimpleNamespace(is_connected=True,
+                                 connect=AsyncMock(side_effect=ValueError('original failure')),
+                                 disconnect=AsyncMock(side_effect=BleakError('cleanup failure')))
+        transport = BleTransport(lambda _: None, lambda _: None)
+        with patch('bleak.BleakClient', Mock(return_value=client)):
+            with self.assertRaisesRegex(ValueError, 'original failure'):
+                await transport.connect('example')
+        self.assertIsNone(transport.client)
+
     async def test_winrt_batch_preference_lifetime_and_fallback(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
@@ -510,7 +1000,7 @@ class BleTests(unittest.IsolatedAsyncioTestCase):
         link.compact_notification(None, tail)
         self.assertEqual(received, frames+[tail, tail])
 
-    async def test_native_gatt_and_authenticated_provisioning(self):
+    async def test_native_gatt_and_provisioning_without_pairing(self):
         import types
         from can_scope.protocol import SERVICE, NETWORK, WRITE, NOTIFY
         instances=[]
@@ -521,14 +1011,15 @@ class BleTests(unittest.IsolatedAsyncioTestCase):
                 self.writes=[];self.paired=False;instances.append(self)
             async def connect(self): self.is_connected=True
             async def disconnect(self): self.is_connected=False
-            async def pair(self): self.paired=True
+            async def pair(self): raise AssertionError('Pairing must not be requested')
             async def start_notify(self, uuid, callback):
                 self.notifier=(uuid,callback)
             async def write_gatt_char(self, uuid, p, response):
                 assert response
-                if uuid==NETWORK: assert self.paired
                 self.writes.append((uuid,bytes(p)))
             async def read_gatt_char(self, uuid):
+                if self.writes[-1][1][0] == 7:
+                    return json.dumps(dict(scan=[dict(ssid='Lab', rssi=-40)], total=1)).encode()
                 return json.dumps(dict(id='0123456789ab',fp='11'*32,token='22'*32,state=2,error=0,busy=False)).encode()
         with patch.dict(sys.modules,bleak=types.SimpleNamespace(BleakClient=FakeClient)):
             got=[]
@@ -542,10 +1033,14 @@ class BleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.writes[0][0],WRITE)
             statuses=[]
             await transport.provision(5,'Test WiFi','12345678',statuses.append,lambda _:None)
-            self.assertTrue(client.paired)
+            self.assertFalse(client.paired)
             self.assertEqual(client.writes[1][1][0],3)
             self.assertEqual(client.writes[-1][1][0],5)
             self.assertEqual(len(statuses),1)
+            networks=[]
+            await transport.provision(2,'','',statuses.append,networks.extend)
+            self.assertEqual(networks,[dict(ssid='Lab',rssi=-40)])
+            self.assertFalse(client.paired)
             await transport.close()
             self.assertFalse(client.is_connected)
 

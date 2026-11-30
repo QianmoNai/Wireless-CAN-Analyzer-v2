@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from can_scope.usb_protocol import Decoder, encode, HELLO, PING
-from can_scope.usb_transport import UsbTransport, prepare_usb, scan_usb, resolve_usb, usb_identity
+from can_scope.usb_transport import (UsbTransport, prepare_usb, scan_usb, resolve_usb,
+                                     usb_identity, HELLO_PENDING, HELLO_READY)
 from can_scope.protocol import packet, u32
 from can_scope.engine import Channel
 
@@ -105,6 +106,33 @@ class UsbTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.received,[p])
         await self.link.write(bytes([1,0x19])+bytes(18))
         self.assertFalse(self.errors)
+
+    async def test_legacy_pending_approval_reports_incompatible_firmware(self):
+        class PendingSerial(FakeSerial):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                self.pending = True
+                self.approvals = 0
+            def write(self, data):
+                if self.short:
+                    return 3
+                self.writes.append(data)
+                for session, p in self.decoder.feed(data):
+                    if p == HELLO and self.answer:
+                        reply = HELLO_PENDING if self.pending else HELLO_READY
+                        self.input.extend(encode(session, reply))
+                    elif p == PING and self.answer:
+                        self.input.extend(encode(session, p))
+                return len(data)
+        port = PendingSerial()
+        with patch('can_scope.serial_port.NativeUsbSerial', return_value=port), \
+             patch('can_scope.usb_transport.HANDSHAKE_INTERVAL', .05):
+            link = UsbTransport(self.received.append, self.errors.append)
+            with self.assertRaisesRegex(ConnectionError, '更新无需认证固件'):
+                await link.connect('TEST')
+            self.assertEqual(len(port.writes), 1)
+            self.assertFalse(port.is_open)
+            await link.close()
     async def test_short_write_never_replayed(self):
         await self.link.connect('TEST')
         self.link.port.short=True
@@ -182,7 +210,8 @@ class UsbTests(unittest.IsolatedAsyncioTestCase):
             await c.handle('reconnect',[])
             self.assertTrue(c.ready)
             self.assertEqual(c.mode,'usb')
-            self.assertEqual(c.saved['token'],'saved')
+            self.assertNotIn('token', c.saved)
+            self.assertEqual(c.saved['ip'], '192.168.1.2')
             self.assertEqual(c.address,'BLE:OLD')
             for uart in (True,False):
                 c.receive(bytes([1,21,int(uart)])+bytes(17))

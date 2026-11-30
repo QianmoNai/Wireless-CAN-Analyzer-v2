@@ -37,4 +37,3 @@ static inline void wire_put_u32(uint8_t *p, uint32_t value) {
 bool ble_bridge_uart_publish(const bridge_packet_t *packet);
 
 // Physical keys only: open (1) or clear bonds (3), without publishing the secret.
-bool ble_bridge_pairing_local(unsigned op);

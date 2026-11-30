@@ -8,6 +8,9 @@ with sync_playwright() as p:
  context.route('https://**/*',lambda r:r.fulfill(path=str(ASSETS/r.request.url.rsplit('/',1)[-1])))
  context.add_init_script('''window.calls=[];window.CanAndroid={networkState(){},connectionMode(mode){calls.push(['mode',mode]);onNative('networkMode',{mode,paired:true,ip:'192.168.1.10'})},wifiConfigure(op,ssid,password){calls.push([op,ssid,password]);onNative('wifiResult',{busy:true,message:'正在安全配网'})},connectLan(ip){calls.push(['lan',ip])},scan(){}};''')
  page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.goto('https://app.local/index.html')
+ page.evaluate("setAppAccent('#AF52DE');JSON.stringify({accent:getComputedStyle(document.documentElement).getPropertyValue('--ios-blue').trim(),saved:localStorage.getItem('canScopeAccentV1'),button:document.querySelector('#accentControl button[data-accent-option=\\\"#AF52DE\\\"]').getAttribute('aria-pressed')})")
+ assert page.evaluate("JSON.stringify({accent:getComputedStyle(document.documentElement).getPropertyValue('--ios-blue').trim(),saved:localStorage.getItem('canScopeAccentV1'),button:document.querySelector('#accentControl button[data-accent-option=\\\"#AF52DE\\\"]').getAttribute('aria-pressed')})") == '{"accent":"#AF52DE","saved":"#AF52DE","button":"true"}'
+ assert page.evaluate("setAppAccent('bad');getAppAccent()") == '#65E6CB'
  page.evaluate("showTab('settings')")
  assert page.locator('#wifiScan').is_disabled()
  page.evaluate("onNative('state',{value:'ready',name:'ESP32-CAN'});onNative('networkMode',{mode:'ble',paired:false})")

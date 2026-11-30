@@ -126,7 +126,8 @@ function resetWatchedFeedback(){homeQuiet=false;summaryAt=0;for(const m of watch
 populateWatchProfiles('c620');
 (function(){try{const saved=ConfigIO.readField('watchedMotors');if(Array.isArray(saved))for(const raw of saved.slice(0,32)){try{const c=validateWatch(raw);if(!watchedMotors.some(m=>watchConflict(c,m.config)))watchedMotors.push({config:c,feedback:null,time:0,mode:null})}catch(e){}}}catch(e){}renderWatchedMotors()})();
 // Batch DOM work independently of bus packet rate; stale status updates even without packets.
-setInterval(()=>{if(watchedDirty||!$('view-motor').hidden)refreshWatchedMotors()},250);
+const viewMotorEl=$('view-motor');
+setInterval(()=>{if(watchedDirty||(viewMotorEl&&!viewMotorEl.hidden))refreshWatchedMotors()},250);
 
 // Native Activity combines these independent channel snapshots into the home page.
 function usesPortFeedback(){return !!window.dualMotorBus||watchedMotors.some(m=>m.config.canPort===2)}
@@ -157,7 +158,7 @@ window.dashboardEdit=function(key){const m=watchedMotors.find(m=>JSON.stringify(
 window.dashboardOpen=function(key){const m=watchedMotors.find(m=>JSON.stringify(m.config)===key);if(m){openMotorDetail(m)}else{$('rosterPanel').scrollIntoView();watchMessage('该电机配置已更新，请从列表重新选择')}};
 let dashboardTimer=0,dashboardPublishedAt=0;
 function scheduleDashboard(){if(!dashboardTimer)dashboardTimer=setTimeout(publishDashboard,75)}
-function publishDashboard(){clearTimeout(dashboardTimer);dashboardTimer=0;dashboardPublishedAt=Date.now();if(window.CanAndroid&&typeof CanAndroid.dashboard==='function')CanAndroid.dashboard(JSON.stringify(dashboardSnapshot()))}
+function publishDashboard(){clearTimeout(dashboardTimer);dashboardTimer=0;dashboardPublishedAt=Date.now();if(window.CanAndroid&&typeof CanAndroid.dashboard==='function')CanAndroid.dashboard(watchedMotors.length?JSON.stringify(dashboardSnapshot()):'[]')}
 setInterval(()=>{if(!dashboardTimer&&Date.now()-dashboardPublishedAt>=950)publishDashboard()},1000);publishDashboard();
 
 // Activation is session-only: never exported, persisted or resumed after reconnect.

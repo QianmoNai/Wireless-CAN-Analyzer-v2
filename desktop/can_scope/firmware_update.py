@@ -7,12 +7,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from .protocol import PORT
-from .transports import LanTransport
+from .transports import LanTransport, expect_lan_ready
 
 SLOT_SIZE = 0x1f0000
 PREFIX_SIZE = 288
 # Stay below the C5 TLS receive record limit (8192 bytes).
 CHUNK_SIZE = 4096
+OTA_REJECTED = '设备拒绝镜像或写入失败，请检查分区和固件文件'
 
 
 def read_image(path):
@@ -33,8 +34,8 @@ def read_image(path):
 async def session(saved):
     transport = LanTransport(None, None)
     try:
-        reader = await transport.open_authenticated(saved['ip'], saved['fp'], saved['token'],
-                                                    PORT, saved['id'], b'OTA1')
+        reader = await transport.open_authenticated(saved['ip'], None, None,
+                                                    PORT, saved.get('id'), b'OTA1')
         try:
             if await asyncio.wait_for(reader.readexactly(4), 5) != b'OTA1':
                 raise ValueError('设备未接受 OTA 握手')
@@ -48,7 +49,7 @@ async def session(saved):
 
 async def expect(reader, code):
     if await asyncio.wait_for(reader.readexactly(4), 15) != code:
-        raise ValueError('设备拒绝镜像或写入失败，请检查分区和固件文件')
+        raise ValueError(OTA_REJECTED)
 
 
 async def install(saved, image, progress):
@@ -58,7 +59,7 @@ async def install(saved, image, progress):
             return '设备已在运行所选固件'
         writer.write(struct.pack('<I', len(image)) + hashlib.sha256(image).digest() + image[:PREFIX_SIZE])
         await asyncio.wait_for(writer.drain(), 10)
-        await expect(reader, b'SEND')
+        await expect_lan_ready(reader, b'SEND', 15, OTA_REJECTED)
         for start in range(PREFIX_SIZE, len(image), CHUNK_SIZE):
             chunk = image[start:start + CHUNK_SIZE]
             writer.write(chunk)

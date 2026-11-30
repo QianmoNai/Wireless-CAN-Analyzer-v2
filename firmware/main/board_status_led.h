@@ -21,6 +21,8 @@ void board_status_led_activity(unsigned channel);
 // Coalesced error alert; worker rate-limits the passive buzzer.
 void board_status_led_alert(void);
 void board_status_led_pairing(bool active);
+// Flash the WS2812 while the current BLE pairing waits for local approval.
+void board_status_led_pairing_confirmation(bool pending);
 void board_status_led_group(unsigned group, bool preview);
 void board_status_led_group_link(bool enabled, bool connected);
 void board_status_led_network(unsigned state);
@@ -34,6 +36,7 @@ void board_status_led_beep(void);
 static inline void board_status_led_activity(unsigned channel) {(void)channel;}
 static inline void board_status_led_alert(void) {}
 static inline void board_status_led_pairing(bool active) {(void)active;}
+static inline void board_status_led_pairing_confirmation(bool pending) {(void)pending;}
 static inline void board_status_led_group(unsigned group, bool preview) {(void)group;(void)preview;}
 static inline void board_status_led_group_link(bool enabled, bool connected) {(void)enabled;(void)connected;}
 static inline void board_status_led_network(unsigned state) {(void)state;}

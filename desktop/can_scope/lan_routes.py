@@ -1,7 +1,6 @@
 """Linux multi-interface LAN routing without changing the system route table.
 
-Discovery is a routing hint only. TLS still checks the saved certificate pin
-before sending authentication, independently of any UDP reply.
+Discovery selects the interface serving the requested device identity.
 """
 import asyncio
 import socket

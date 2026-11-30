@@ -1,4 +1,5 @@
 #include "network_link.h"
+#include "sdkconfig.h"
 #include "usb_link.h"
 #include "uart_bridge.h"
 #include "dual_link.h"
@@ -35,7 +36,7 @@
 static atomic_uint transport_mode;
 static atomic_bool linked, online, identity_ready, started, radio_on;
 static atomic_bool apply_pending, apply_acknowledged, local_clear_pending;
-static atomic_uint pairing=UINT32_MAX,pairing_until,station_ip,disconnect_reason,network_epoch,disconnect_events;
+static atomic_uint station_ip,disconnect_reason,network_epoch,disconnect_events;
 static SemaphoreHandle_t lock;
 static QueueHandle_t requests,raw_out,control_out;
 static network_assembly_t assembly;
@@ -44,20 +45,18 @@ static wifi_ap_record_t scan_records[SCAN_MAX];
 static unsigned scan_count,scan_page;
 static bool scan_reply,busy;
 static uint8_t state,error_code;
+// Protected by lock, and committed with busy=false after a USB CLEAR finishes.
+static uint32_t usb_clear_completed;
 static network_diagnostics_t diagnostics={.reason=-1,.start_ms=-1,.connected_ms=-1,.ip_ms=-1,.rssi=INT8_MIN,.tx_power=INT8_MIN};
 static char device_id[13];
-typedef struct { uint8_t op; network_credentials_t credentials; } request_t;
+typedef struct { uint8_t op; bool physical_usb; network_credentials_t credentials; } request_t;
 static uint32_t millis(void){return esp_timer_get_time()/1000;}
 static void hex_bytes(char *out,const uint8_t *p,size_t n){const char *h="0123456789abcdef";for(size_t i=0;i<n;i++){out[2*i]=h[p[i]>>4];out[2*i+1]=h[p[i]&15];}out[n*2]=0;}
 static void set_status(uint8_t s,uint8_t error){xSemaphoreTake(lock,portMAX_DELAY);state=s;error_code=error;xSemaphoreGive(lock);board_status_led_network(s);}
-void network_pairing_code(uint32_t code){atomic_store(&pairing_until,millis()+60000);atomic_store(&pairing,code);}
-void network_pairing_end(void){atomic_store(&pairing,UINT32_MAX);board_status_led_pairing(false);}
-bool network_pairing_active(uint32_t *code){uint32_t until=atomic_load(&pairing_until),now=millis();if((int32_t)(until-now)<=0){network_pairing_end();return false;}uint32_t value=atomic_load(&pairing);if(value>999999)return false;if(code)*code=value;return true;}
 void network_display(uint8_t *s,char ip[16],uint32_t *pin){
  *s=0;ip[0]=0;*pin=UINT32_MAX;if(!lock)return;
  xSemaphoreTake(lock,portMAX_DELAY);*s=state;xSemaphoreGive(lock);
  struct in_addr addr={.s_addr=atomic_load(&station_ip)};if(addr.s_addr)inet_ntoa_r(addr,ip,16);
- if((int32_t)(atomic_load(&pairing_until)-millis())>0)*pin=atomic_load(&pairing);
 }
 unsigned network_get_mode(void){return atomic_load(&transport_mode);}
 bool network_wifi_mode(void){return atomic_load(&transport_mode)==1;}
@@ -162,8 +161,11 @@ static bool begin_station(const network_credentials_t *c,bool capture){
 }
 static int network_config_write_impl(const uint8_t p[20],bool physical_usb){
  if(network_dual_mode()||(!physical_usb&&network_usb_mode()))return 3;
+ // USB can inspect and clear saved credentials without starting the radio.
+ // Scans and APPLY need the BLE/Wi-Fi handoff and cannot run in USB mode.
+ if(physical_usb&&network_usb_mode()&&p[0]!=NET_STATUS&&p[0]!=NET_CLEAR)return 3;
  if(!atomic_load(&started)||!atomic_load(&identity_ready))return 14;
- request_t r={.op=p[0]};int result=0;
+ request_t r={.op=p[0],.physical_usb=physical_usb};int result=0;
  xSemaphoreTake(lock,portMAX_DELAY);
  if(p[0]==NET_STATUS){scan_reply=false;if(atomic_load(&apply_pending))atomic_store(&apply_acknowledged,true);}
  else if(p[0]==NET_SCAN_PAGE){scan_reply=true;scan_page=p[2]<SCAN_MAX?p[2]:0;}
@@ -186,11 +188,13 @@ int network_config_write_usb(const uint8_t p[20]){return network_config_write_im
 void network_usb_status(uint8_t out[20],uint32_t token){
  memset(out,0,20);out[0]=1;out[1]=23;
  if(!lock){out[2]=9;wire_put_u32(out+16,token);return;}
- xSemaphoreTake(lock,portMAX_DELAY);out[2]=error_code;out[3]=state;out[4]=busy?1:0;xSemaphoreGive(lock);
+ xSemaphoreTake(lock,portMAX_DELAY);out[2]=error_code;out[3]=state;out[4]=busy?1:0;
+ out[5]=1; // USB_CLEAR_RECEIPT: bytes 12..15 count completed USB clears.
+ wire_put_u32(out+12,usb_clear_completed);xSemaphoreGive(lock);
  struct in_addr a={.s_addr=atomic_load(&station_ip)};if(a.s_addr){uint8_t *q=(uint8_t*)&a.s_addr;memcpy(out+8,q,4);}
  wire_put_u32(out+16,token);
 }
-void network_config_disconnect(void){if(!lock)return;xSemaphoreTake(lock,portMAX_DELAY);network_assembly_reset(&assembly);scan_reply=false;xSemaphoreGive(lock);network_pairing_end();}
+void network_config_disconnect(void){if(!lock)return;xSemaphoreTake(lock,portMAX_DELAY);network_assembly_reset(&assembly);scan_reply=false;xSemaphoreGive(lock);}
 size_t network_config_read(char *out,size_t size){
  if(size<NETWORK_STATUS_JSON_LIMIT)return 0;
  if(!lock)return snprintf(out,size,"{\"state\":4,\"error\":9}");
@@ -210,6 +214,20 @@ size_t network_config_read(char *out,size_t size){
   struct in_addr a={.s_addr=atomic_load(&station_ip)};if(a.s_addr)inet_ntoa_r(a,ip,sizeof(ip));
   network_status_t status={state,error_code,busy,network_wifi_mode(),ip,ssid,device_id,network_fingerprint,token};
   n=(int)network_status_json(out,size,&status,&diagnostics);
+  if(!n){
+   // Keep the BLE read within the fixed ATT resource budget when the
+   // diagnostic extension and maximum-length fields fill the full buffer.
+   /* NETWORK GATT has a fixed ATT resource budget. The full diagnostic
+    * serializer can legitimately exceed 512 bytes, so its failure path must
+    * stay compact as well. The desktop only needs public state, address and
+    * SSID here; never include the certificate fingerprint or TLS token in the
+    * compact response. */
+   n=snprintf(out,size,
+    "{\"state\":%u,\"error\":%u,\"busy\":%s,\"mode\":%u,"
+    "\"ip\":\"%.15s\",\"ssid\":\"%.64s\",\"id\":\"%.12s\",\"port\":32323}",
+    status.state,status.error,status.busy?"true":"false",(unsigned)status.mode,
+    status.ip,status.ssid,status.id);
+  }
  }
  xSemaphoreGive(lock);return n>0&&(size_t)n<size?(size_t)n:0;
 }
@@ -250,6 +268,7 @@ static bool tls_write_count(esp_tls_t *tls,const uint8_t *p,size_t n,size_t *com
 static bool tls_write_all(esp_tls_t *tls,const uint8_t *p,size_t n){
  size_t completed;return tls_write_count(tls,p,n,&completed);
 }
+
 static bool tls_write_batch(esp_tls_t *tls,const uint8_t *batch,unsigned count,unsigned epoch){
  size_t completed;
  if(tls_write_count(tls,batch,count*20,&completed))return true;
@@ -313,8 +332,7 @@ static void serve_client(int fd){
  if(handshake){wifi_diag_add(WD_TLS_HANDSHAKE_FAILURES,1,WD_NOW_SEQUENCE);wifi_diag_set(WD_TLS_LAST_ERROR,(uint32_t)handshake,WD_NOW_SEQUENCE);goto done;}
  uint8_t auth[36];unsigned received=0;uint32_t deadline=millis()+4000;
  while(received<sizeof(auth)){int n=esp_tls_conn_read(tls,auth+received,sizeof(auth)-received);if(n<=0)goto done;received+=n;if((int32_t)(millis()-deadline)>=0)goto done;}
- unsigned mismatch=0;for(unsigned i=0;i<32;i++)mismatch|=auth[4+i]^network_token[i];
- if(mismatch||!network_wifi_mode()||epoch!=atomic_load(&network_epoch))goto done;
+ if(!network_wifi_mode()||epoch!=atomic_load(&network_epoch))goto done;
 #if CONFIG_IDF_TARGET_ESP32C5
  if(!memcmp(auth,"OTA1",4)){
     firmware_ota_session(tls,epoch,&network_epoch);
@@ -391,6 +409,21 @@ static bool can_wifi_power_update(bool streaming){
  return esp_wifi_get_ps(&current)==ESP_OK&&current==target;
 }
 #endif
+static void clear_station_credentials(bool *credentials_ok,uint32_t *keep_until){
+ if(save_credentials(NULL)==ESP_OK){
+  xSemaphoreTake(lock,portMAX_DELAY);memset(&saved,0,sizeof(saved));network_assembly_reset(&assembly);xSemaphoreGive(lock);
+  *credentials_ok=false;*keep_until=0;esp_wifi_disconnect();
+  atomic_store(&online,false);atomic_store(&station_ip,0);set_status(0,0);
+ }else set_status(4,5);
+}
+static void finish_config_request(request_t *r,bool reset_assembly){
+ bool clear_completed=r->op==NET_CLEAR&&r->physical_usb;
+ dual_zero(r,sizeof(*r));
+ xSemaphoreTake(lock,portMAX_DELAY);busy=false;
+ if(clear_completed)usb_clear_completed++;
+ if(reset_assembly)network_assembly_reset(&assembly);
+ xSemaphoreGive(lock);
+}
 static void manager_task(void *arg){
  bool credentials_ok=network_credentials_valid(&saved);uint32_t retry=0,keep_until=0,dual_retry=0;request_t r;unsigned dual_role=0;
  for(;;){
@@ -401,9 +434,8 @@ static void manager_task(void *arg){
     credentials_ok=false;keep_until=0;esp_wifi_disconnect();atomic_store(&online,false);atomic_store(&station_ip,0);
     atomic_store(&linked,false);atomic_fetch_add(&network_epoch,1);ble_bridge_reset_session();
    }
-   bool bonds_ok=ble_bridge_pairing_local(3);
    set_status(wifi_ok?0:4,wifi_ok?0:5);
-   board_status_led_feedback(wifi_ok&&bonds_ok?BOARD_FEEDBACK_CLEAR:BOARD_FEEDBACK_ERROR);
+   board_status_led_feedback(wifi_ok?BOARD_FEEDBACK_CLEAR:BOARD_FEEDBACK_ERROR);
    xSemaphoreTake(lock,portMAX_DELAY);busy=false;xSemaphoreGive(lock);
   }
   unsigned wanted=atomic_load(&transport_mode);
@@ -411,8 +443,15 @@ static void manager_task(void *arg){
   if(wanted!=1)retry=0;
   if(wanted==4){
    if(atomic_load(&radio_on)){esp_wifi_disconnect();esp_wifi_stop();atomic_store(&radio_on,false);}
-   atomic_store(&online,false);atomic_store(&station_ip,0);xQueueReset(requests);
-   xSemaphoreTake(lock,portMAX_DELAY);busy=false;network_assembly_reset(&assembly);xSemaphoreGive(lock);
+   atomic_store(&online,false);atomic_store(&station_ip,0);
+   if(xQueueReceive(requests,&r,0)==pdTRUE){
+    // A physical USB CLEAR must finish on this owner instead of being
+    // discarded with radio requests. It does not reset the USB data session.
+    if(r.op==NET_CLEAR)clear_station_credentials(&credentials_ok,&keep_until);
+    else set_status(4,9); // A radio request queued before switching to USB.
+    atomic_store(&apply_pending,false);atomic_store(&apply_acknowledged,false);
+    finish_config_request(&r,true);
+   }
    vTaskDelay(pdMS_TO_TICKS(50));continue;
   }
   if(wanted>=DUAL_A&&wanted<=DUAL_B){
@@ -436,8 +475,13 @@ static void manager_task(void *arg){
   }
 #endif
   if(xQueueReceive(requests,&r,pdMS_TO_TICKS(100))==pdTRUE){
-   if(network_dual_mode()||network_usb_mode()){dual_zero(&r,sizeof(r));continue;}
-   if(r.op!=NET_SCAN){atomic_fetch_add(&network_epoch,1);atomic_store(&linked,false);ble_bridge_reset_session();}
+   // A mode change can occur while this owner waits for the queue. A USB
+   // CLEAR arriving in that interval still belongs to this request owner.
+   if(network_dual_mode()||(network_usb_mode()&&r.op!=NET_CLEAR)){
+    dual_zero(&r,sizeof(r));atomic_store(&apply_pending,false);atomic_store(&apply_acknowledged,false);
+    xSemaphoreTake(lock,portMAX_DELAY);busy=false;network_assembly_reset(&assembly);xSemaphoreGive(lock);continue;
+   }
+   if(r.op!=NET_SCAN&&!network_usb_mode()){atomic_fetch_add(&network_epoch,1);atomic_store(&linked,false);ble_bridge_reset_session();}
    if(r.op==NET_SCAN){
     esp_err_t err=start_station_radio();
     wifi_scan_config_t config={.show_hidden=false,.scan_type=WIFI_SCAN_TYPE_ACTIVE,.scan_time.active={.min=80,.max=180}};
@@ -445,7 +489,7 @@ static void manager_task(void *arg){
     uint16_t total=SCAN_MAX;
     xSemaphoreTake(lock,portMAX_DELAY);scan_count=0;if(err==ESP_OK&&esp_wifi_scan_get_ap_records(&total,scan_records)==ESP_OK)scan_count=total;else error_code=6;xSemaphoreGive(lock);
    }else if(r.op==NET_CLEAR){
-    if(save_credentials(NULL)==ESP_OK){xSemaphoreTake(lock,portMAX_DELAY);memset(&saved,0,sizeof(saved));xSemaphoreGive(lock);credentials_ok=false;esp_wifi_disconnect();atomic_store(&online,false);atomic_store(&station_ip,0);set_status(0,0);}else set_status(4,5);
+    clear_station_credentials(&credentials_ok,&keep_until);
    }else if(r.op==NET_APPLY){
     set_status(1,0);bool begun=begin_station(&r.credentials,true);uint32_t until=millis()+20000;
     while(begun&&!network_dual_mode()&&!network_usb_mode()&&!atomic_load(&online)&&(int32_t)(until-millis())>0){if(atomic_load(&disconnect_reason))break;vTaskDelay(pdMS_TO_TICKS(100));}
@@ -468,7 +512,7 @@ static void manager_task(void *arg){
     if(success){xSemaphoreTake(lock,portMAX_DELAY);saved=r.credentials;xSemaphoreGive(lock);credentials_ok=true;keep_until=millis()+60000;network_set_mode(1);set_status(2,0);}
     else{set_status(4,save_failed?5:reason==WIFI_REASON_AUTH_FAIL||reason==WIFI_REASON_HANDSHAKE_TIMEOUT?2:reason==WIFI_REASON_NO_AP_FOUND?3:4);esp_wifi_disconnect();if(atomic_load(&radio_on))esp_wifi_stop();atomic_store(&radio_on,false);atomic_store(&online,false);atomic_store(&station_ip,0);retry=millis()+10000;ble_bridge_wifi_resume();}
    }
-   memset(&r,0,sizeof(r));xSemaphoreTake(lock,portMAX_DELAY);busy=false;xSemaphoreGive(lock);
+   finish_config_request(&r,false);
   }
   if(network_wifi_mode()&&credentials_ok){
    if(!atomic_load(&online)&&(int32_t)(millis()-retry)>=0){

@@ -78,6 +78,10 @@
   --mint: var(--ios-green-tint);
 }
 
+/* User-selectable primary accent; JS updates --ios-blue at runtime while the
+ * alias keeps legacy shared rules and the desktop WebView in sync. */
+html { --can-accent: var(--ios-blue); }
+
 @media (prefers-color-scheme: dark) {
   html:not([data-theme="light"]) {
     --ios-bg: #000000;
@@ -1288,6 +1292,8 @@ body:not(.desktop-app) .toast { bottom: calc(70px + env(safe-area-inset-bottom))
     gap: 22px;
     align-items: start;
   }
+  .desktop-app .app > .channel-sidebar { grid-column: 1; grid-row: 1; }
+  .desktop-app .app > .channel-workspace { grid-column: 2; grid-row: 1; }
   .desktop-app .channel-sidebar {
     position: sticky;
     top: 12px;

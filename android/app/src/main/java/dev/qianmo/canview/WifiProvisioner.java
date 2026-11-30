@@ -11,7 +11,7 @@ final class WifiProvisioner {
  private final Handler handler;private final Listener listener;
  private final ArrayDeque<byte[]> commands=new ArrayDeque<>();
  private final JSONArray networks=new JSONArray();
- private final int operation;private boolean active=true,waitingRead,bondRequested;private long deadline;private int page;
+ private final int operation;private boolean active=true,waitingRead;private long deadline;private int page;
  WifiProvisioner(BluetoothGatt g,BluetoothGattCharacteristic c,Handler h,Listener l,int op,String ssid,String password){
   if(op!=1&&op!=2&&op!=5&&op!=6)throw new IllegalArgumentException("未知配网操作");
   gatt=g;characteristic=c;handler=h;listener=l;operation=op;
@@ -23,16 +23,13 @@ final class WifiProvisioner {
  }
  boolean active(){return active;}
  private static byte[] packet(int op){byte[] p=new byte[20];p[0]=(byte)op;return p;}
- void start(){deadline=SystemClock.elapsedRealtime()+65000;handler.post(watchdog);awaitBond();}
- private final Runnable watchdog=new Runnable(){public void run(){if(!active)return;if(SystemClock.elapsedRealtime()>deadline){finish("操作超时，请确认手机配对及设备连接状态");return;}handler.postDelayed(this,500);}};
- private void awaitBond(){
-  if(!active)return;try{BluetoothDevice d=gatt.getDevice();int state=d.getBondState();if(state==BluetoothDevice.BOND_BONDED){deadline=SystemClock.elapsedRealtime()+35000;writeNext();return;}if(state==BluetoothDevice.BOND_NONE){if(bondRequested){finish("配对已取消，请重试并输入主机显示的临时配对码；首次配对需先用 USB 直连开启窗口");return;}bondRequested=true;if(!d.createBond()){finish("无法发起配对，请在手机设置检查蓝牙");return;}}handler.postDelayed(this::awaitBond,500);}catch(SecurityException e){finish("缺少蓝牙连接权限");}
- }
+ void start(){deadline=SystemClock.elapsedRealtime()+35000;handler.post(watchdog);writeNext();}
+ private final Runnable watchdog=new Runnable(){public void run(){if(!active)return;if(SystemClock.elapsedRealtime()>deadline){finish("操作超时，请确认设备连接状态");return;}handler.postDelayed(this,500);}};
  private void writeNext(){if(!active)return;byte[] p=commands.peek();if(p==null){read();return;}try{boolean ok;if(Build.VERSION.SDK_INT>=33)ok=gatt.writeCharacteristic(characteristic,p,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)==BluetoothStatusCodes.SUCCESS;else{characteristic.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);characteristic.setValue(p);ok=gatt.writeCharacteristic(characteristic);}if(!ok)finish("蓝牙繁忙，请重试 Wi-Fi 配置");}catch(Exception e){finish("无法发送 Wi-Fi 配置");}}
- void written(int status){if(!active)return;if(status!=0){finish("设备拒绝配网请求（"+status+"），请确认已完成安全配对");return;}byte[] p=commands.poll();if(p!=null)Arrays.fill(p,(byte)0);writeNext();}
+ void written(int status){if(!active)return;if(status!=0){finish("设备拒绝配网请求（"+status+"），请检查连接并确认已更新固件");return;}byte[] p=commands.poll();if(p!=null)Arrays.fill(p,(byte)0);writeNext();}
  private void read(){try{waitingRead=true;if(!gatt.readCharacteristic(characteristic))finish("读取网络状态失败，请重试");}catch(Exception e){finish("读取网络状态失败");}}
  void readResult(int status,byte[] value){
-  if(!active||!waitingRead)return;waitingRead=false;if(status!=0){finish("配网需要安全配对，请在手机输入六位主机显示的临时配对码；首次配对需先用 USB 直连开启窗口");return;}
+  if(!active||!waitingRead)return;waitingRead=false;if(status!=0){finish("读取网络状态失败（"+status+"），请检查连接并确认已更新固件");return;}
   try{JSONObject data=new JSONObject(new String(value,StandardCharsets.UTF_8));
    if(data.has("scan")){JSONArray rows=data.getJSONArray("scan");for(int i=0;i<rows.length();i++)networks.put(rows.get(i));page+=rows.length();if(page<data.optInt("total")&&rows.length()>0){byte[] p=packet(7);p[2]=(byte)page;commands.add(p);writeNext();}else{listener.networks(networks);finish("扫描完成，请选择 Wi-Fi");}return;}
    listener.status(data);

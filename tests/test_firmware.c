@@ -1,4 +1,4 @@
-// Runs the actual CAN owner loop with simulated BLE, RTOS queues and CAN completions.
+// Runs the actual CAN owner and RX loops with simulated BLE, RTOS queues and CAN completions.
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -56,11 +56,20 @@ static uint32_t simulated_dual_drops,simulated_bridge_drops;
 void dual_link_can_tx_failed(void) {simulated_dual_drops++;}
 uint32_t dual_link_dropped(void) {return simulated_dual_drops;}
 struct queue {size_t size;unsigned count,limit;uint8_t data[4096];};
+static bool rx_task_test_active,rx_task_test_pressure,rx_task_test_fd;
+static QueueHandle_t rx_task_test_queue;
+static int64_t rx_task_test_clock_us,rx_task_test_segment_us;
+static unsigned rx_task_test_next_frame,rx_task_test_seen_frames,rx_task_test_fragment;
+static unsigned rx_task_test_receives,rx_task_test_blocks,rx_task_test_yields;
+static unsigned rx_task_test_lower_progress[3];
+static BaseType_t rx_task_test_receive(QueueHandle_t q,void *p,unsigned wait);
+static void rx_task_test_delay(unsigned ticks);
+static void rx_task_test_publish(const bridge_packet_t *packet);
 static struct queue *allocated[8];static unsigned allocated_count;
 QueueHandle_t xQueueCreate(unsigned n,size_t size){struct queue*q=calloc(1,sizeof(*q));q->size=size;q->limit=n;assert(n*size<=sizeof(q->data));allocated[allocated_count++]=q;return q;}
 BaseType_t xQueueSend(QueueHandle_t q,const void*p,unsigned wait){if(q->count==q->limit)return 0;memcpy(q->data+q->count++*q->size,p,q->size);return 1;}
 BaseType_t xQueueSendFromISR(QueueHandle_t q,const void*p,BaseType_t*w){return xQueueSend(q,p,0);}
-BaseType_t xQueueReceive(QueueHandle_t q,void*p,unsigned wait){if(!q->count)return 0;memcpy(p,q->data,q->size);memmove(q->data,q->data+q->size,--q->count*q->size);return 1;}
+BaseType_t xQueueReceive(QueueHandle_t q,void*p,unsigned wait){if(rx_task_test_active&&q==rx_task_test_queue)return rx_task_test_receive(q,p,wait);if(!q->count)return 0;memcpy(p,q->data,q->size);memmove(q->data,q->data+q->size,--q->count*q->size);return 1;}
 void xQueueReset(QueueHandle_t q){q->count=0;}
 BaseType_t xTaskCreate(void(*f)(void*),const char*n,unsigned s,void*a,unsigned p,void*h){return 1;}
 static int last_poll_reason,last_poll_detail;
@@ -82,9 +91,10 @@ static bridge_packet_t query_acks[16];
 static unsigned query_ack_count;
 static void enqueue_query(unsigned type,unsigned id,unsigned hz,unsigned token){bridge_packet_t p={.bytes={1,type}};wire_put_u32(p.bytes+4,id);wire_put_u32(p.bytes+8,hz);wire_put_u32(p.bytes+16,token);assert(xQueueSend(allocated[3],&p,0));}
 static jmp_buf done;
-int64_t esp_timer_get_time(void){return (int64_t)now_ms*1000;}
+int64_t esp_timer_get_time(void){return rx_task_test_active?rx_task_test_clock_us:(int64_t)now_ms*1000;}
 const char *esp_err_to_name(int e){return "simulation";}
 void vTaskDelay(unsigned ms){
+ if(rx_task_test_active){rx_task_test_delay(ms);return;}
  assert(owner_priority>5);
  now_ms+=ms;
  if(inflight){assert(inflight->header.id==snapshot_id);assert(inflight->buffer_len==snapshot_len);assert(!memcmp(inflight->buffer,snapshot,snapshot_len));if(!(scenario==16&&now_ms<400)){bool failed=((scenario==4||scenario==9)&&tx_num==2)||scenario==10||scenario==11||(scenario==12&&tx_num<4);
@@ -177,6 +187,7 @@ void ble_bridge_init(QueueHandle_t q,QueueHandle_t queries){
 static unsigned rate_events,identity_events;
 static bridge_packet_t last_published;
 void ble_bridge_publish(const bridge_packet_t*p){
+ if(rx_task_test_active){rx_task_test_publish(p);return;}
  last_published=*p;
  if(p->bytes[1]==28){identity_events++;
   assert(p->bytes[2]==2 && p->bytes[8]==2 && p->bytes[11]==1);
@@ -214,7 +225,163 @@ void ble_bridge_set_motor_busy(bool value){busy=value;}
 #define ESP_LOGI(tag,format,...) test_log(format)
 static void test_log(const char *format){if(!strncmp(format,"TX ",3))tx_uart_logs++;}
 #include "../firmware/main/can_demo.c"
+
+static unsigned rx_task_test_current_frame,rx_task_test_last_frame;
+
+static void rx_task_test_enqueue(void)
+{
+    unsigned frame=rx_task_test_next_frame++;
+    rx_message_t message={.timestamp=1234+frame,.channel=1+frame%CAN_NODE_COUNT,
+        .header={.id=0x500+frame,.dlc=rx_task_test_fd?15:8,.fdf=rx_task_test_fd}};
+    for(unsigned i=0;i<sizeof(message.data);i++)message.data[i]=(uint8_t)(frame*13+i);
+    assert(xQueueSend(rx_task_test_queue,&message,0)==pdTRUE);
+}
+
+static BaseType_t rx_task_test_receive(QueueHandle_t q,void *p,unsigned wait)
+{
+    // A missing fairness delay must fail the test instead of hanging forever.
+    assert(++rx_task_test_receives<=200);
+    if(!q->count){
+        if(!wait)return pdFALSE;
+        assert(wait==portMAX_DELAY);
+        rx_task_test_blocks++;
+        if(!rx_task_test_pressure&&rx_task_test_seen_frames==25)longjmp(done,1);
+        rx_task_test_clock_us+=500000;
+        rx_task_test_segment_us=0;
+        for(unsigned i=0;i<3;i++)rx_task_test_lower_progress[i]++;
+        rx_task_test_enqueue();
+    }
+    rx_task_test_clock_us+=1000;
+    rx_task_test_segment_us+=1000;
+    memcpy(p,q->data,q->size);
+    memmove(q->data,q->data+q->size,--q->count*q->size);
+    rx_message_t *message=p;
+    rx_task_test_current_frame=message->header.id-0x500;
+    // Keep the queue nonempty through the real task's processing and delay.
+    if(rx_task_test_pressure)rx_task_test_enqueue();
+    return pdTRUE;
+}
+
+static void rx_task_test_publish(const bridge_packet_t *packet)
+{
+    const uint8_t *p=packet->bytes;
+    unsigned frame=rx_task_test_current_frame,channel=1+frame%CAN_NODE_COUNT;
+    assert(!simulated_uart);
+    assert(p[0]==1&&p[1]==(rx_task_test_fd?0x1d:1));
+    assert(wire_u32(p+4)==0x500+frame&&wire_u32(p+16)==1234+frame);
+    assert(p[2]==((rx_task_test_fd?4:0)|((channel-1)<<5)));
+    assert(p[3]==(rx_task_test_fd?15:8));
+    if(!rx_task_test_fragment&&rx_task_test_seen_frames)
+        assert(frame==rx_task_test_last_frame+1);
+    unsigned start=0,length=8,offset=8;
+    if(rx_task_test_fd){
+        assert(p[8]==rx_task_test_fragment&&p[9]==16&&p[10]==64&&p[11]==channel);
+        start=4*rx_task_test_fragment;length=4;offset=12;
+    }
+    for(unsigned i=0;i<length;i++)assert(p[offset+i]==(uint8_t)(frame*13+start+i));
+    rx_task_test_clock_us+=1000;
+    rx_task_test_segment_us+=1000;
+    if(++rx_task_test_fragment==(rx_task_test_fd?16:1)){
+        rx_task_test_fragment=0;
+        rx_task_test_last_frame=frame;
+        rx_task_test_seen_frames++;
+    }
+}
+
+static void rx_task_test_delay(unsigned ticks)
+{
+    assert(rx_task_test_pressure&&ticks==1&&rx_task_test_queue->count==1);
+    assert(rx_task_test_fragment==0); // A yield cannot split an FD frame.
+    assert(rx_task_test_segment_us<=(rx_task_test_fd?28000:12000));
+    rx_task_test_yields++;
+    for(unsigned i=0;i<3;i++)rx_task_test_lower_progress[i]++;
+    if(rx_task_test_yields==1){
+        // The UART skip path is also budgeted before restoring CAN reception.
+        assert(simulated_uart&&rx_task_test_seen_frames==0);
+        simulated_uart=false;
+    }
+    rx_task_test_clock_us+=10000;
+    rx_task_test_segment_us=0;
+    if(rx_task_test_yields==4)longjmp(done,1);
+}
+
+static void test_rx_task_fairness(void)
+{
+    // Run the actual infinite RX task, with RTOS queue/scheduler hooks only.
+    // Two sustained-pressure cases cover classic frames and 64-byte FD frames.
+    for(unsigned test=0;test<3;test++){
+        rx_task_test_active=true;
+        rx_task_test_pressure=test<2;rx_task_test_fd=test==1;
+        simulated_uart=rx_task_test_pressure;
+        rx_task_test_next_frame=rx_task_test_seen_frames=rx_task_test_fragment=0;
+        rx_task_test_receives=rx_task_test_blocks=rx_task_test_yields=0;
+        rx_task_test_clock_us=rx_task_test_segment_us=0;
+        memset(rx_task_test_lower_progress,0,sizeof(rx_task_test_lower_progress));
+        rx_queue=rx_task_test_queue=xQueueCreate(1,sizeof(rx_message_t));
+        atomic_store(&rx_dropped,17);
+        if(setjmp(done)==0)rx_task(NULL);
+        assert(atomic_load(&rx_dropped)==17&&rx_task_test_fragment==0);
+        if(rx_task_test_pressure){
+            assert(rx_task_test_yields==4&&rx_task_test_seen_frames>0);
+            assert(rx_task_test_blocks==1);
+            for(unsigned i=0;i<3;i++)assert(rx_task_test_lower_progress[i]==5);
+        }else{
+            // Separate light-load bursts never accumulate a forced delay.
+            assert(rx_task_test_yields==0&&rx_task_test_seen_frames==25);
+            assert(rx_task_test_blocks==26);
+        }
+        rx_task_test_active=false;simulated_uart=false;
+        for(unsigned i=0;i<allocated_count;i++)free(allocated[i]);allocated_count=0;
+    }
+    puts("PASS: real RX task yields one tick under continuous classic/FD pressure across UART-to-CAN, preserves frame/fragment order and drop counters, and resets its budget after blocking for light traffic.");
+}
+
+static void test_fd_assembly(void)
+{
+    bridge_packet_t first = {.bytes={1,0x1e,0x2c,8,0x23,1,0,0,0,2,8,2,1,2,3,4,19}};
+    bridge_packet_t last = first;
+    last.bytes[8] = 1;
+    memcpy(last.bytes+12, (uint8_t[]){5,6,7,8}, 4);
+    assert(!fd_accept_fragment(&first));
+    const unsigned header_fields[] = {2,3,4,9,10,11,16};
+    for (unsigned i=0; i<sizeof(header_fields)/sizeof(header_fields[0]); i++) {
+        bridge_packet_t other = last;
+        other.bytes[header_fields[i]] ^= 1;
+        assert(!fd_accept_fragment(&other));
+    }
+    assert(fd_accept_fragment(&last));
+    assert(!memcmp(fd_data,(uint8_t[]){1,2,3,4,5,6,7,8},8));
+    assert(!fd_accept_fragment(&last));
+
+    assert(!fd_accept_fragment(&first));
+    bridge_packet_t next = first;
+    next.bytes[16]++;
+    assert(!fd_accept_fragment(&next));
+    assert(!fd_accept_fragment(&last));
+    last.bytes[16]++;
+    assert(fd_accept_fragment(&last));
+    first.bytes[3] = 9; first.bytes[9] = 3; first.bytes[10] = 12;
+    assert(!fd_accept_fragment(&first));
+    last = first;
+    last.bytes[8] = 2;
+    assert(!fd_accept_fragment(&last));
+    first.bytes[9] = 1;
+    assert(!fd_accept_fragment(&first));
+    assert(!fd_accept_fragment(&last));
+    for (unsigned dlc=0; dlc<=15; dlc++) {
+        unsigned length=can_fd_len(dlc), parts=length ? (length+3)/4 : 1;
+        first.bytes[3]=dlc; first.bytes[9]=parts; first.bytes[10]=length;
+        for (unsigned index=0; index<parts; index++) {
+            first.bytes[8]=index;
+            assert(fd_accept_fragment(&first)==(index+1==parts));
+        }
+    }
+    puts("FD assembly: complete once, request isolation, missing fragments and all DLCs PASS");
+}
+
 int main(void){
+ test_rx_task_fairness();
+ test_fd_assembly();
  uint32_t drop_counters[3];simulated_bridge_drops=17;atomic_store(&rx_dropped,23);simulated_dual_drops=29;
  can_monitor_drop_counters(drop_counters);
  assert(drop_counters[0]==17&&drop_counters[1]==23&&drop_counters[2]==29);

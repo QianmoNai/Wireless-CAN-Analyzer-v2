@@ -5,7 +5,7 @@
 #include "../firmware/main/board_keys.c"
 static jmp_buf done;
 static uint32_t now;
-static unsigned actions[8],action_count,pairs,clears,feedback_count,last_feedback;
+static unsigned actions[8],action_count,clears,feedback_count,last_feedback;
 static unsigned mode_beeps;
 static int dual_buttons[8],dual_button_count;
 static bool dual_mode;
@@ -17,11 +17,22 @@ int gpio_get_level(int pin){
  assert(pin==0||pin==1);
  bool down=pin==0?((now>=100&&now<300)||(now>=400&&now<2600)):
                        ((now>=3000&&now<3200)||(now>=3500&&now<8800));
- // Two separate short presses and a staggered-release short chord in A mode.
- dual_mode=now>=11000;
+ bool boot_hold=now<50;
+ bool mute_hold=now>=9100&&now<10600;
+ bool short_chord=now>=10700&&now<(pin==0?10860:10920);
+ // Dual mode still uses individual short presses to select and save a group.
+ dual_mode=now>=11000&&now<12500;
  bool short_dual=pin==0 ? (now>=11100 && now<11300) : (now>=11400 && now<11600);
- bool chord=now>=11900 && now<(pin==0?12050:12150);
- return !(down || (now>=9100 && now<10600) || short_dual || chord);
+ bool ignored_chord=now>=11900&&now<(pin==0?12050:12150);
+ bool bounced_overlap=pin==0?(now>=12300&&now<12400):(now>=12350&&now<12360);
+ bool second_short_chord=now>=12500&&now<(pin==0?12650:12750);
+ bool third_short_chord=now>=12800&&now<(pin==0?12950:13050);
+ // The first key reaches its long threshold before the shared hold does.
+ bool staggered_long=pin==0?(now>=13100&&now<14300):(now>=13900&&now<14150);
+ // K1 releases exactly 1000 ms after its debounced press, without KEY_LONG.
+ bool boundary_release=pin==0?(now>=14600&&now<15630):(now>=15300&&now<15720);
+ return !(down||boot_hold||mute_hold||short_chord||short_dual||ignored_chord||
+          bounced_overlap||second_short_chord||third_short_chord||staggered_long||boundary_release);
 }
 esp_err_t gpio_config(const gpio_config_t *cfg){
  assert(cfg->pin_bit_mask==3&&cfg->mode==GPIO_MODE_INPUT&&cfg->pull_up_en==GPIO_PULLUP_ENABLE);
@@ -30,9 +41,8 @@ esp_err_t gpio_config(const gpio_config_t *cfg){
 int xTaskCreate(void(*fn)(void*),const char*n,unsigned stack,void*a,unsigned priority,void*h){
  (void)n;(void)a;(void)h;assert(stack==3072&&priority==1);task_fn=fn;return pdPASS;
 }
-void vTaskDelay(unsigned delay){assert(delay==10);now+=delay;if(now>=12500)longjmp(done,1);}
+void vTaskDelay(unsigned delay){assert(delay==10);now+=delay;if(now>=16000)longjmp(done,1);}
 bool device_settings_local(unsigned action){actions[action_count++]=action;return save_ok;}
-bool ble_bridge_pairing_local(unsigned op){assert(op==1);assert(actions[action_count-1]==DEVICE_LOCAL_BLE);pairs++;return true;}
 bool network_factory_clear_local(void){clears++;return clear_ok;}
 bool network_dual_mode(void){return dual_mode;}
 unsigned network_get_mode(void){return DUAL_A;}
@@ -50,11 +60,10 @@ void board_status_led_beep(void){
 int main(void){
  board_keys_init();assert(task_fn);if(!setjmp(done))task_fn(NULL);
  assert(action_count==3&&actions[0]==DEVICE_LOCAL_CYCLE&&actions[1]==DEVICE_LOCAL_DATA&&actions[2]==DEVICE_LOCAL_MUTE);
- assert(pairs==0&&clears==0&&mode_beeps==2&&feedback_count==1&&last_feedback==BOARD_FEEDBACK_CHANGED);
+ assert(clears==0&&mode_beeps==2&&feedback_count==1&&last_feedback==BOARD_FEEDBACK_CHANGED);
  save_ok=false;dispatch(ACTION_MODE);dispatch(ACTION_DATA);
  assert(mode_beeps==2&&feedback_count==3&&last_feedback==BOARD_FEEDBACK_ERROR);
- dispatch(ACTION_PAIR);assert(pairs==0&&last_feedback==BOARD_FEEDBACK_ERROR);
  clear_ok=false;dispatch(ACTION_CLEAR);assert(last_feedback==BOARD_FEEDBACK_ERROR);
  assert(dual_button_count==2 && dual_buttons[0] && !dual_buttons[1]);
- puts("Key task: normal short presses stay inert, dual K1/K2 short presses select and save groups, long actions and mute PASS");
+ puts("Key task: short chords leave settings unchanged, dual numbering and long actions including mute PASS");
 }

@@ -1,5 +1,10 @@
 #include "ack_delivery.h"
 
+bool bridge_packet_is_fd_tx(const bridge_packet_t *packet)
+{
+    return packet->bytes[1] == 0x1d && (packet->bytes[2] & 0x80) != 0;
+}
+
 bool bridge_packet_is_ack(const bridge_packet_t *packet)
 {
     uint8_t type = packet->bytes[1];

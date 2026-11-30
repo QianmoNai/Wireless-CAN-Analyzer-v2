@@ -4,7 +4,7 @@
 适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。桌面端与 C5 OTA 固件为 2.0.5，Android 为 2.0.4；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
 
 - 设备设置显示芯片、硬件配置、固件版本、协议兼容性、当前 CAN 端口。C5 CAN1=CN6，CAN2=CN5；由固件 `CONFIG_CAN_LOCAL_PORT` 选择，不能在客户端切换，也不提供同时双路。
-- BLE 为低功耗 GATT；Linux 用 Bleak/BlueZ，Windows 用 Bleak/WinRT，不需要经典蓝牙 SPP。配网仍用 LE 安全配对。
+- BLE 为低功耗 GATT；Linux 用 Bleak/BlueZ，Windows 用 Bleak/WinRT，不需要经典蓝牙 SPP。BLE、USB 和 Wi-Fi 默认直接连接，Wi-Fi 保留 TLS 1.2 传输。
 - C5 支持 2.4 / 5 GHz STA；扫描列表显示频段/信道。电脑与设备可在不同频段但必须同一可互访的局域网；ESP-NOW 仍为 2.4 GHz。旧设备只报告已支持的频段，旧扫描行缺信道时不猜测。
 - 缺少身份事件的旧固件仍可使用原功能，身份显示未知。报告超时或断线清除身份，避免沿用另一台设备的端口/芯片信息。
 - 打开「更多 → Wi-Fi 固件升级…」可更新已迁移到双分区的 C5。首次安装及恢复见 [Wi-Fi OTA](../docs/OTA.md)。硬件配置 v2.1（v2mini） 是构建档案，不是电气探测。
@@ -59,7 +59,7 @@ CAN 模式的数据传输与显示优化：首页使用在线/温度摘要，非
 
 </details>
 
-Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.4 固件。Qt 桌面窗口复用 Android 的电机解析、曲线、配置与监控资源，BLE 使用系统 BlueZ / WinRT，局域网使用证书指纹绑定的 TLS 1.2。设备双机 A/B 模式不接受上位机连接。
+Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.17 免认证固件。Qt 桌面窗口复用 Android 的电机解析、曲线、配置与监控资源，BLE 使用系统 BlueZ / WinRT，局域网使用 TLS 1.2。设备双机 A/B 模式不接受上位机连接。
 
 ## 功能
 
@@ -72,7 +72,7 @@ Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.4 固件。Qt 桌
 - CAN 接收/成功发送/失败记录、ID 筛选、总线负载、实际帧率与失败统计。
 - 标准/扩展、数据/远程经典 CAN 与 CAN FD 单次发送，DLC 映射 0–64 字节；FD 的 FDF/BRS/ESI、通道和分片由协议层处理。通过非零 token 匹配实际 CAN 完成事件；提交完成不表示 CAN 成功，超时/断开显示结果未知且不自动重发。
 - 达妙设备端定时反馈查询，ACK 确认后显示启用；续租失败停止续租，固件租约最长 3 秒。查询开启状态不保存、不自动恢复。
-- 蓝牙安全配网、已绑定设备局域网发现、手动 IPv4 连接；修改 CAN 波特率、设备名称。
+- 蓝牙直接配网、局域网设备发现和手动 IPv4 连接。支持修改 CAN 波特率、设备名称。
 - 与 Android 兼容的 JSON 通道配置导入/导出；多个通道的备份导入时选择其中一个到当前标签页。CSV 导出当前保留的帧记录。
 
 此版本使用每通道的设备卡片页，不提供 Android 的跨通道汇总首页。没有新增电机自动使能、周期运动指令或 CAN FD 功能。
@@ -116,9 +116,9 @@ Linux Qt WebEngine 需要桌面图形库、NSS、音频基础库和中文字体�
 USB：在主机“设备设置”选择 USB直连，连接原生 USB 口，电脑端选择 USB直连后扫描并选择串口。外接单片机继续接 TX/RX 引脚。 默认只列出带 USB 信息的端口，并优先显示 ESP32 原生 USB 候选；需要时勾选“显示系统串口 / 缺少 USB 描述的端口”。扫描只读取端口信息，不打开串口，候选仍需连接验证。
 
 1. 在主机“设备设置”选择 BLE 模式；桌面程序选蓝牙，点击连接设备、扫描并连接。每台设备同一时间只连接一个上位机，请先断开手机 App。
-2. 首次 Wi-Fi 使用：在电脑通过蓝牙连接，进入设备设置读取网络状态或配置 Wi-Fi。系统配对弹窗输入 主机显示的临时六位码；Linux 需桌面蓝牙管理器的配对代理运行。
-3. 完成配网并保存设备凭据后，在 在主机“设备设置”切换 Wi-Fi 模式，桌面通道也切换 Wi-Fi；电脑与设备处于同一局域网。可搜索或填写主机连接状态中的设备 IP。UDP 32323 发现失败时仍可手动连接 TCP 32323。
-4. Android 配置导出不携带 TLS 令牌；电脑首次使用仍需自己通过蓝牙认证。切换到另一台蓝牙设备后清除当前通道原有的局域网凭据，避免连错设备。
+2. 首次使用 Wi-Fi 时，在电脑通过蓝牙连接，进入设备设置读取网络状态、扫描 Wi-Fi 并输入网络名称和密码。
+3. 完成配网后，在主机“设备设置”切换 Wi-Fi 模式，桌面通道也切换 Wi-Fi。电脑与设备处于同一局域网。可搜索或填写主机连接状态中的设备 IP。UDP 32323 发现失败时仍可手动连接 TCP 32323。
+4. 可直接搜索局域网设备或手动填写设备 IP。每个通道分别保存所选设备的 ID 和地址。
 
 C5 配网请使用本程序的设备设置页。[终端 Wi-Fi 配网脚本](../docs/WIFI_PROVISION.md)保留了 v1 台架的固定设备 ID 和端口限制，不是通用 C5 入口，不要套用旧设备地址。
 
@@ -126,7 +126,7 @@ C5 配网请使用本程序的设备设置页。[终端 Wi-Fi 配网脚本](../d
 
 ## 数据与边界
 
-配置位于 Qt 的 `AppLocalDataLocation/Qianmo/CAN Scope Desktop` 对应用户目录（具体顺序由系统决定），每通道的 WebEngine profile 隔离 localStorage。连接信息保存在 `connection-N.json`，包括通过认证蓝牙获取的证书指纹、令牌；Linux 目录 0700、文件 0600，Windows 使用用户 AppData 目录的继承权限。这是本机文件存储，未做磁盘加密。JSON 配置/CSV 导出不包含这些连接凭据。
+配置位于 Qt 的 `AppLocalDataLocation/Qianmo/CAN Scope Desktop` 对应用户目录（具体顺序由系统决定），每通道的 WebEngine profile 隔离 localStorage。连接信息保存在 `connection-N.json`，记录设备 ID、连接方式和地址。Linux 目录 0700、文件 0600，Windows 使用用户 AppData 目录的继承权限。这是本机文件存储，未做磁盘加密。JSON 配置/CSV 导出不包含这些连接凭据。
 
 只加载仓库打包的本地页面；禁止页面联网、跳转和下载。后端使用命令白名单、独立命令队列、512 帧数据缓冲与单批界面回执，避免 UI 卡顿导致无限积压。CSV 是当前保留记录，不是无损全量记录。
 
@@ -145,7 +145,7 @@ CAN_TEST_NO_KEY_FILES=1 python -m unittest discover -s desktop/tests -v
 python desktop/main.py --smoke desktop/build/smoke.png
 ```
 
-在无显示器 Linux 环境可设 `QT_QPA_PLATFORM=offscreen`、`QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu`。测试使用临时用户数据，不连接真实 BLE 或 CAN 设备。TLS 测试通过本地回环模拟服务器验证先核对证书再发送令牌、拆包/粘包；完整 TLS 集成测试会调用 openssl 生成临时私钥；设置 `CAN_TEST_NO_KEY_FILES=1` 时跳过这 3 项，避免创建私钥文件。
+在无显示器 Linux 环境可设 `QT_QPA_PLATFORM=offscreen`、`QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu`。测试使用临时用户数据，不连接真实 BLE 或 CAN 设备。TLS 测试验证连接协议与拆包/粘包。完整 TLS 集成测试会调用 openssl 生成临时私钥；设置 `CAN_TEST_NO_KEY_FILES=1` 时跳过这 3 项，避免创建私钥文件。
 
 本次交付的验证范围以任务说明为准：自动测试和 Linux 界面启动不等于 Windows 蓝牙硬件或真实电机总线已经联调。
 
@@ -160,5 +160,3 @@ python desktop/main.py --smoke desktop/build/smoke.png
 Windows：解压 `CAN-Scope-Desktop-1.1.0-Windows-x64.zip`，运行目录中的 `CAN-Scope.exe`。Linux：解压 `CAN-Scope-Desktop-1.1.0-Linux-x64.tar.gz`，运行 `CAN-Scope/CAN-Scope`。完整目录一起保留，内含运行库，无需安装 Python。先退出旧版再启动新版；用户配置仍从原位置读取。SHA-256 校验文件与压缩包一起提供。
 
 当前 v2mini 无本地显示，支持 K1/K2，通过“设备设置 → 远程设置”读取或保存通信模式、CAN/UART 和波特率。UART 固定 H1（TX GPIO11 / RX GPIO12），GPIO0/1 为 K1/K2；详细针序和历史 v2 差异见 [硬件说明](../docs/ESP32_C5.md)。
-
-K1 长按首次配对的独立 USB 取码窗口：关闭占用 USB 的主应用后，用 Python 运行 `scripts/usb-pairing-display.py --port <原生USB路径>`。不切模式、不建立数据会话、不自动配对，临时码只显示在窗口。详见 [双键与安全配对](../docs/ESP32_C5.md#两个按键与安全配对)。

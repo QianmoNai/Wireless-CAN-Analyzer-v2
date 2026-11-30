@@ -124,3 +124,22 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
         finally:
             server.close()
             wrong.close()
+
+    async def test_discovery_without_saved_identity_accepts_valid_device_ids(self):
+        class Replies(asyncio.DatagramProtocol):
+            def connection_made(self, transport):self.transport = transport
+            def datagram_received(self, data, address):
+                if data != b'CAN_SCOPE_DISCOVER_1':return
+                port = self.transport.get_extra_info('sockname')[1]
+                for identity in ('invalid', '0123456789ab', 'd0cf13e50f88'):
+                    self.transport.sendto(f'CAN_SCOPE_1 {identity} {port}'.encode(), address)
+        loop = asyncio.get_running_loop()
+        server, _ = await loop.create_datagram_endpoint(Replies, local_addr=('127.0.0.1', 0))
+        port = server.get_extra_info('sockname')[1]
+        rows=[]
+        try:
+            with patch.object(transports, 'PORT', port):
+                await transports._discover_interface(None, rows.append, '127.0.0.1', .03)
+            self.assertEqual([row['id'] for row in rows], ['0123456789ab', 'd0cf13e50f88'])
+        finally:
+            server.close()

@@ -47,7 +47,6 @@ int ble_bridge_settings_command(const uint8_t p[20],bridge_packet_t *reply){
  *reply=(bridge_packet_t){.bytes={1,SETTINGS_EVENT,p[2]?1:0}};
  wire_put_u32(reply->bytes+16,wire_u32(p+16));return command_status;
 }
-bool bridge_packet_is_raw(const bridge_packet_t*p){return p->bytes[1]==1||p->bytes[1]==19;}
 void network_display(uint8_t *state,char ip[16],uint32_t *pin){*state=2;ip[0]=0;*pin=314159;}
 static unsigned local_dual_commands;
 static unsigned monitor_reads;
@@ -59,13 +58,15 @@ int dual_link_usb_command(const uint8_t p[20],uint8_t reply[20]){
  wire_put_u32(reply+16,wire_u32(p+16));return command_status;
 }
 static void feed(uint32_t id,const uint8_t*p){uint8_t frame[32];usb_encode(frame,id,p);service(frame,13);service(frame+13,19);}
-static void hello(uint32_t id){uint8_t p[20]={1,USB_HELLO};memcpy(p+4,"CANUSB1",7);feed(id,p);}
+static void send_hello(uint32_t id){uint8_t p[20]={1,USB_HELLO};memcpy(p+4,"CANUSB1",7);feed(id,p);}
+static void hello(uint32_t id){send_hello(id);}
+
 int main(void){
  usb_link_init();assert(!usb_link_connected());
  uint8_t command[20]={1,0x18,1},ping[20]={1,USB_PING},bye[20]={1,USB_BYE};
  feed(10,command);assert(!commands_received);
  selected=false;hello(10);assert(!usb_link_connected()&&!sent_count);selected=true;
- hello(10);assert(usb_link_connected()&&resets==1&&sent_count==32&&sent[10]==1);
+ hello(10);assert(usb_link_connected()&&resets==1&&sent[sent_count-22]==1);
  hello(10);assert(resets==1); // Duplicate HELLO cannot clear active commands.
  feed(11,command);assert(!commands_received);
  feed(10,command);assert(commands_received==1&&sent[sent_count-23]==18);
@@ -143,6 +144,26 @@ int main(void){
  // Exercise the real worker iteration: input is always nonblocking, and idle
  // waiting uses a producer notification (one tick = 10 ms on this firmware).
  hello(20);notifications=0;int64_t busy_us=0;
+ // FD completion receipts use their own queue and must not consume the
+ // ordinary 32-entry control queue during a burst.
+ // Same FD+BRS frame on CAN2, first as RX and then as TX completion.
+ bridge_packet_t fd_ack={.bytes={1,0x1d,0xac,15,0x36,6,0,0,0,16,64,2,232,3,39,0,9,0,0,32}};
+ bridge_packet_t fd_rx=fd_ack;
+ fd_rx.bytes[2]&=0x7f;
+ assert(usb_link_send(&fd_rx)&&raw_out->count==1);
+ assert(usb_link_send(&control)&&control_out->count==1);
+ assert(usb_link_send(&fd_ack)&&ack_out->count==1);
+ sent_count=0;
+ worker_step(&busy_us);
+ assert(sent_count==3*32);
+ assert(memcmp(sent+8,fd_ack.bytes,20)==0);
+ assert(memcmp(sent+32+8,control.bytes,20)==0);
+ assert(memcmp(sent+64+8,fd_rx.bytes,20)==0);
+ sent_count=0;
+ for(unsigned i=0;i<1024;i++)assert(usb_link_send(&fd_ack));
+ assert(!usb_link_send(&fd_ack)&&ack_out->count==1024);
+ while(ack_out->count)worker_step(&busy_us);
+ sent_count=0;
  unsigned waits_before=notify_waits,delays_before=delays;
  worker_step(&busy_us);assert(notify_waits==waits_before+1&&delays==delays_before);
  assert(usb_link_send(&raw)&&notifications==1);
@@ -223,6 +244,28 @@ int main(void){
  assert(delivery_dropped==delivery_before+130);
  hello(1003);assert(usb_link_send(&can));now+=4001;service(NULL,0);
  assert(delivery_dropped==delivery_before+131&&!usb_link_connected());
+ // All targets admit a USB session immediately, including C5. Management
+ // requests succeed without a physical approval window.
+ sent_count=0;reset_before=resets;
+ unsigned before_commands=commands_received,before_dual=local_dual_commands;
+ uint8_t identity[20]={1,DUAL_USB_COMMAND,5};wire_put_u32(identity+16,901);
+ feed(1100,identity);assert(sent_count==64&&local_dual_commands==before_dual+1);
+ feed(1100,query);assert(sent_count==128&&commands_received==before_commands+1);
+ assert(!session_id&&resets==reset_before);
+ send_hello(1100);
+ assert(sent_count==160&&sent[sent_count-22]==1&&session_id==1100&&usb_link_connected());
+ before=sent_count;reset_before=resets;
+ send_hello(1100);assert(sent_count==before+32&&resets==reset_before);
+ feed(1100,setting);assert(commands_received==before_commands+2&&sent[sent_count-54]==0);
+ uint8_t dual_mutation[20]={1,DUAL_USB_COMMAND,1};wire_put_u32(dual_mutation+16,902);
+ feed(1100,dual_mutation);assert(local_dual_commands==before_dual+2&&sent[sent_count-54]==0);
+ // The standalone USB stub has no Wi-Fi configuration implementation. Its
+ // unsupported status must pass through, with no authentication rejection.
+ uint8_t net[20]={5,3};before=sent_count;
+ feed(1100,net);assert(sent_count==before+64&&sent[before+10]==0x13);
+ before=sent_count;feed(0,net);assert(sent_count==before);
+ feed(1100,bye);assert(!usb_link_connected());
  free(raw_out->data);free(raw_out);free(control_out->data);free(control_out);
+ free(ack_out->data);free(ack_out);
  puts("USB firmware: sessions, priority/backpressure, short write, worker wake, input fairness, frame/time budgets and starvation protection PASS");
 }

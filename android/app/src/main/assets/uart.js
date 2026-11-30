@@ -101,7 +101,12 @@ window.uartMode=false;
  // Desktop batches contain only contiguous runs; gaps split runs in Python.
  window.uartBatch=row=>receiveBytes(Uint8Array.from(row.uart.match(/../g)||[],x=>parseInt(x,16)),row.first,row.last);
  window.uartPacket=a=>{
-  if(a[1]===21){reported=true;lastStatusAt=Date.now();baud=u32(a,4);totalRx=u32(a,8);totalTx=u32(a,12);deviceDrops=u32(a,16);portReady=a[3]===0;mode(a[2]===1);stats();controls();return true;}
+  if(a[1]===21){
+   lastStatusAt=Date.now();
+   const nextBaud=u32(a,4),nextRx=u32(a,8),nextTx=u32(a,12),nextDrops=u32(a,16),nextReady=a[3]===0,nextMode=a[2]===1;
+   if(reported&&nextBaud===baud&&nextRx===totalRx&&nextTx===totalTx&&nextDrops===deviceDrops&&nextReady===portReady&&nextMode===window.uartMode)return true;
+   reported=true;baud=nextBaud;totalRx=nextRx;totalTx=nextTx;deviceDrops=nextDrops;portReady=nextReady;mode(nextMode);stats();controls();return true;
+  }
   if(a[1]===19){if(!a[2]||a[2]>12||a[3])return true;receiveBytes(a.slice(4,4+a[2]),u32(a,16),u32(a,16));return true;}
   if(a[1]===20){
    if(!pending || u32(a,16)!==pending.token)return true;

@@ -111,6 +111,7 @@ void firmware_ota_session(esp_tls_t *tls, unsigned epoch, const atomic_uint *net
         send_bytes(tls, "FAIL", 4);
         return;
     }
+    if (!active(&t)) return;
     esp_ota_handle_t handle = 0;
     psa_hash_operation_t hash = PSA_HASH_OPERATION_INIT;
     bool writing = false;

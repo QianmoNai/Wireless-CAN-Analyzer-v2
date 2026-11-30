@@ -6,9 +6,13 @@ import java.security.*;
 import java.security.cert.*;
 import java.util.*;
 import java.util.concurrent.*;
-/** TLS with a per-device certificate pin and token received over authenticated BLE. */
+/** TLS transport with direct device access. */
 final class LanTransport implements AutoCloseable {
- interface Listener {void connected(LanTransport source);void packet(LanTransport source,byte[] packet);void failed(LanTransport source,String message);}
+ interface Listener {
+  void connected(LanTransport source);
+  void packet(LanTransport source,byte[] packet);
+  void failed(LanTransport source,String message);
+ }
  private final Listener listener;
  private final ArrayBlockingQueue<byte[]> writes=new ArrayBlockingQueue<>(32);
  private volatile boolean closed;
@@ -17,29 +21,33 @@ final class LanTransport implements AutoCloseable {
  private final SocketOpener sockets;
  LanTransport(Listener listener){this(listener,ip->new Socket());}
  LanTransport(Listener listener,SocketOpener sockets){this.listener=listener;this.sockets=Objects.requireNonNull(sockets);}
- static byte[] unhex(String s){if(s==null||(s.length()&1)!=0||!s.matches("[0-9a-fA-F]*"))throw new IllegalArgumentException("无效的设备凭据");byte[] b=new byte[s.length()/2];for(int i=0;i<b.length;i++)b[i]=(byte)Integer.parseInt(s.substring(2*i,2*i+2),16);return b;}
- static String hex(byte[] b){StringBuilder s=new StringBuilder();for(byte v:b)s.append(String.format(Locale.ROOT,"%02x",v&255));return s.toString();}
- static void verifyPin(X509Certificate[] chain,String fingerprint)throws CertificateException{
-  try{if(chain==null||chain.length==0||fingerprint.length()!=64||!MessageDigest.isEqual(unhex(fingerprint),MessageDigest.getInstance("SHA-256").digest(chain[0].getEncoded())))throw new CertificateException("设备证书不匹配，请通过蓝牙重新确认设备");}catch(GeneralSecurityException|IllegalArgumentException e){throw new CertificateException(e);}
- }
  static String validateIp(String ip){if(ip==null||!ip.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}"))throw new IllegalArgumentException("请输入设备的 IPv4 地址");for(String part:ip.split("\\."))if(Integer.parseInt(part)>255)throw new IllegalArgumentException("IP 地址无效");return ip;}
- void connect(String ip,int port,String fingerprint,String token){new Thread(()->{
+ void connect(String ip,int port){new Thread(()->{
   try{
-   validateIp(ip);byte[] key=unhex(token);if(key.length!=32)throw new IOException("请先通过蓝牙配置 Wi-Fi");
+   validateIp(ip);
    SSLContext context=SSLContext.getInstance("TLS");context.init(null,new TrustManager[]{new X509TrustManager(){
     public X509Certificate[] getAcceptedIssuers(){return new X509Certificate[0];}
     public void checkClientTrusted(X509Certificate[] c,String a)throws CertificateException{throw new CertificateException("Unsupported");}
-    public void checkServerTrusted(X509Certificate[] c,String a)throws CertificateException{verifyPin(c,fingerprint);}
+    public void checkServerTrusted(X509Certificate[] c,String a){}
    }},new SecureRandom());
    Socket tcp=sockets.open(ip);rawSocket=tcp;socket=tcp;if(closed){tcp.close();return;}tcp.connect(new InetSocketAddress(ip,port),5000);tcp.setSoTimeout(5000);
    SSLSocket tls=(SSLSocket)context.getSocketFactory().createSocket(tcp,ip,port,true);socket=tls;tls.setEnabledProtocols(new String[]{"TLSv1.2"});tls.startHandshake();
-   if(closed){tls.close();return;}OutputStream out=tls.getOutputStream();out.write(new byte[]{'C','A','N','1'});out.write(key);out.flush();Arrays.fill(key,(byte)0);
-   DataInputStream in=new DataInputStream(tls.getInputStream());byte[] accepted=new byte[4];in.readFully(accepted);if(!Arrays.equals(accepted,new byte[]{'O','K','0','1'}))throw new IOException("设备未接受局域网连接，请检查设备通信模式");
+   if(closed){tls.close();return;}OutputStream out=tls.getOutputStream();out.write(new byte[]{'C','A','N','1'});out.write(new byte[32]);out.flush();
+    DataInputStream in=new DataInputStream(tls.getInputStream());awaitReady(in);
+    if(closed)return;
    tls.setSoTimeout(12000);listener.connected(this);
    new Thread(()->{try{while(!closed){byte[] p=writes.poll(3,TimeUnit.SECONDS);if(p==null){p=new byte[20];p[0]=1;p[1]=0x7f;}out.write(p);out.flush();}}catch(Exception e){failure(e);}},"CAN-LAN-write").start();
    readPackets(in);
   }catch(Exception e){failure(e);}
  },"CAN-LAN-connect").start();}
+ void awaitReady(DataInputStream in)throws IOException{
+  byte[] reply=new byte[4];in.readFully(reply);
+  if(Arrays.equals(reply,new byte[]{'W','A','I','T'}))
+   throw new IOException("设备仍使用认证固件，请更新为无需认证版本");
+  if(!Arrays.equals(reply,new byte[]{'O','K','0','1'})){
+   throw new IOException("设备未接受局域网连接，请检查设备通信模式");
+  }
+ }
  void readPackets(InputStream in)throws IOException{
   // Read available TLS plaintext in bulk, without waiting for a full batch.
   // Firmware can combine 64 frames; retain a private array for each callback.
@@ -61,7 +69,7 @@ final class LanTransport implements AutoCloseable {
   if(e instanceof SocketTimeoutException)return "局域网连接超时，请检查 Wi-Fi 和设备模式";
   if(e instanceof EOFException)return "设备已断开局域网连接，请检查 Wi-Fi 和设备通信模式后重新连接";
   String detail=e.getMessage();
-  return detail==null||detail.trim().isEmpty()?"局域网连接中断，请检查 Wi-Fi 和设备通信模式后重新连接":"局域网连接中断或验证失败："+detail;
+  return detail==null||detail.trim().isEmpty()?"局域网连接中断，请检查 Wi-Fi 和设备通信模式后重新连接":"局域网连接中断："+detail;
  }
  // LAN send() only enqueues a command; writeDone comes from the device ACK.
  static String commandTimeoutMessage(boolean lan){return lan?"局域网指令未在限时内确认，请检查连接后重新连接":"蓝牙指令写入未在限时内完成，请重新连接";}
@@ -89,14 +97,21 @@ final class LanTransport implements AutoCloseable {
    long now=System.nanoTime();
    if(attempts<3&&now>=nextProbe){
     // Read-only probes may be lost while Wi-Fi joins. Retry within the same
-    // bounded scan; discovery never changes saved trust or sends CAN data.
+    // bounded scan; discovery does not send CAN data.
     for(InetAddress a:addresses)for(int size:new int[]{q.length,q.length-1})try{s.send(new DatagramPacket(q,size,a,port));}catch(IOException ignored){}
     attempts++;nextProbe=start+TimeUnit.SECONDS.toNanos(attempts);
    }
    long waitUntil=attempts<3?Math.min(nextProbe,end):end;
    long remaining=waitUntil-System.nanoTime();if(remaining<=0)continue;
    s.setSoTimeout((int)Math.max(1,Math.min(400,TimeUnit.NANOSECONDS.toMillis(remaining))));
-   try{byte[] b=new byte[128];DatagramPacket p=new DatagramPacket(b,b.length);s.receive(p);String[] fields=new String(b,0,p.getLength(),"US-ASCII").split(" ");if(p.getPort()==port&&fields.length==3&&fields[0].equals("CAN_SCOPE_1")&&fields[1].equals(expectedId)&&fields[2].equals("32323")){String ip=p.getAddress().getHostAddress();if(seen.add(ip))listener.found(ip,fields[1]);}}catch(SocketTimeoutException ignored){}
+   try{
+    byte[] b=new byte[128];DatagramPacket p=new DatagramPacket(b,b.length);s.receive(p);
+    String[] fields=new String(b,0,p.getLength(),"US-ASCII").split(" ");
+    if(p.getPort()!=port||fields.length!=3||!fields[0].equals("CAN_SCOPE_1")||!fields[2].equals("32323"))continue;
+    boolean identityMatches=expectedId.isEmpty()?fields[1].matches("[0-9a-fA-F]{12}"):fields[1].equals(expectedId);
+    String ip=p.getAddress().getHostAddress();
+    if(identityMatches&&seen.add(ip))listener.found(ip,fields[1]);
+   }catch(SocketTimeoutException ignored){}
   }
  }
 

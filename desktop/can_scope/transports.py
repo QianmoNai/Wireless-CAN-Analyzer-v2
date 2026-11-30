@@ -1,17 +1,21 @@
-"""Native BLE (BlueZ/WinRT), pinned TLS and UDP discovery."""
+"""Native BLE (BlueZ/WinRT), TLS transport and UDP discovery."""
 import asyncio
-import hashlib
-import hmac
 import json
 import re
 import socket
 import ssl
 import sys
 import time
-from .protocol import SERVICE, WRITE, NOTIFY, BATCH_NOTIFY, COMPACT_NOTIFY, NETWORK, PORT, ipv4, secret, wifi_commands
+from .protocol import SERVICE, WRITE, NOTIFY, BATCH_NOTIFY, COMPACT_NOTIFY, NETWORK, PORT, ipv4, wifi_commands
 
 
 _MONOTONIC_MS_MAX = (2**63-1)//1000
+# WinRT can leave a GATT operation pending after the radio has already
+# connected. Keep each phase bounded so the channel can recover instead of
+# remaining in ``connecting`` forever.
+BLE_CONNECT_TIMEOUT = 20
+BLE_NOTIFY_TIMEOUT = 8
+BLE_CLOSE_TIMEOUT = 3
 _DIAGNOSTIC_INTS = (
     ('attempt_id', 0, 2**32-1), ('attempt_ms', 0, _MONOTONIC_MS_MAX),
     ('sta_start_ms', -1, _MONOTONIC_MS_MAX+2**32-1),
@@ -128,6 +132,18 @@ class WifiProvisionError(ValueError):
         super().__init__(text)
 
 
+class LanApprovalError(RuntimeError):
+    """The peer runs an older firmware that requires connection approval."""
+
+
+async def expect_lan_ready(reader, expected, timeout, rejected, *, approval_pending=None):
+    reply = await asyncio.wait_for(reader.readexactly(4), timeout)
+    if reply == b'WAIT':
+        raise LanApprovalError('设备固件仍要求连接认证，请更新无需认证固件。')
+    elif reply != expected:
+        raise ValueError(rejected)
+
+
 class LanTransport:
     def __init__(self, received, disconnected):
         self.received, self.disconnected = received, disconnected
@@ -144,11 +160,8 @@ class LanTransport:
         self.disconnected(message)
 
     async def open_authenticated(self, ip, fingerprint, token, port, identity, protocol):
-        pin, key = secret(fingerprint), secret(token)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
-        # A device certificate is trusted ONLY after the exact DER SHA-256 pin
-        # obtained over authenticated BLE matches. Never send the token first.
         context.verify_mode = ssl.CERT_NONE
         context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1_2
         try:
@@ -156,21 +169,19 @@ class LanTransport:
             ip = ipv4(ip)
             self.interface = await interface_for(ip, identity, port)
             reader, self.writer = await asyncio.wait_for(open_connection(ip, port, context, self.interface), 5)
-            cert = self.writer.get_extra_info('ssl_object').getpeercert(binary_form=True)
-            if not hmac.compare_digest(hashlib.sha256(cert).digest(), pin):
-                raise ValueError('设备证书不匹配，请通过蓝牙重新确认设备')
-            self.writer.write(protocol + key)
+            # Preserve the existing 36-byte greeting for device compatibility.
+            self.writer.write(protocol + bytes(32))
             await self.writer.drain()
             return reader
         except BaseException:
             await self.close()
             raise
 
-    async def connect(self, ip, fingerprint, token, port=PORT, *, identity=None):
+    async def connect(self, ip, fingerprint=None, token=None, port=PORT, *, identity=None, approval_pending=None):
         reader = await self.open_authenticated(ip, fingerprint, token, port, identity, b'CAN1')
         try:
-            if await asyncio.wait_for(reader.readexactly(4), 5) != b'OK01':
-                raise ValueError('设备拒绝连接，请确认设备已切换到 Wi-Fi 模式')
+            await expect_lan_ready(reader, b'OK01', 5, '设备拒绝连接，请确认设备已切换到 Wi-Fi 模式',
+                                   approval_pending=approval_pending)
             self.tasks = [asyncio.create_task(self.read(reader)), asyncio.create_task(self.heartbeat())]
         except BaseException:
             await self.close()
@@ -241,9 +252,11 @@ class BleTransport:
     async def connect(self, device):
         from bleak import BleakClient
         self.provision_authenticated = False
-        self.client = BleakClient(device, disconnected_callback=lambda _: self.lost(), timeout=20)
+        # Refresh attribute handles after firmware updates on Windows.
+        options = {'winrt': {'use_cached_services': False}} if sys.platform == 'win32' else {}
+        self.client = BleakClient(device, disconnected_callback=lambda _: self.lost(), timeout=20, **options)
         try:
-            await self.client.connect()
+            await asyncio.wait_for(self.client.connect(), BLE_CONNECT_TIMEOUT)
             if self.client.services.get_service(SERVICE) is None:
                 raise ValueError('设备没有 CAN Scope 服务')
             # The optional characteristic batches complete v1 packets without
@@ -255,7 +268,7 @@ class BleTransport:
                 characteristic, callback = BATCH_NOTIFY, self.notification
             else:
                 characteristic, callback = NOTIFY, self.notification
-            await self.client.start_notify(characteristic, callback)
+            await asyncio.wait_for(self.client.start_notify(characteristic, callback), BLE_NOTIFY_TIMEOUT)
             if sys.platform == 'win32' and characteristic != NOTIFY:
                 # Keep the preference for this connection only. Older Windows
                 # and Bleak backends can still use the negotiated interval.
@@ -266,6 +279,9 @@ class BleTransport:
                         BluetoothLEPreferredConnectionParameters.throughput_optimized)
                 except (ImportError, AttributeError, OSError, RuntimeError):
                     pass
+        except asyncio.TimeoutError as exc:
+            await self.close()
+            raise TimeoutError('蓝牙连接或通知订阅超时，请重新扫描后重试') from exc
         except BaseException:
             await self.close()
             raise
@@ -340,8 +356,8 @@ class BleTransport:
                 raise ConnectionError('当前目标没有已确认的蓝牙绑定；不会自动配对')
         self.provision_authenticated = True
 
-    async def provision(self, operation, ssid, password, status, networks, *, pair=True, handoff=False):
-        """Use pair=False only to reuse authentication on this same connection."""
+    async def provision(self, operation, ssid, password, status, networks, *, pair=False, handoff=False):
+        """Configure the connected device directly over NETWORK GATT."""
         commands = []
         p = None
         try:
@@ -350,13 +366,8 @@ class BleTransport:
             if operation == 5:
                 self.wifi_apply_acked = False
                 self.wifi_disconnected.clear()
-            # Pairing is delegated to the OS agent; PIN is shown on the ESP32.
-            if pair:
-                if await asyncio.wait_for(self.client.pair(), 65) is False:
-                    raise ConnectionError('蓝牙认证失败')
-                self.provision_authenticated = True
-            elif not self.provision_authenticated or not self.client.is_connected:
-                raise ConnectionError('请先在当前蓝牙连接上认证')
+            if self.closed or not self.client or not self.client.is_connected:
+                raise ConnectionError('蓝牙未连接')
             commands = [bytearray(item) for item in wifi_commands(
                 operation, ssid, password, int(time.monotonic_ns() % 255) + 1)]
             ssid = password = ''
@@ -409,8 +420,17 @@ class BleTransport:
         self.closed = True
         self.provision_authenticated = False
         self.release_interval_request()
-        if self.client and self.client.is_connected:
-            await self.client.disconnect()
+        client, self.client = self.client, None
+        if client:
+            try:
+                if client.is_connected:
+                    await asyncio.wait_for(client.disconnect(), BLE_CLOSE_TIMEOUT)
+            except Exception:
+                # WinRT may invalidate the device object while a timed-out
+                # operation is being cancelled. The session is already
+                # unusable; limit asynchronous cleanup waits and preserve
+                # the original connection error.
+                pass
 
 
 async def scan_ble(found):
@@ -448,8 +468,12 @@ async def _discover_interface(identity, found, broadcast, timeout, interface=Non
         while loop.time() < deadline:
             try:
                 data, address = await asyncio.wait_for(loop.sock_recvfrom(sock, 128), deadline-loop.time())
-                if address[1] == PORT and data.decode('ascii', errors='ignore').split() == ['CAN_SCOPE_1', identity, str(PORT)]:
-                    found(dict(address='wifi:'+address[0], name='ESP32-CAN', rssi=0, transport='wifi'))
+                fields = data.decode('ascii', errors='ignore').split()
+                if (address[1] == PORT and len(fields) == 3 and fields[0] == 'CAN_SCOPE_1'
+                        and re.fullmatch(r'[0-9a-fA-F]{12}', fields[1])
+                        and fields[2] == str(PORT) and (identity is None or fields[1] == identity)):
+                    found(dict(address='wifi:'+address[0], name='ESP32-CAN', rssi=0,
+                               transport='wifi', id=fields[1]))
             except asyncio.TimeoutError:
                 break
 

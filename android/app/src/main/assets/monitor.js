@@ -13,14 +13,14 @@ Object.defineProperty(window,'frames',{get:()=>frameHistory.snapshot(),set:recor
 let frameFilter='all',displayedFrameHistory=[],frozenFrameHistory=null;
 const fdFragments=new Map();
 let cleanFailureCount=null;window.cleanTxCounters=false;
-let bucketRx=0,bucketTx=0,rxHistory=Array(30).fill(0),txHistory=Array(30).fill(0),gotStatus=false;
+let bucketRx=0,bucketTx=0,rxHistory=Array(30).fill(0),txHistory=Array(30).fill(0),graphHead=0,graphScaleMax=4,gotStatus=false;
 const native=()=>window.CanAndroid;
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4500)}
 function invoke(name,...args){if(native()&&typeof native()[name]==='function')native()[name](...args);else if(!native())toast('请在安卓 App 中连接设备；此处为界面预览。')}
 function connectAction(){if(connected||connectionPending){invoke('disconnect');return} $('deviceModal').hidden=false;scan()}
 function scan(){deviceMap.clear();$('deviceList').replaceChildren();$('scanHint').textContent=typeof transportMode!=='undefined'&&transportMode==='usb'?'正在扫描 USB 串口…':typeof transportMode!=='undefined'&&transportMode==='wifi'?'正在寻找局域网中的已配对设备…':'正在扫描附近的 ESP32…';invoke('scan')}
 function closeDevices(){$('deviceModal').hidden=true}
-function renderChannelTab(name){document.querySelectorAll('.tabs .tab').forEach(b=>{const active=b.dataset.tab===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!=='view-'+name);if(native()&&typeof native().setMonitorVisible==='function')native().setMonitorVisible(name==='live'||name==='uart');if(name==='live'){if(!paused&&!document.hidden&&hasPendingFramePaint())flushFramePaint();}else cancelFramePaint()}
+function renderChannelTab(name){invalidateVisibleScopeCache();document.querySelectorAll('.tabs .tab').forEach(b=>{const active=b.dataset.tab===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!=='view-'+name);if(native()&&typeof native().setMonitorVisible==='function')native().setMonitorVisible(name==='live'||name==='uart');if(name==='live'){if(!paused&&!document.hidden&&hasPendingFramePaint())flushFramePaint();}else cancelFramePaint()}
 document.querySelector('.tabs').addEventListener('click',event=>{
  const button=event.target.closest('button[data-tab]');
  if(!button)return;
@@ -30,7 +30,7 @@ document.querySelector('.tabs').addEventListener('click',event=>{
 function showTab(name){if(window.uartMode&&(name==='motor'||name==='live'))name='uart';if(!['motor','live','settings','uart'].includes(name))return;if(window.closeMotorDetail)closeMotorDetail(true,name);renderChannelTab(name)}
 function setConnection(d){
  connected=d.value==='ready';connectionPending=d.value==='connecting';$('connectionMessage').textContent=d.message||'';$('badgeText').textContent=connected?'已连接':connectionPending?'连接中':d.value==='scanning'?'扫描中':'未连接';$('connectionBadge').classList.toggle('online',connected);$('connectButton').textContent=connected?'断开连接':connectionPending?'取消连接':'连接设备';$('connectButton').disabled=false;updateFrameViewState();$('deviceName').textContent=connected?d.name:'连接 CAN 设备';
- resetMonitorMetrics();gotStatus=false;lastStatus=Date.now();rxHistory.fill(0);txHistory.fill(0);bucketRx=bucketTx=0;
+ resetMonitorMetrics();gotStatus=false;lastStatus=Date.now();rxHistory.fill(0);txHistory.fill(0);graphHead=0;graphScaleMax=4;bucketRx=bucketTx=0;
  if(window.deviceConnection)deviceConnection();if(window.resetWatchedFeedback)resetWatchedFeedback();if(window.androidManualConnectionChanged)androidManualConnectionChanged();
  if(connected)closeDevices();else $('busStatus').textContent='未连接';if(d.value==='idle')$('scanHint').textContent=d.message||'';
 }
@@ -52,11 +52,10 @@ function parsePacket(hex){
  const a=new Uint8Array(20);
  return parsePacketInto(hex,a)?a:null;
 }
-let lastDropKey='';
+let lastDropFw=-1,lastDropApp=-1;
 function renderDropCounts(){
- const key=firmwareDrops+':'+appDrops;
- if(key===lastDropKey){updateHistoryNote();return;}
- lastDropKey=key;
+ if(firmwareDrops===lastDropFw&&appDrops===lastDropApp){updateHistoryNote();return;}
+ lastDropFw=firmwareDrops;lastDropApp=appDrops;
  const status=$('dropStatus');
  setFrameText(status,'设备 '+firmwareDrops+' · App '+appDrops);
  // Keep the compact counter readable on a phone, but expose the scope of each
@@ -70,8 +69,10 @@ function renderDropCounts(){
 }
 // Device status and App queue totals arrive on independent clocks. Average
 // each delta over its own observed interval; never carry it across a session.
+const BUS_STATUS_LABELS=['正常 · Error active','错误警告 · Error warning','错误被动 · Error passive','总线离线 · 正在恢复'];
+function isValidBitrate(b){return b===125000||b===250000||b===500000||b===1000000;}
 const dropWindows={device:{},app:{}};
-let dropWindowStart=-Infinity;
+let dropWindowStart=-Infinity,dropRatesEl=null,lastDropRatesActive=false,lastDropDevRate=-2,lastDropDevTenths=-2,lastDropAppRate=-2,lastDropAppTenths=-2;
 function resetDropWindows(){
  dropWindowStart=performance.now();
  dropWindows.device={};dropWindows.app={};renderDropRates(dropWindowStart);
@@ -89,21 +90,30 @@ function sampleDropCount(sample,count,age){
  }
  sample.lastTime=time;sample.lastCount=count;
 }
+function formatDropRateLabel(sample,now){
+ if(sample.rate==null||now-sample.end>3000)return '—';
+ return (sample.rate===0?'0':formatRate(sample.rate))+' 条/秒（'+sample.seconds.toFixed(1)+' 秒）';
+}
 function renderDropRates(now){
- let active=false;
- const label=sample=>{
-  if(sample.rate==null||now-sample.end>3000)return '—';
-  if(sample.rate>0)active=true;
-  return formatRate(sample.rate)+' 条/秒（'+sample.seconds.toFixed(1)+' 秒）';
- };
- const node=$('dropRates');
- setFrameText(node,'近期监控丢弃 · 设备 '+label(dropWindows.device)+' · App '+label(dropWindows.app));
- node.classList.toggle('red',active);
+ const dev=dropWindows.device,app=dropWindows.app;
+ const devFresh=dev.rate!=null&&now-dev.end<=3000,appFresh=app.rate!=null&&now-app.end<=3000;
+ const devRate=devFresh?dev.rate:-1,devTenths=devFresh?Math.round(dev.seconds*10):-1;
+ const appRate=appFresh?app.rate:-1,appTenths=appFresh?Math.round(app.seconds*10):-1;
+ if(devRate===lastDropDevRate&&devTenths===lastDropDevTenths&&appRate===lastDropAppRate&&appTenths===lastDropAppTenths)return;
+ lastDropDevRate=devRate;lastDropDevTenths=devTenths;lastDropAppRate=appRate;lastDropAppTenths=appTenths;
+ const active=(devFresh&&devRate>0)||(appFresh&&appRate>0);
+ const node=dropRatesEl||(dropRatesEl=$('dropRates'));
+ setFrameText(node,'近期监控丢弃 · 设备 '+formatDropRateLabel(dev,now)+' · App '+formatDropRateLabel(app,now));
+ if(active!==lastDropRatesActive){node.classList.toggle('red',active);lastDropRatesActive=active;}
 }
 function updateAppDrops(value,age){
  if(!Number.isSafeInteger(value)||value<0)return;
  sampleDropCount(dropWindows.app,value,age);
  if(value!==appDrops){appDrops=value;renderDropCounts()}
+}
+let inPacketBatch=false;
+function deferHeavyMetricPaint(){
+ return inPacketBatch&&!paused&&!document.hidden&&lastPaintDeltaFrames>=250&&!!(viewLiveEl&&!viewLiveEl.hidden);
 }
 function nativePacket(item,deliveryAge,batchNow){if(item&&item.uart!==undefined&&window.uartBatch)uartBatch(item);else if(typeof item==='string')processPacket(item,deliveryAge,undefined,batchNow);else if(item)processPacket(item.hex,(item.age||0)+deliveryAge,item.txChannel,batchNow)}
 function processPacket(hex,age=0,txChannel,batchNow){
@@ -116,7 +126,7 @@ function processPacket(hex,age=0,txChannel,batchNow){
   return;
  }
  if(kind===1&&window.watchedPacket)watchedPacket(a,age);
- if(kind===4){const now=batchNow||Date.now();gotStatus=true;lastStatus=now-(age>0?age:0);cleanFailureCount=u32(a,12);renderFailureCount();firmwareDrops=u32(a,16);sampleDropCount(dropWindows.device,firmwareDrops,age);setFrameText($('busStatus'),['正常 · Error active','错误警告 · Error warning','错误被动 · Error passive','总线离线 · 正在恢复'][a[2]]||'未知状态');renderDropCounts();return}
+ if(kind===4){const now=batchNow||Date.now();gotStatus=true;lastStatus=now-(age>0?age:0);cleanFailureCount=u32(a,12);renderFailureCount();firmwareDrops=u32(a,16);sampleDropCount(dropWindows.device,firmwareDrops,age);setFrameText(busStatusEl||(busStatusEl=$('busStatus')),BUS_STATUS_LABELS[a[2]]||'未知状态');renderDropCounts();return}
  if(kind===0x22){receiveChannelLoad(a,age);return}
  if(kind===14){receiveDeviceRates(a,age);return}
  if(kind===3&&((a[2]&0xfc)===0x80||(a[2]&0xfc)===0xa0))return; // pure arbitration is diagnostic only
@@ -178,7 +188,11 @@ window.onNative=function(type,d){
   const now=Date.now(),deliveryAge=d&&Number.isFinite(d.sentAt)?Math.max(0,now-d.sentAt):0;
   updateAppDrops(d.dropped,deliveryAge);
   const items=d.items;
-  if(items){for(let i=0,n=items.length;i<n;i++)nativePacket(items[i],deliveryAge,now);}
+  if(items){
+   inPacketBatch=true;
+   try{for(let i=0,n=items.length;i<n;i++)nativePacket(items[i],deliveryAge,now);}
+   finally{inPacketBatch=false;}
+  }
   return;
  }
  const now=Date.now(),deliveryAge=d&&Number.isFinite(d.sentAt)?Math.max(0,now-d.sentAt):0;if(d&&Number.isFinite(d.age))d={...d,age:d.age+deliveryAge};
@@ -288,6 +302,7 @@ function formatFrameInfo(frame){
 }
 function onRowContentVisibilityChange(event){
  if(event&&event.skipped)return;
+ invalidateVisibleScopeCache();
  if(!hasDeferredFrameRows||paused||document.hidden)return;
  const live=viewLiveEl||(viewLiveEl=$('view-live'));
  if(!live||live.hidden)return;
@@ -328,7 +343,7 @@ function updateFrameRow(row,frame,raw=false){
   else row.insertBefore(p.bytes,p.raw);
   p.inRaw=raw;
  }
- if((row.frame!==frame||row._frameOrder!==frame.order)&&p.raw.open)p.raw.open=false;
+ if(!p.rawHidden&&(row.frame!==frame||row._frameOrder!==frame.order)&&p.raw.open)p.raw.open=false;
  row.frame=frame;row._frameOrder=frame.order;row._raw=raw;
  const data=frame.data||EMPTY_FRAME_DATA,dataLen=data.length,size=dataLen||1;
  const nodes=p.byteNodes;
@@ -353,9 +368,12 @@ function updateFrameRow(row,frame,raw=false){
  return prevReasonHidden!==reasonHidden||prevRawHidden!==rawHidden||prevNodesLen!==size;
 }
 let frameTimeSecond=null,frameTimeText='';
-const frameTimeFormatter={format(ms){const second=Math.floor(ms/1000);if(second!==frameTimeSecond){const d=new Date(ms);frameTimeSecond=second;frameTimeText=DEC2[d.getHours()]+':'+DEC2[d.getMinutes()]+':'+DEC2[d.getSeconds()];}return frameTimeText}};
+const frameTimeDate=new Date(0);
+const frameTimeFormatter={format(ms){const second=Math.floor(ms/1000);if(second!==frameTimeSecond){frameTimeDate.setTime(ms);frameTimeSecond=second;frameTimeText=DEC2[frameTimeDate.getHours()]+':'+DEC2[frameTimeDate.getMinutes()]+':'+DEC2[frameTimeDate.getSeconds()];}return frameTimeText}};
 const frameRows=[],filteredVisible=[];
 let lastFrameCount=-1,frozenLimitsKey='',hasDeferredFrameRows=false,scrollHydrateTimer=0,scrollSettleTimer=0,scrollSettleState='',lastScrollHydrateAt=-Infinity,lastPaintDeltaFrames=0;
+let lastScopeTotal=-1,lastScopeRaw=false,lastScopeStart=0,lastScopeEnd=0,lastScopeWinH=0,lastScopeWinY=0;
+function invalidateVisibleScopeCache(){lastScopeTotal=-1;}
 let framesEl=null,frameCountEl=null,filterEl=null,frameChannelEl=null,viewLiveEl=null;
 function visibleFrameRange(root,total,overscan=1){
  if(!total)return [0,0];
@@ -365,6 +383,18 @@ function visibleFrameRange(root,total,overscan=1){
  const clipTop=Math.max(rootRect.top,0);
  const clipBottom=Math.min(rootRect.bottom,vh);
  if(clipBottom<=clipTop)return [0,Math.min(total,1)];
+ // At scroll top (steady live streaming), scan only visible rows from 0 so
+ // offscreen content-visibility:auto rows are not probed via layout queries.
+ const firstRow=frameRows[0];
+ if(firstRow&&firstRow.getBoundingClientRect().bottom>clipTop){
+  let visEnd=1;
+  while(visEnd<total){
+   const row=frameRows[visEnd];
+   if(!row||row.getBoundingClientRect().top>=clipBottom)break;
+   visEnd++;
+  }
+  return [0,Math.min(total,visEnd+overscan)];
+ }
  let lo=0,hi=total;
  while(lo<hi){
   const mid=(lo+hi)>>1;
@@ -385,25 +415,34 @@ function visibleFrameRange(root,total,overscan=1){
  return [Math.max(0,visStart-overscan),Math.min(total,visEnd+overscan)];
 }
 function hydrateVisibleRange(root,source,total,raw,overscan=1){
- let [start,end]=visibleFrameRange(root,total,overscan);
+ const winH=window.innerHeight||(document.documentElement&&document.documentElement.clientHeight)||0;
+ const winY=window.scrollY||0;
+ let start,end,usedCache=false;
+ if(overscan===0&&!paused&&lastScopeTotal===total&&lastScopeRaw===raw&&root.scrollTop===0&&winH===lastScopeWinH&&winY===lastScopeWinY&&lastScopeEnd>0){
+  start=lastScopeStart;end=lastScopeEnd;usedCache=true;
+ }else{
+  [start,end]=visibleFrameRange(root,total,overscan);
+ }
  let heightChanged=false;
  if(start>0&&updateFrameRow(frameRows[0],source[0],raw))heightChanged=true;
  for(let i=start;i<end;i++){
   if(updateFrameRow(frameRows[i],source[i],raw))heightChanged=true;
  }
  if(heightChanged){
+  invalidateVisibleScopeCache();
   const [start2,end2]=visibleFrameRange(root,total,overscan);
   for(let i=start2;i<end2;i++){
    if(i<start||i>=end)updateFrameRow(frameRows[i],source[i],raw);
   }
   start=Math.min(start,start2);end=Math.max(end,end2);
+ }else if(!usedCache&&overscan===0&&!paused&&root.scrollTop===0){
+  lastScopeTotal=total;lastScopeRaw=raw;lastScopeStart=start;lastScopeEnd=end;lastScopeWinH=winH;lastScopeWinY=winY;
  }
  return [start,end];
 }
 function renderFrames(viewportOnly=false){
  updateFrameViewState();
  if(!framesEl){framesEl=$('frames');frameCountEl=$('frameCount');filterEl=$('filter');frameChannelEl=$('frameChannel');viewLiveEl=$('view-live');}
- const limitsKey=rxSaveLimit+':'+txSaveLimit;
  let advancedDisplay=false;
  // FrameHistory creates a new snapshot when its rings advance. Keep the last
  // displayed snapshot for Pause without copying the full history each paint.
@@ -416,7 +455,7 @@ function renderFrames(viewportOnly=false){
   advancedDisplay=displayedFrameHistory!==prevDisplayed;
   dirty=false;lastPaintedRxVersion=nextRxV;lastPaintedTxVersion=nextTxV;lastFramePaintAt=performance.now();
  }
- else if(frozenFrameHistory!==null&&frozenLimitsKey!==limitsKey){frozenFrameHistory=boundedFrameHistory(frozenFrameHistory);frozenLimitsKey=limitsKey;}
+ else if(frozenFrameHistory!==null){const limitsKey=rxSaveLimit+':'+txSaveLimit;if(frozenLimitsKey!==limitsKey){frozenFrameHistory=boundedFrameHistory(frozenFrameHistory);frozenLimitsKey=limitsKey;}}
  const history=paused?(frozenFrameHistory||EMPTY_FRAME_DATA):displayedFrameHistory;
  const rawFilter=filterEl.value;
  const query=rawFilter?rawFilter.trim().replace(/^0x/i,'').toUpperCase():'';
@@ -448,7 +487,8 @@ function renderFrames(viewportOnly=false){
   if(advancedDisplay)frameHistory.releasePreviousDisplay();
   return;
  }
- if(root.firstElementChild&&!root.firstElementChild.classList.contains('frame'))root.replaceChildren();
+ const firstChild=root.firstElementChild;
+ if(firstChild&&firstChild!==frameRows[0]&&!firstChild.classList.contains('frame'))root.replaceChildren();
  while(root.childElementCount>visibleCount){
   const removed=root.lastElementChild;
   removed.frame=null;
@@ -456,12 +496,13 @@ function renderFrames(viewportOnly=false){
  }
  for(let i=visibleCount;i<frameRows.length;i++)frameRows[i].frame=null;
  const raw=frameFilter==='fail';
- const domChildren=root.children;
- const canScope=!!viewportOnly&&!paused&&!kind&&!query&&!channel&&visibleCount>16&&root.childElementCount===visibleCount&&root.firstElementChild===frameRows[0];
+ const canScope=!!viewportOnly&&!paused&&!kind&&!query&&!channel&&visibleCount>16&&firstChild===frameRows[0]&&root.childElementCount===visibleCount;
  if(canScope){
   const [start,end]=hydrateVisibleRange(root,visibleSource,visibleCount,raw,0);
   hasDeferredFrameRows=start>0||end<visibleCount;
  }else{
+  invalidateVisibleScopeCache();
+  const domChildren=root.children;
   for(let i=0;i<visibleCount;i++){
    const row=frameRows[i]||(frameRows[i]=createFrameRow());
    row._rowIndex=i;
@@ -508,6 +549,7 @@ function hydrateVisibleFrameRows(){
  scheduleScrollSettle();
 }
 function scheduleScrollHydrate(){
+ invalidateVisibleScopeCache();
  if(!hasDeferredFrameRows||paused||scrollHydrateTimer)return;
  const elapsed=performance.now()-lastScrollHydrateAt;
  if(elapsed<0||elapsed>=16){
@@ -519,11 +561,13 @@ function scheduleScrollHydrate(){
 }
 function togglePause(){
  paused=!paused;if(paused){cancelFramePaint();frameHistory.pinAll();}frozenFrameHistory=paused?displayedFrameHistory.slice():null;frozenLimitsKey=paused?rxSaveLimit+':'+txSaveLimit:'';
- $('pauseButton').classList.toggle('active',paused);$('pauseButton').setAttribute('aria-label',paused?'恢复显示':'暂停显示');$('pauseButton').setAttribute('aria-pressed',String(paused));renderFrames();
+ $('pauseButton').classList.toggle('active',paused);$('pauseButton').setAttribute('aria-label',paused?'恢复显示':'暂停显示');$('pauseButton').setAttribute('aria-pressed',String(paused));renderFrames();updateChannelLoads(performance.now());renderDeviceRates();
 }
 function clearFrames(){cancelFramePaint();frames=[];displayedFrameHistory=[];if(paused){frozenFrameHistory=[];frozenLimitsKey=rxSaveLimit+':'+txSaveLimit;}dirty=false;renderFrames();toast('帧记录已清空，设备统计继续')}
 // Shared iOS theme & segmented-control helpers used by both Android and Desktop views.
 const THEME_STORAGE_KEY='canScopeThemeV1';
+const ACCENT_STORAGE_KEY='canScopeAccentV1';
+const ACCENT_PRESETS={cyan:'#65E6CB',blue:'#007AFF',purple:'#AF52DE',orange:'#FF9500'};
 const themeChannel=typeof BroadcastChannel==='function'?(()=>{try{return new BroadcastChannel(THEME_STORAGE_KEY)}catch(e){return null}})():null;
 function normalizeThemeMode(mode){return mode==='light'||mode==='dark'?mode:'auto'}
 function resolveThemeMode(mode){
@@ -576,10 +620,16 @@ window.setAppTheme=function(mode){
  return next;
 };
 window.getAppTheme=function(){return currentThemeMode||readStoredThemeMode();};
+function normalizeAccent(value){return typeof value==='string'&&/^#[0-9a-fA-F]{6}$/.test(value)?value.toUpperCase():ACCENT_PRESETS.cyan}
+function readStoredAccent(){try{return normalizeAccent(localStorage.getItem(ACCENT_STORAGE_KEY)||ACCENT_PRESETS.cyan)}catch(e){return ACCENT_PRESETS.cyan}}
+function syncAccentButtons(value){document.querySelectorAll('#accentControl button[data-accent-option]').forEach(btn=>{const active=normalizeAccent(btn.dataset.accentOption)===value;btn.setAttribute('aria-pressed',String(active));btn.classList.toggle('active',active);});const input=$('accentColor');if(input&&/^#[0-9a-fA-F]{6}$/.test(value))input.value=value}
+window.applyAppAccent=function(value,options){const next=normalizeAccent(value),persist=!options||options.persist!==false;document.documentElement.style.setProperty('--can-accent',next);document.documentElement.style.setProperty('--ios-blue',next);document.documentElement.style.setProperty('--ios-blue-hover',next);document.documentElement.style.setProperty('--ios-blue-tint',next+'22');document.documentElement.style.setProperty('--cyan',next);if(persist)try{localStorage.setItem(ACCENT_STORAGE_KEY,next)}catch(e){}syncAccentButtons(next);window.dispatchEvent(new CustomEvent('can-accent-change',{detail:{accent:next}}));return next}
+window.setAppAccent=function(value){const next=window.applyAppAccent(value,{persist:true});if(themeChannel){try{themeChannel.postMessage({accent:next})}catch(e){}}if(native()&&typeof native().setThemeAccent==='function'){try{native().setThemeAccent(next)}catch(e){}}return next}
+window.getAppAccent=function(){return readStoredAccent()}
 if(themeChannel){
  themeChannel.onmessage=event=>{
-  const incoming=event&&event.data&&event.data.mode;
-  if(incoming==='auto'||incoming==='light'||incoming==='dark')window.applyAppTheme(incoming);
+  const data=event&&event.data||{},incoming=data.mode;
+  if(incoming==='auto'||incoming==='light'||incoming==='dark')window.applyAppTheme(incoming);if(data.accent)window.applyAppAccent(data.accent,{persist:false});
  };
 }
 window.addEventListener('storage',event=>{
@@ -594,6 +644,7 @@ try{
  }
 }catch(e){}
 window.applyAppTheme(readStoredThemeMode(),{force:true,persist:true});
+window.applyAppAccent(readStoredAccent(),{persist:false});
 window.createIosSegmented=function(selectEl,ariaLabel){
  if(!selectEl||selectEl._iosSegmented)return selectEl&&selectEl._syncSegmented||(()=>{});
  selectEl.classList.add('ios-segmented-native');
@@ -889,11 +940,10 @@ window.createIosSegmented=function(selectEl,ariaLabel){
 })();
 let rxSaveLimit=300,txSaveLimit=300,rateSample=null,rxRate=null,txRate=null;
 let monitorMode=0;
-let lastHistoryNoteKey='',lastFailureKey='';
+let lastNoteRx=-1,lastNoteTx=-1,lastNoteFw=-1,lastNoteApp=-1,lastFailureVal=undefined,lastFailureSup=-1;
 function updateHistoryNote(){
- const key=rxSaveLimit+':'+txSaveLimit+':'+firmwareDrops+':'+appDrops;
- if(key===lastHistoryNoteKey)return;
- lastHistoryNoteKey=key;
+ if(rxSaveLimit===lastNoteRx&&txSaveLimit===lastNoteTx&&firmwareDrops===lastNoteFw&&appDrops===lastNoteApp)return;
+ lastNoteRx=rxSaveLimit;lastNoteTx=txSaveLimit;lastNoteFw=firmwareDrops;lastNoteApp=appDrops;
  setFrameText($('lossNote'),'内存记录上限 RX '+rxSaveLimit+' / TX '+txSaveLimit+' · 单次显示最新 80 条匹配记录 · 设备监控丢弃 '+firmwareDrops+' · App 丢弃 '+appDrops+' · 暂停仅冻结列表，筛选作用于暂停快照；设备统计继续更新。');
 }
 function boundedFrameHistory(history){let rx=0,tx=0;return history.filter(f=>f.kind===1?++rx<=rxSaveLimit:++tx<=txSaveLimit)}
@@ -901,86 +951,166 @@ function trimHistory(){frameHistory.resize(rxSaveLimit,txSaveLimit)}
 function applyHistoryLimits(){const read=id=>{const text=$(id).value.trim(),n=Number(text);if(!text||!Number.isInteger(n)||n<0||n>10000)throw Error('上限必须是 0–10000 的整数');return n};try{const rx=read('rxLimit'),tx=read('txLimit');rxSaveLimit=rx;txSaveLimit=tx;try{ConfigIO.writeField('historyLimits',{rx,tx})}catch(e){}trimHistory();if(frozenFrameHistory!==null){frozenFrameHistory=boundedFrameHistory(frozenFrameHistory);frozenLimitsKey=rxSaveLimit+':'+txSaveLimit;}displayedFrameHistory=boundedFrameHistory(displayedFrameHistory);renderFrames();updateHistoryNote();$('historyResult').textContent='已应用：RX '+rx+'，TX '+tx}catch(e){$('historyResult').textContent=e.message}}
 (function(){try{const v=ConfigIO.readField('historyLimits');if(v&&Number.isInteger(v.rx)&&Number.isInteger(v.tx)&&v.rx>=0&&v.rx<=10000&&v.tx>=0&&v.tx<=10000){rxSaveLimit=v.rx;txSaveLimit=v.tx}}catch(e){}trimHistory();lastPaintedRxVersion=frameHistory.rx.version;lastPaintedTxVersion=frameHistory.tx.version;$('rxLimit').value=rxSaveLimit;$('txLimit').value=txSaveLimit;updateHistoryNote()})();
 function renderFailureCount(){
- const supported=!!window.cleanTxCounters,key=cleanFailureCount+':'+(supported?1:0);
- if(key===lastFailureKey)return;
- lastFailureKey=key;
+ const supported=window.cleanTxCounters?1:0;
+ if(cleanFailureCount===lastFailureVal&&supported===lastFailureSup)return;
+ lastFailureVal=cleanFailureCount;lastFailureSup=supported;
  const el=$('errorCount');
  setFrameText(el,cleanFailureCount===null?'—':supported?cleanFailureCount.toLocaleString():'需更新');
- el.classList.toggle('red',supported&&cleanFailureCount>0);
+ el.classList.toggle('red',!!(supported&&cleanFailureCount>0));
  el.title=supported?'累计通信失败次数':'更新 ESP32 固件后显示准确的通信失败次数';
 }
+let rxCountEl=null,txCountEl=null,rateEl=null,rateHintEl=null,rxGraphEl=null,txGraphEl=null,busStatusEl=null;
+let lastRatesState=-1,lastRatesWin=-1,lastRxText='',lastTxText='',lastSumText='';
 function resetMonitorMetrics(){cleanFailureCount=null;window.cleanTxCounters=false;renderFailureCount();monitorMode=0;resetDropWindows();clearDeviceRates();resetChannelLoads()}
 function clearDeviceRates(){rateSample=null;rxRate=txRate=null;renderDeviceRates()}
 function receiveDeviceRates(a,age=0){
  const windowUs=u32(a,12),bitrate=u32(a,16);
- if(!connected||monitorMode!==0||a[2]!==0||a[3]!==0||windowUs<1000000||![125000,250000,500000,1000000].includes(bitrate))return;
+ if(!connected||monitorMode!==0||a[2]!==0||a[3]!==0||windowUs<1000000||!isValidBitrate(bitrate))return;
  const rx=u32(a,4)*1000000/windowUs,tx=u32(a,8)*1000000/windowUs;
  if(rx>50000||tx>50000)return;
  // Arrival time is only a freshness check. The rate denominator is the
  // actual ESP32 sampling window, even when BLE delivers windows in a burst.
- rateSample={time:performance.now()-Math.max(0,age),windowUs,bitrate};rxRate=rx;txRate=tx;renderDeviceRates();
+ const time=performance.now()-Math.max(0,age);
+ if(rateSample){rateSample.time=time;rateSample.windowUs=windowUs;rateSample.bitrate=bitrate;}
+ else rateSample={time,windowUs,bitrate};
+ rxRate=rx;txRate=tx;
+ if(!deferHeavyMetricPaint())renderDeviceRates();
 }
 function renderDeviceRates(){
- const fresh=connected&&monitorMode===0&&rateSample&&performance.now()-rateSample.time<=4000;
- setFrameText($('rxCount'),fresh?formatRate(rxRate):'—');
- setFrameText($('txCount'),fresh?formatRate(txRate):'—');
- setFrameText($('rate'),fresh?formatRate(rxRate+txRate)+' 帧/秒':'等待速率数据');
- const hint=fresh?'ESP32 实际统计窗口 '+(rateSample.windowUs/1000000).toFixed(2)+' 秒 · 全部 CAN ID；列表筛选不影响速率。':!connected?'连接后读取 ESP32 实际收发速率。':monitorMode!==0?'进入通道监控后读取收发速率。':rateSample?'设备速率统计超时，等待新数据。':'等待设备时间统计；需配套 1.16.3 或更新固件，不再按蓝牙到达间隔估算。';
- setFrameText($('rateHint'),hint);
+ const fresh=!!(connected&&monitorMode===0&&rateSample&&performance.now()-rateSample.time<=4000);
+ if(!fresh){
+  const state=!connected?0:monitorMode!==0?1:rateSample?2:3;
+  if(state===lastRatesState)return;
+  lastRatesState=state;lastRatesWin=-1;lastRxText='';lastTxText='';lastSumText='';
+  if(!rxCountEl){rxCountEl=$('rxCount');txCountEl=$('txCount');rateEl=$('rate');rateHintEl=$('rateHint');}
+  setFrameText(rxCountEl,'—');
+  setFrameText(txCountEl,'—');
+  setFrameText(rateEl,'等待速率数据');
+  setFrameText(rateHintEl,state===0?'连接后读取 ESP32 实际收发速率。':state===1?'进入通道监控后读取收发速率。':state===2?'设备速率统计超时，等待新数据。':'等待设备时间统计；需配套 1.16.3 或更新固件，不再按蓝牙到达间隔估算。');
+  return;
+ }
+ if(!rxCountEl){rxCountEl=$('rxCount');txCountEl=$('txCount');rateEl=$('rate');rateHintEl=$('rateHint');}
+ const rxText=rxRate===0?'0':formatRate(rxRate);
+ const txText=txRate===0?'0':formatRate(txRate);
+ const sumText=txRate===0?rxText:rxRate===0?txText:formatRate(rxRate+txRate);
+ const winHundredths=Math.round(rateSample.windowUs/10000);
+ if(lastRatesState!==4||rxText!==lastRxText){setFrameText(rxCountEl,rxText);lastRxText=rxText;}
+ if(lastRatesState!==4||txText!==lastTxText){setFrameText(txCountEl,txText);lastTxText=txText;}
+ if(lastRatesState!==4||sumText!==lastSumText){setFrameText(rateEl,sumText+' 帧/秒');lastSumText=sumText;}
+ if(lastRatesState!==4||winHundredths!==lastRatesWin){
+  setFrameText(rateHintEl,'ESP32 实际统计窗口 '+(rateSample.windowUs/1000000).toFixed(2)+' 秒 · 全部 CAN ID；列表筛选不影响速率。');
+  lastRatesWin=winHundredths;
+ }
+ lastRatesState=4;
 }
 const rateFormatter=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1});
 function formatRate(n){return rateFormatter.format(n)}
 // Event 0x22 is measured at the CAN controller. UI arrival time only
 // determines freshness; each port owns its bitrate and hardware sample window.
 const channelLoads=[null,null];
+let channelLoadEls=null,channelLoadBarEls=null,channelLoadRateEls=null;
+const lastLoadWidths=['',''],lastLoadStates=[-1,-1],lastLoadPercents=[-1,-1],lastLoadBitrates=[-1,-1];
 function resetChannelLoads(){
  channelLoads.fill(null);updateChannelLoads(performance.now());
 }
 function receiveChannelLoad(a,age){
  const port=a[2],fd=a[3],rxBits=u32(a,4),hundredths=u32(a,8),windowUs=u32(a,12),bitrate=u32(a,16);
  if(!connected||monitorMode!==0||window.uartMode||port<1||port>2||fd>1||hundredths>10000||
-    (fd&&hundredths!==0)||windowUs<1000000||![125000,250000,500000,1000000].includes(bitrate))return;
- const now=performance.now();
- channelLoads[port-1]={fd,percent:hundredths/100,rxBits,windowUs,bitrate,time:now-Math.max(0,age)};
- updateChannelLoads(now);
+    (fd&&hundredths!==0)||windowUs<1000000||!isValidBitrate(bitrate))return;
+ const now=performance.now(),time=now-Math.max(0,age),percent=hundredths/100;
+ const existing=channelLoads[port-1];
+ if(existing){existing.fd=fd;existing.percent=percent;existing.rxBits=rxBits;existing.windowUs=windowUs;existing.bitrate=bitrate;existing.time=time;}
+ else channelLoads[port-1]={fd,percent,rxBits,windowUs,bitrate,time};
+ if(!deferHeavyMetricPaint())updateChannelLoads(now);
 }
-const lastLoadWidths=['',''];
 function updateChannelLoads(now){
+ if(!channelLoadEls){
+  channelLoadEls=[$('channelLoad1'),$('channelLoad2')];
+  channelLoadBarEls=[$('channelLoadBar1'),$('channelLoadBar2')];
+  channelLoadRateEls=[$('channelLoadRate1'),$('channelLoadRate2')];
+ }
  for(let i=0;i<channelLoads.length;i++){
-  const sample=channelLoads[i],port=i+1;
-  const fresh=connected&&monitorMode===0&&!window.uartMode&&sample&&now-sample.time<=4000;
-  const percent=fresh&&!sample.fd?sample.percent:null;
-  setFrameText($('channelLoad'+port),percent!==null?'≈ '+percent.toFixed(2)+'%':fresh?'含 FD 帧':'—');
-  const width=(percent??0)+'%';
-  if(lastLoadWidths[i]!==width){$('channelLoadBar'+port).style.width=width;lastLoadWidths[i]=width;}
-  setFrameText($('channelLoadRate'+port),fresh?(sample.bitrate===1000000?'1 Mbit/s':sample.bitrate/1000+' kbit/s'):'—');
+  const sample=channelLoads[i];
+  const fresh=!!(connected&&monitorMode===0&&!window.uartMode&&sample&&now-sample.time<=4000);
+  const state=fresh?(sample.fd?2:1):0;
+  const percent=state===1?sample.percent:-1;
+  const bitrate=fresh?sample.bitrate:0;
+  if(state===lastLoadStates[i]&&percent===lastLoadPercents[i]&&bitrate===lastLoadBitrates[i])continue;
+  const bitrateChanged=bitrate!==lastLoadBitrates[i];
+  lastLoadStates[i]=state;lastLoadPercents[i]=percent;lastLoadBitrates[i]=bitrate;
+  setFrameText(channelLoadEls[i],state===1?'≈ '+percent.toFixed(2)+'%':state===2?'含 FD 帧':'—');
+  const width=(state===1?percent:0)+'%';
+  if(lastLoadWidths[i]!==width){channelLoadBarEls[i].style.width=width;lastLoadWidths[i]=width;}
+  if(bitrateChanged)setFrameText(channelLoadRateEls[i],fresh?(bitrate===1000000?'1 Mbit/s':bitrate/1000+' kbit/s'):'—');
  }
 }
 const GRAPH_X=Array.from({length:30},(_,i)=>(i?' L':'M')+(i*600/29).toFixed(1)+' ');
+const GRAPH_Y=Array.from({length:67},(_,i)=>String(i));
+const FLAT_GRAPH_CACHE=new Array(67);
+function flatGraphPath(y){
+ let d=FLAT_GRAPH_CACHE[y];
+ if(d===undefined){
+  const ys=GRAPH_Y[y];
+  d='';
+  for(let i=0;i<30;i++)d+=GRAPH_X[i]+ys;
+  FLAT_GRAPH_CACHE[y]=d;
+ }
+ return d;
+}
 let lastRxGraphD='',lastTxGraphD='';
-function buildGraphPath(arr,max){
+function buildGraphPath(arr,head,max){
  let out='';
- for(let i=0;i<arr.length;i++)out+=GRAPH_X[i]+(62-arr[i]/max*55).toFixed(1);
+ const inv=55/max;
+ for(let i=0;i<30;i++){
+  const idx=(head+i)%30;
+  let y=Math.round(62-arr[idx]*inv);
+  if(y<0)y=0;else if(y>66)y=66;
+  out+=GRAPH_X[i]+GRAPH_Y[y];
+ }
  return out;
 }
+function clampGraphY(v){return v<0?0:v>66?66:v;}
+let lastMonitorTickAt=0;
 function updateMonitor(){
  const now=performance.now();
+ lastMonitorTickAt=now;
+ // Under heavy flood, unify frame-list and metric/SVG DOM writes onto this
+ // single 1 Hz tick, painting rows first so viewport checks read clean layout.
+ if(!paused&&!document.hidden&&lastPaintDeltaFrames>=250&&hasPendingFramePaint()&&now-lastFramePaintAt>=500){
+  flushFramePaint(true);
+ }
  renderDropRates(now);updateChannelLoads(now);
  const fresh=connected&&rateSample&&now-rateSample.time<=4000;
- rxHistory.push(fresh&&rxRate!==null?rxRate:0);rxHistory.shift();
- txHistory.push(fresh&&txRate!==null?txRate:0);txHistory.shift();
+ rxHistory[graphHead]=fresh&&rxRate!==null?rxRate:0;
+ txHistory[graphHead]=fresh&&txRate!==null?txRate:0;
+ graphHead=(graphHead+1)%30;
  bucketRx=bucketTx=0;
- let max=4;
- for(let i=0;i<rxHistory.length;i++){if(rxHistory[i]>max)max=rxHistory[i];if(txHistory[i]>max)max=txHistory[i];}
- const rxD=buildGraphPath(rxHistory,max),txD=buildGraphPath(txHistory,max);
- if(rxD!==lastRxGraphD){$('rxGraph').setAttribute('d',rxD);lastRxGraphD=rxD;}
- if(txD!==lastTxGraphD){$('txGraph').setAttribute('d',txD);lastTxGraphD=txD;}
+ let max=4,rxMin=Infinity,rxMax=0,txMin=Infinity,txMax=0;
+ for(let i=0;i<30;i++){
+  const r=rxHistory[i],t=txHistory[i];
+  if(r<rxMin)rxMin=r;if(r>rxMax)rxMax=r;
+  if(t<txMin)txMin=t;if(t>txMax)txMax=t;
+ }
+ if(rxMax>max)max=rxMax;if(txMax>max)max=txMax;
+ if(max>graphScaleMax||max<graphScaleMax*0.6){
+  const target=max<=4?4:max*1.1;
+  const step=target<=20?2:target<=100?10:target<=500?25:50;
+  graphScaleMax=Math.max(4,Math.ceil(target/step)*step);
+ }
+ const inv=55/graphScaleMax;
+ const rxYTop=clampGraphY(Math.round(62-rxMax*inv)),rxYBot=clampGraphY(Math.round(62-rxMin*inv));
+ const txYTop=clampGraphY(Math.round(62-txMax*inv)),txYBot=clampGraphY(Math.round(62-txMin*inv));
+ const rxD=rxYTop===rxYBot?flatGraphPath(rxYTop):buildGraphPath(rxHistory,graphHead,graphScaleMax);
+ const txD=txYTop===txYBot?flatGraphPath(txYTop):buildGraphPath(txHistory,graphHead,graphScaleMax);
+ if(!rxGraphEl){rxGraphEl=$('rxGraph');txGraphEl=$('txGraph');busStatusEl=$('busStatus');}
+ if(rxD!==lastRxGraphD){rxGraphEl.setAttribute('d',rxD);lastRxGraphD=rxD;}
+ if(txD!==lastTxGraphD){txGraphEl.setAttribute('d',txD);lastTxGraphD=txD;}
  renderDeviceRates();
  if(connected&&Date.now()-lastStatus>4000){
-  setFrameText($('busStatus'),'设备状态更新超时，请检查连接');
+  setFrameText(busStatusEl,'设备状态更新超时，请检查连接');
  }
 }
-const FRAME_PAINT_NORMAL_MS=200,FRAME_PAINT_FLOOD_MS=500;
+const FRAME_PAINT_NORMAL_MS=200,FRAME_PAINT_FLOOD_MS=500,FRAME_PAINT_HEAVY_MS=1000;
 function hasPendingFramePaint(){
  return dirty||frameHistory.rx.version!==lastPaintedRxVersion||frameHistory.tx.version!==lastPaintedTxVersion;
 }
@@ -998,13 +1128,20 @@ function flushFramePaint(viewportOnly=false){
 }
 function onScheduledFramePaint(){
  framePaintTimer=0;
+ if(lastPaintDeltaFrames>=250&&lastMonitorTickAt>0&&!paused&&!document.hidden){
+  const sinceTick=performance.now()-lastMonitorTickAt;
+  if(sinceTick>=900&&sinceTick<1050){
+   framePaintTimer=setTimeout(onScheduledFramePaint,80);
+   return;
+  }
+ }
  flushFramePaint(true);
 }
 function scheduleFramePaint(){
  if(framePaintTimer||paused||document.hidden)return;
  const live=viewLiveEl||(viewLiveEl=$('view-live'));
  if(!live||live.hidden)return;
- const interval=lastPaintDeltaFrames>=100?FRAME_PAINT_FLOOD_MS:FRAME_PAINT_NORMAL_MS;
+ const interval=lastPaintDeltaFrames>=250?FRAME_PAINT_HEAVY_MS:lastPaintDeltaFrames>=100?FRAME_PAINT_FLOOD_MS:FRAME_PAINT_NORMAL_MS;
  const elapsed=performance.now()-lastFramePaintAt;
  const delay=elapsed>=0&&elapsed<interval?interval-elapsed:0;
  framePaintTimer=setTimeout(onScheduledFramePaint,delay);
@@ -1013,5 +1150,5 @@ const liveFramesScrollEl=$('frames');
 if(liveFramesScrollEl)liveFramesScrollEl.addEventListener('scroll',scheduleScrollHydrate,{passive:true});
 window.addEventListener('scroll',scheduleScrollHydrate,{passive:true});
 window.addEventListener('resize',scheduleScrollHydrate,{passive:true});
-document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelFramePaint();else if(!paused&&!$('view-live').hidden&&hasPendingFramePaint())flushFramePaint(false)});
+document.addEventListener('visibilitychange',()=>{invalidateVisibleScopeCache();if(document.hidden)cancelFramePaint();else if(!paused&&!$('view-live').hidden&&hasPendingFramePaint())flushFramePaint(false)});
 setInterval(updateMonitor,1000);

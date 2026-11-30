@@ -12,7 +12,7 @@
 #include <stdatomic.h>
 
 static atomic_uint activity[BOARD_ACTIVITY_COUNT];
-static atomic_bool linked, alert_pending, pairing_pending;
+static atomic_bool linked, alert_pending, pairing_pending, pairing_confirmation_pending;
 static atomic_uint network_state, feedback_pending;
 // Stay silent until device_settings_init has restored the saved preference.
 static atomic_bool sound_enabled, beep_pending;
@@ -28,6 +28,7 @@ void board_status_led_activity(unsigned channel) {
 }
 void board_status_led_alert(void) {atomic_store(&alert_pending,true);}
 void board_status_led_pairing(bool active) {if(active)atomic_store(&pairing_started,esp_timer_get_time()/1000);atomic_store(&pairing_pending,active);}
+void board_status_led_pairing_confirmation(bool pending) {atomic_store(&pairing_confirmation_pending,pending);}
 // The selected number repeats as fast pulses followed by a one-second pause.
 void board_status_led_group(unsigned group, bool preview) {
     atomic_store(&group_display_at,(uint32_t)(esp_timer_get_time()/1000));
@@ -82,6 +83,8 @@ static void status_task(void *arg) {
     uint32_t beep_at=0,alarm_at=0;
 #if CONFIG_CAN_STATUS_LED
     uint32_t feedback_at=0;unsigned feedback=0;
+    uint32_t confirmation_at=0;
+    bool confirmation_seen=false;
 #endif
 #if CONFIG_CAN_STATUS_LED
     bool enabled[BOARD_ACTIVITY_COUNT]={0};
@@ -159,6 +162,14 @@ static void status_task(void *arg) {
         if(atomic_load(&group_preview) && (mode_color==1 || mode_color==4) &&
            !(overlay && feedback==BOARD_FEEDBACK_ERROR))
             visible=display && settings_on;
+        // Start the approval signal on a bright phase and give it priority
+        // while the BLE host is waiting for the key chord.
+        bool confirming=atomic_load(&pairing_confirmation_pending);
+        if(confirming){
+            if(!confirmation_seen)confirmation_at=now;
+            visible=((now-confirmation_at)/125)%2==0;
+        }
+        confirmation_seen=confirming;
         unsigned shown=visible?mode_color:UINT32_MAX;
         if(shown!=previous_color){
             if(shown==UINT32_MAX)rgb_set(0,0,0);

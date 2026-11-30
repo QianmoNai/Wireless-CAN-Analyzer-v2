@@ -35,7 +35,7 @@ class RingBuffer{
  replace(records){this.clear();for(let i=Math.min(records.length,this.capacity)-1;i>=0;i--)this.push(records[i])}
 }
 class FrameHistory{
- constructor(rx=300,tx=300){this.rx=new RingBuffer(rx);this.tx=new RingBuffer(tx);this.sequence=0;this.rxVersion=-1;this.txVersion=-1;this.cached=[];this.cachedPinned=false;this.pendingRelease=[];this.freePool=[]}
+ constructor(rx=300,tx=300){this.rx=new RingBuffer(rx);this.tx=new RingBuffer(tx);this.sequence=0;this.rxVersion=-1;this.txVersion=-1;this.cached=[];this.cachedPinned=false;this.pendingRelease=[];this.freePool=[];this.displayBufs=[[],[]];this.displayBufIdx=0}
  push(frame){const entry={...frame,order:++this.sequence};(frame.kind===1?this.rx:this.tx).push(entry,false,this.pendingRelease,this.freePool)}
  pushOwned(frame){frame.order=++this.sequence;(frame.kind===1?this.rx:this.tx).push(frame,true,this.pendingRelease,this.freePool)}
  claimReusable(kind){return (kind===1?this.rx:this.tx).claimReusable()}
@@ -51,10 +51,11 @@ class FrameHistory{
   pending.length=0;
  }
  resize(rx,tx){this.pinAll();this.freePool.length=0;this.rx.resize(rx);this.tx.resize(tx)}
- clear(){this.rx.clear();this.tx.clear();this.rxVersion=-1;this.txVersion=-1;this.cached=[];this.cachedPinned=false;this.pendingRelease.length=0;this.freePool.length=0}
+ clear(){this.rx.clear();this.tx.clear();this.rxVersion=-1;this.txVersion=-1;this.cached=[];this.cachedPinned=false;this.pendingRelease.length=0;this.freePool.length=0;this.displayBufs[0].length=0;this.displayBufs[1].length=0}
  replace(records){this.clear();for(let i=records.length-1;i>=0;i--)this.push(records[i])}
- _buildSnapshot(){
-  const rLen=this.rx.length,tLen=this.tx.length,out=new Array(rLen+tLen);
+ _fillSnapshot(out){
+  const rLen=this.rx.length,tLen=this.tx.length,total=rLen+tLen;
+  out.length=total;
   if(!tLen){
    const items=this.rx.items,cap=this.rx.capacity;
    let idx=this.rx.head;
@@ -72,15 +73,19 @@ class FrameHistory{
  displaySnapshot(){
   const rv=this.rx.version,tv=this.tx.version;
   if(rv===this.rxVersion&&tv===this.txVersion)return this.cached;
-  const out=this._buildSnapshot();
+  this.displayBufIdx^=1;
+  const out=this._fillSnapshot(this.displayBufs[this.displayBufIdx]);
   this.rx.markDisplayed();this.tx.markDisplayed();
   this.cached=out;this.cachedPinned=false;this.rxVersion=rv;this.txVersion=tv;
   return out;
  }
  snapshot(){
   const rv=this.rx.version,tv=this.tx.version;
-  if(rv===this.rxVersion&&tv===this.txVersion){if(!this.cachedPinned)this.pinAll();return this.cached;}
-  const out=this._buildSnapshot();
+  if(rv===this.rxVersion&&tv===this.txVersion){
+   if(!this.cachedPinned){this.cached=this.cached.slice();this.pinAll();}
+   return this.cached;
+  }
+  const out=this._fillSnapshot(new Array(this.rx.length+this.tx.length));
   this.pinAll();
   this.cached=out;this.rxVersion=rv;this.txVersion=tv;
   return out;

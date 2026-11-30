@@ -1,5 +1,6 @@
-"""Exercise the OTA client against a loopback TLS peer with a reboot boundary."""
+"""Exercise direct Wi-Fi connections and OTA across the reboot boundary."""
 import asyncio
+from contextlib import asynccontextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -10,10 +11,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from can_scope import firmware_update as ota
+from can_scope.transports import LanApprovalError, expect_lan_ready
 
 
 def test_image():
@@ -40,6 +42,78 @@ class ImageTests(unittest.TestCase):
                 path.write_bytes(damaged)
                 with self.assertRaises(ValueError):
                     ota.read_image(path)
+
+
+class GreetingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_direct_greetings(self):
+        for code in (b'OK01', b'SEND'):
+            reader = asyncio.StreamReader()
+            approval = Mock()
+            for byte in code + b'next':
+                reader.feed_data(bytes([byte]))
+            await expect_lan_ready(reader, code, 5, 'rejected', approval_pending=approval)
+            approval.assert_not_called()
+            self.assertEqual(await reader.readexactly(4), b'next')
+
+    async def test_legacy_wait_is_rejected_without_waiting_for_approval(self):
+        for answer in (b'WAIT', b'FAIL', TimeoutError(), ConnectionResetError(),
+                       asyncio.IncompleteReadError(b'O', 4)):
+            with self.subTest(answer=answer):
+                approval = Mock()
+                reader = Mock(readexactly=AsyncMock(side_effect=[b'WAIT', answer]))
+                with self.assertRaises(LanApprovalError):
+                    await expect_lan_ready(reader, b'OK01', 5, 'rejected', approval_pending=approval)
+                self.assertEqual(reader.readexactly.await_count, 1)
+                approval.assert_not_called()
+
+    async def test_ota_sends_body_directly_after_image_prefix(self):
+        image = test_image()
+        sessions = []
+        writer = Mock(drain=AsyncMock())
+        notices = []
+
+        @asynccontextmanager
+        async def session(_):
+            reader = asyncio.StreamReader()
+            sessions.append(reader)
+            if len(sessions) == 1:
+                reader.feed_data(b'SENDGOODBOOT')
+                yield reader, writer, bytes(32)
+            else:
+                yield reader, writer, image[176:208]
+
+        def progress(message):
+            if 'K1' in message:
+                self.assertEqual(writer.write.call_count, 1)
+            notices.append(message)
+
+        with patch.object(ota, 'session', session), patch.object(ota.asyncio, 'sleep', AsyncMock()):
+            result = await ota.install({}, image, progress)
+        self.assertIn('升级完成', result)
+        self.assertEqual(len(sessions), 2)
+        self.assertEqual(sum('K1' in message for message in notices), 0)
+        writes = [call.args[0] for call in writer.write.call_args_list]
+        self.assertEqual(writes[0][36:], image[:ota.PREFIX_SIZE])
+        self.assertEqual(b''.join(writes[1:-1]), image[ota.PREFIX_SIZE:])
+        self.assertEqual(writes[-1], b'BOOT')
+
+    async def test_ota_disconnect_after_wait_never_sends_image_body(self):
+        image = test_image()
+        reader = asyncio.StreamReader()
+        reader.feed_data(b'WAIT')
+        reader.feed_eof()
+        writer = Mock(drain=AsyncMock())
+
+        @asynccontextmanager
+        async def session(_):
+            yield reader, writer, bytes(32)
+
+        with patch.object(ota, 'session', Mock(side_effect=session)) as opened:
+            with self.assertRaises(LanApprovalError):
+                await ota.install({}, image, lambda _: None)
+            opened.assert_called_once_with({})
+        self.assertEqual(writer.write.call_count, 1)
+        self.assertEqual(writer.write.call_args.args[0][36:], image[:ota.PREFIX_SIZE])
 
 
 @unittest.skipUnless(shutil.which('openssl') and not os.getenv('CAN_TEST_NO_KEY_FILES'),
@@ -74,7 +148,7 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
     async def peer(self, r, w):
         try:
             auth = await r.readexactly(36)
-            if auth != b'OTA1' + bytes.fromhex(self.saved['token']):
+            if auth != b'OTA1' + bytes(32):
                 return
             w.write(b'OTA1' + self.running)
             await w.drain()

@@ -1,5 +1,6 @@
 package dev.qianmo.canview;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 /** Stream framing regression; generated data only, no physical CAN or TLS timing. */
 public class LanPacketReadTest {
@@ -9,8 +10,29 @@ public class LanPacketReadTest {
   Chunked(byte[] bytes,int limit){super(bytes);this.limit=limit;}
   public synchronized int read(byte[] b,int off,int len){calls++;return super.read(b,off,Math.min(len,limit));}
  }
+ static void directGreetings()throws IOException{
+  LanTransport t=new LanTransport(new LanTransport.Listener(){
+   public void connected(LanTransport s){throw new AssertionError();}
+   public void packet(LanTransport s,byte[] b){throw new AssertionError();}
+   public void failed(LanTransport s,String m){throw new AssertionError(m);}
+  });
+  DataInputStream ready=new DataInputStream(new Chunked("OK01x".getBytes(StandardCharsets.US_ASCII),1));
+  t.awaitReady(ready);check(ready.read()=='x');
+  for(String greeting:new String[]{"WAIT","WAITWAIT","WAITNO01"}){
+   DataInputStream legacy=new DataInputStream(new Chunked(greeting.getBytes(StandardCharsets.US_ASCII),3));
+   try{t.awaitReady(legacy);throw new AssertionError("Legacy approval firmware accepted");}
+   catch(IOException expected){check(expected.getMessage().contains("无需认证版本"));}
+   check(legacy.available()==greeting.length()-4);
+  }
+  try{t.awaitReady(new DataInputStream(new Chunked("NO01".getBytes(StandardCharsets.US_ASCII),1)));throw new AssertionError("Invalid greeting accepted");}
+  catch(IOException expected){check(expected.getMessage().contains("未接受局域网连接"));}
+  try{t.awaitReady(new DataInputStream(new ByteArrayInputStream(new byte[0])));throw new AssertionError("EOF ignored");}
+  catch(EOFException expected){}
+  t.close();
+ }
  static byte[] wire(int count){byte[] bytes=new byte[count*20];for(int i=0;i<count;i++){int at=i*20;bytes[at]=1;bytes[at+1]=(byte)(i%17==0?0x7f:1);for(int j=2;j<20;j++)bytes[at+j]=(byte)(i*29+j);}return bytes;}
  public static void main(String[] args)throws Exception{
+  directGreetings();
   final int total=100000;byte[] input=wire(total);List<byte[]> reference=new ArrayList<>();
   for(int i=0;i<total;i++)if(input[i*20+1]!=0x7f)reference.add(Arrays.copyOfRange(input,i*20,i*20+20));
   for(int size:new int[]{1,7,19,20,21,63,127,1280,4096}){

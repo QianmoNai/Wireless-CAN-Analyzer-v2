@@ -1,9 +1,11 @@
 """One serialized control owner per channel, isolated from Qt's render thread."""
 import asyncio
 from collections import deque
+from dataclasses import dataclass
 import json
+import re
 import time
-from .protocol import packet, u32, setting_command, can_command, secret, device_settings_command, device_settings_status, ble_pairing_command, ble_pairing_status, wifi_commands
+from .protocol import packet, u32, setting_command, can_command, ipv4, device_settings_command, device_settings_status, ble_pairing_command, ble_pairing_status, wifi_commands
 from .transports import BleTransport, LanTransport, scan_ble, discover
 from .usb_transport import UsbTransport, scan_usb, usb_identity, resolve_usb
 from .polling_status import message as polling_message
@@ -12,12 +14,40 @@ from .polling_status import message as polling_message
 UART_ACK_TIMEOUT = 3.0
 RX_BATCH_BYTES = 16 * 1024
 RX_BATCH_SECONDS = .004
+USB_WIFI_STATUS_TIMEOUT = 2.0
+USB_WIFI_CLEAR_TIMEOUT = 10.0
+USB_WIFI_POLL_SECONDS = .2
+
+
+@dataclass
+class PendingCanTx:
+    channel: int
+    fd_parts: tuple
+    received: int = 0
+    deadline: float | None = None
+    status: str = ''
+
+    def receive_fd(self, event):
+        index = event[8]
+        if self.status or not event[2] & 0x80 or index >= len(self.fd_parts):
+            return
+        part = self.fd_parts[index]
+        if event[2] & 0x3f != part[2] or event[3:16] != part[3:16]:
+            return
+        if event[2] & 0x40:
+            self.status = 'CAN FD 发送失败'
+        else:
+            self.received |= 1 << index
+            if self.received == (1 << len(self.fd_parts)) - 1:
+                self.status = 'CAN 发送成功（已收到 ACK）'
 
 
 class Channel:
     def __init__(self, emit, saved=None, save=lambda x: None):
         self.emit, self.save = emit, save
         self.saved = dict(saved or {})
+        self.saved.pop('fp', None)
+        self.saved.pop('token', None)
         self.mode = self.saved.get('mode', 'ble')
         self.transport = None
         self.ready = False
@@ -60,6 +90,7 @@ class Channel:
         self.current = None
         self.wifi_diagnostics = None
         self.usb_wifi_waiter = None
+        self.usb_wifi_operation = None
 
     def enable_wifi_diagnostics(self, log, slot=1):
         from .wifi_diagnostics import WifiDiagnostics
@@ -82,10 +113,15 @@ class Channel:
         self.emit('state', dict(value=value, message=message, name=self.name, transport=self.mode))
 
     def network_state(self):
-        self.emit('networkMode', dict(mode=self.mode, busy=self.busy, paired=bool(self.saved.get('token')), ip=self.saved.get('ip', '')))
+        self.emit('networkMode', dict(mode=self.mode, busy=self.busy, paired=False,
+                                      authenticated=False, ip=self.saved.get('ip', '')))
 
     def submit(self, name, args):
         if self.closed:
+            return
+        if self.busy and name in ('send', 'deviceSettings', 'blePair', 'uartSend',
+                                  'manual', 'setPolling', 'subscribe', 'connectionMode'):
+            self.emit('error', dict(message='Wi-Fi 配置进行中，请等待完成后再操作'))
             return
         if name == 'uartCancel':
             if self.uart_job and args == [self.uart_job['id']]:
@@ -198,9 +234,10 @@ class Channel:
             if self.mode == 'usb':
                 await scan_usb(lambda d: self.emit('device', d), include_all=bool(args and args[0]))
             elif self.mode == 'wifi':
-                if not self.saved.get('id'):
-                    raise ValueError('请先通过蓝牙读取网络状态，取得安全连接信息')
-                await discover(self.saved['id'], lambda d: self.emit('device', d))
+                def found_wifi(device):
+                    self.devices[device['address']] = device
+                    self.emit('device', device)
+                await discover(None, found_wifi)
             else:
                 self.devices = await scan_ble(lambda d: self.emit('device', d))
             self.state('idle', '搜索完成；可选择设备连接')
@@ -240,13 +277,19 @@ class Channel:
                         self.saved.pop('usb_identity', None)
                 elif target.startswith('wifi:'):
                     self.mode = 'wifi'
+                    selected = self.devices.get(target, {})
+                    identity = selected.get('id') if isinstance(selected, dict) else None
+                    if identity is None and self.saved.get('ip') == target[5:]:
+                        identity = self.saved.get('id')
                     # Association/DHCP and the embedded TLS accept loop may
                     # still be settling after a mode change. Retry connection
                     # setup only; a connected session never replays CAN writes.
                     for attempt in range(3):
                         self.transport = LanTransport(received, lost)
                         try:
-                            await self.transport.connect(target[5:], self.saved.get('fp'), self.saved.get('token'), identity=self.saved.get('id'))
+                            await self.transport.connect(
+                                target[5:], None, None, identity=identity,
+                            )
                             break
                         except (TimeoutError, ConnectionRefusedError, ConnectionResetError):
                             await self.transport.close()
@@ -255,6 +298,10 @@ class Channel:
                             self.state('connecting', f'等待 Wi-Fi 就绪，正在重试连接（{attempt+2}/3）…')
                             await asyncio.sleep(1)
                     self.saved['ip'] = target[5:]
+                    if identity:
+                        self.saved['id'] = identity
+                    else:
+                        self.saved.pop('id', None)
                 else:
                     self.mode = 'ble'
                     self.transport = BleTransport(received, lost)
@@ -275,7 +322,7 @@ class Channel:
             try:
                 if not self.ready or self.mode != 'wifi':
                     raise ValueError('请先通过 Wi-Fi 连接需要升级的分析仪')
-                target = {k: self.saved[k] for k in ('id', 'fp', 'token', 'ip')}
+                target = {k: self.saved[k] for k in ('id', 'ip') if k in self.saved}
                 image = await asyncio.to_thread(read_image, args[0])
                 await self.disconnect('已暂停采集，准备更新固件')
                 def progress(message):
@@ -325,8 +372,6 @@ class Channel:
             self.uart_job = job
             self.uart_task = asyncio.create_task(self.send_uart(job))
         elif name == 'send':
-            self.polls.clear()
-            self.query_metrics.clear()
             command = setting_command(args[0])
             if command[1] == 0x18 and not self.uart:
                 raise ValueError('请先在设备设置选择 UART 数据')
@@ -335,6 +380,16 @@ class Channel:
             if command[1] == 0x18 and self.uart_job:
                 raise ValueError('UART 批量发送进行中')
             await self.write(command)
+            if command[1] == 0x12:
+                # The firmware stops queries before applying a CAN bitrate.
+                # Read-only settings, names and compatibility commands do not
+                # cancel the user's confirmed query leases. UART selection
+                # and transport loss clear them when those changes arrive.
+                for key in self.polls:
+                    self.emit('queryState', dict(key=key, enabled=False,
+                                                message='正在应用 CAN 波特率，查询已停止'))
+                self.polls.clear()
+                self.query_metrics.clear()
             self.emit('writeDone', dict(success=True))
         elif name == 'manual':
             if self.uart:raise ValueError('当前为 UART 数据，请在设备设置切回 CAN')
@@ -342,18 +397,19 @@ class Channel:
                 raise ValueError('待确认发送过多，请等待结果')
             token = self.next_token()
             p = can_command(**args[0], token=token)
-            self.pending_tx[token] = (time.monotonic(), args[0].get('channel', 1))
+            fd_parts = tuple(p) if isinstance(p, (list, tuple)) else ()
+            pending = PendingCanTx(args[0].get('channel', 1), fd_parts)
+            self.pending_tx[token] = pending
             self.emit('manualResult', dict(token=token, status='等待 CAN 发送结果'))
             try:
-                if isinstance(p, (list, tuple)):
-                    for fragment in p:
-                        await self.write(fragment)
-                else:
-                    await self.write(p)
+                for fragment in fd_parts or (p,):
+                    await self.write(fragment)
             except BaseException:
-                self.pending_tx.pop(token, None)
-                self.emit('manualResult', dict(token=token, status='提交失败；结果未知'))
+                if self.pending_tx.pop(token, None) is not None:
+                    self.emit('manualResult', dict(token=token, status='提交失败；结果未知'))
                 raise
+            pending.deadline = time.monotonic() + 3
+            self.finish_manual(token, pending)
         elif name == 'setPolling':
             key, identifier, enabled, hz = args
             try:
@@ -414,29 +470,103 @@ class Channel:
             if not self.ready or not isinstance(self.transport, (BleTransport, UsbTransport)):
                 raise ValueError('请先通过 BLE 或 USB 连接设备')
             if isinstance(self.transport, UsbTransport):
-                if args[0] == 2: raise ValueError('USB 直连暂不扫描 Wi-Fi，请手动输入名称')
-                self.polls.clear();self.query_metrics.clear();self.busy=True
-                self.emit('wifiResult',dict(busy=True,message='正在通过可信 USB 直连配置 Wi-Fi'))
-                self.usb_wifi_waiter=asyncio.get_running_loop().create_future()
+                operation = args[0]
+                if operation not in (1, 6):
+                    raise ValueError('USB 直连仅支持读取和清除 Wi-Fi 配置；扫描和保存请使用 BLE')
+                self.busy = True
+                self.emit('wifiResult',dict(busy=True,message='正在通过 USB 直连处理 Wi-Fi 配置'))
+                message = 'Wi-Fi 操作未完成'
                 try:
-                    commands=[bytes([1])+bytes(19)] if args[0]==1 else [bytes([6])+bytes(19)] if args[0]==6 else wifi_commands(args[0],args[1],args[2],int(time.monotonic_ns()%255)+1)
-                    for command in commands: await self.transport.write(command)
-                    result=await asyncio.wait_for(self.usb_wifi_waiter,105)
-                    message='Wi-Fi 已更新；当前 IP '+result['ip'] if result['ip'] else 'Wi-Fi 设置已完成'
-                    self.emit('wifiResult',dict(busy=False,message=message))
+                    async with asyncio.timeout(USB_WIFI_CLEAR_TIMEOUT if operation == 6 else USB_WIFI_STATUS_TIMEOUT):
+                        result = await self.usb_wifi_request(1)
+                        if operation == 6:
+                            # Old firmware silently discarded USB CLEAR and
+                            # then reported idle. Require a completion receipt
+                            # before submitting this one-shot mutation.
+                            if not result['clear_receipt']:
+                                raise ValueError('当前固件不支持 USB 清除完成确认，请更新固件后再试')
+                            if result['busy']:
+                                raise ValueError('设备正在处理 Wi-Fi 操作，请稍后再试')
+                            baseline = result['clear_sequence']
+                            result = await self.usb_wifi_request(6)
+                            while result['busy'] or result['clear_sequence'] == baseline:
+                                if not result['clear_receipt']:
+                                    raise ValueError('USB 清除完成响应无效，结果未知；请重新读取状态')
+                                await asyncio.sleep(USB_WIFI_POLL_SECONDS)
+                                result = await self.usb_wifi_request(1)
+                            if not result['clear_receipt']:
+                                raise ValueError('USB 清除完成响应无效，结果未知；请重新读取状态')
+                            if result['error']:
+                                raise ValueError('设备未清除 Wi-Fi 配置，错误码 '+str(result['error']))
+                            if result['state'] != 0 or result['clear_sequence'] != (baseline + 1) & 0xffffffff:
+                                raise ValueError('USB 清除完成响应无效，结果未知；请重新读取状态')
+                            self.saved.pop('ip', None)
+                            self.persist()
+                            self.emit('wifiStatus', dict(result, cleared=True))
+                            message = '设备 Wi-Fi 配置已清除'
+                        else:
+                            message = '已读取设备 Wi-Fi 状态' + ('；当前 IP '+result['ip'] if result['ip'] else '')
+                except asyncio.CancelledError:
+                    message = 'Wi-Fi 操作已取消；结果未知，请重新读取状态'
+                    raise
+                except TimeoutError as exc:
+                    message = 'USB Wi-Fi 操作超时，结果未知；请重新读取状态'
+                    raise TimeoutError(message) from exc
+                except Exception as exc:
+                    message = 'Wi-Fi 操作失败：'+(str(exc) or type(exc).__name__)
+                    raise
                 finally:
                     self.usb_wifi_waiter=None;self.busy=False;self.network_state()
+                    self.emit('wifiResult',dict(busy=False,message=message))
                 return
-            self.polls.clear()
-            self.query_metrics.clear()
+            # Reading status or scanning networks does not change the CAN
+            # transport. Keep confirmed query leases for those operations;
+            # APPLY/CLEAR can reset the link and intentionally stop them.
+            operation = args[0] if args else None
+            if operation in (5, 6):
+                self.polls.clear()
+                self.query_metrics.clear()
             self.busy = True
-            self.emit('wifiResult', dict(busy=True, message='首次 BLE 配对需先由 USB 直连或已认证主机开启授权窗口；临时码只在系统配对窗口输入'))
+            self.emit('wifiResult', dict(busy=True, message='正在配置 Wi-Fi'))
+            message = 'Wi-Fi 操作未完成'
+            handoff = operation == 5 and isinstance(self.transport, BleTransport)
             try:
-                await asyncio.wait_for(self.transport.provision(*args, self.network_status, lambda rows: self.emit('wifiScan', dict(rows=rows))), 105)
-                self.emit('wifiResult', dict(busy=False, message='操作完成；局域网使用前请在设备设置切换到 Wi-Fi 模式'))
+                if handoff:
+                    await asyncio.wait_for(
+                        self.transport.provision(*args, self.network_status,
+                                                 lambda rows: self.emit('wifiScan', dict(rows=rows)),
+                                                 handoff=True), 105)
+                    # APPLY intentionally hands the radio from BLE to Wi-Fi;
+                    # close this stale BLE channel and leave the user in the
+                    # Wi-Fi transport ready to scan for the new IP.
+                    self.mode = 'wifi'
+                    self.persist()
+                    await self.disconnect('Wi-Fi 已提交，请扫描局域网设备')
+                    message = 'Wi-Fi 已更新，请扫描局域网设备连接'
+                else:
+                    await asyncio.wait_for(self.transport.provision(*args, self.network_status,
+                                                                     lambda rows: self.emit('wifiScan', dict(rows=rows))), 105)
+                    message = '操作完成；局域网使用前请在设备设置切换到 Wi-Fi 模式'
+            except asyncio.CancelledError:
+                message = 'Wi-Fi 操作已取消；结果未知，请重新读取状态'
+                raise
+            except Exception as exc:
+                message = 'Wi-Fi 操作失败：' + (str(exc) or type(exc).__name__)
+                raise
             finally:
                 self.busy = False
                 self.network_state()
+                self.emit('wifiResult', dict(busy=False, message=message))
+
+    async def usb_wifi_request(self, operation):
+        self.usb_wifi_waiter = asyncio.get_running_loop().create_future()
+        self.usb_wifi_operation = operation
+        try:
+            await self.transport.write(bytes([operation])+bytes(19))
+            return await asyncio.wait_for(self.usb_wifi_waiter, USB_WIFI_STATUS_TIMEOUT)
+        finally:
+            self.usb_wifi_waiter = None
+            self.usb_wifi_operation = None
 
     def uart_update(self, job, done=False, message=''):
         # Overwrite progress until the next UI batch; no per-segment UI trip.
@@ -519,16 +649,21 @@ class Channel:
             self.emit('error', dict(message='订阅未确认，请切换页面重试'))
 
     def network_status(self, value):
-        if all(value.get(k) for k in ('id', 'fp', 'token')):
-            secret(value['fp']); secret(value['token'])
-            if len(value['id']) != 12:
+        if value.get('id'):
+            if not isinstance(value['id'], str) or not re.fullmatch(r'[0-9a-fA-F]{12}', value['id']):
                 raise ValueError('设备标识无效')
-            self.saved.update({k:value[k] for k in ('id', 'fp', 'token')})
+            self.saved['id'] = value['id']
             if value.get('ip'):
-                self.saved['ip'] = value['ip']
+                self.saved['ip'] = ipv4(value['ip'])
             self.persist()
         self.emit('wifiStatus', {k:v for k,v in value.items() if k not in ('token', 'fp')})
         self.network_state()
+
+    def finish_manual(self, token, pending):
+        # A device result can arrive before the last transport write returns.
+        if pending.deadline is not None and pending.status and self.pending_tx.get(token) is pending:
+            del self.pending_tx[token]
+            self.emit('manualResult', dict(token=token, status=pending.status))
 
     def receive(self, p):
         if len(p) != 20 or p[0] != 1:
@@ -541,14 +676,21 @@ class Channel:
             if p[2] <= 1 and p[3] <= 4 and not any(p[12:16]):
                 ip='.'.join(str(x) for x in p[8:12]) if any(p[8:12]) else ''
                 if ip:self.saved['ip']=ip;self.persist()
-                self.emit('networkMode',dict(mode=self.mode,busy=self.busy,paired=bool(self.saved.get('token')),ip=ip))
+                self.emit('networkMode',dict(mode=self.mode,busy=self.busy,paired=False,authenticated=False,ip=ip))
             return
         if kind == 23:
-            if p[2] <= 9 and p[3] <= 4 and not any(p[5:8]) and not any(p[12:16]):
+            if p[2] <= 9 and p[3] <= 4 and p[4] <= 1 and not p[5] & ~1 and not any(p[6:8]) and (p[5] & 1 or not any(p[12:16])):
                 ip='.'.join(str(x) for x in p[8:12]) if any(p[8:12]) else ''
-                value=dict(state=p[3],error=p[2],busy=bool(p[4]),ip=ip)
+                value=dict(state=p[3],error=p[2],busy=bool(p[4]),ip=ip,transport='usb',
+                           clear_receipt=bool(p[5] & 1),clear_sequence=u32(p,12))
                 self.emit('wifiStatus',value)
-                if self.usb_wifi_waiter and not value['busy'] and not self.usb_wifi_waiter.done():self.usb_wifi_waiter.set_result(value)
+                if self.usb_wifi_waiter and not self.usb_wifi_waiter.done():self.usb_wifi_waiter.set_result(value)
+            return
+        if (kind == 18 and p[2] and self.mode == 'usb' and self.usb_wifi_waiter
+                and p[3] == self.usb_wifi_operation and isinstance(self.transport, UsbTransport)
+                and u32(p, 4) == self.transport.session):
+            if not self.usb_wifi_waiter.done():
+                self.usb_wifi_waiter.set_exception(ValueError('设备拒绝 USB Wi-Fi 操作，错误码 '+str(p[2])))
             return
         waiter = self.waiters.get((kind, u32(p, 16)))
         if waiter and not waiter.done():
@@ -562,6 +704,9 @@ class Channel:
                 self.query_metrics.clear()
                 self.detail = ''
             elif previous_uart:
+                # UART owns the data lane and invalidates the device's CAN
+                # telemetry subscription. Reapply it when CAN returns.
+                self.subscription = None
                 if self.uart_job:
                     self.uart_job['stop'] = '数据类型已改变，已停止后续发送'
                 self.enqueue('subscribe', [])
@@ -592,13 +737,19 @@ class Channel:
         # Classic TX completions in firmware 2.0.5 can omit the channel on
         # success or overlap it with the stuffing error bit on failure.
         tx_channel = None
-        if kind in (2, 3) and u32(p, 16) in self.pending_tx:
-            _, tx_channel = self.pending_tx.pop(u32(p, 16))
-            arbitration = (p[2] & 0xfc) in (0x80, 0xa0)
-            status = ('CAN 发送成功（已收到 ACK）' if kind == 2 else
-                      'CAN 仲裁丢失；本次未发送成功，未自动重发' if arbitration else
-                      'CAN 发送失败，错误标志 0x%02X'%p[2])
-            self.emit('manualResult', dict(token=u32(p, 16), status=status))
+        if kind in (2, 3, 0x1d):
+            token = u32(p, 16)
+            pending = self.pending_tx.get(token)
+            if pending and not pending.status:
+                if kind == 0x1d:
+                    pending.receive_fd(p)
+                elif not pending.fd_parts:
+                    tx_channel = pending.channel
+                    arbitration = (p[2] & 0xfc) in (0x80, 0xa0)
+                    pending.status = ('CAN 发送成功（已收到 ACK）' if kind == 2 else
+                                      'CAN 仲裁丢失；本次未发送成功，未自动重发' if arbitration else
+                                      'CAN 发送失败，错误标志 0x%02X'%p[2])
+                self.finish_manual(token, pending)
         if kind == 18 and p[2]:
             self.emit('error', dict(message='设备拒绝通信命令，状态码 '+str(p[2])))
         if kind == 11 and (not self.detail or u32(p, 4) != self.revision):
@@ -627,6 +778,10 @@ class Channel:
         if kind in (1, 2, 3) and self.applied_mode != 0:
             return
         queue = self.packets if kind in (1, 2, 3, 11, 19) else self.controls
+        # A burst of FD completions can fill the display queue between timer
+        # ticks. Hand off the waiting batch if the page can accept it now.
+        if kind == 0x1d and p[2] & 0x80 and len(queue) == queue.maxlen and not self.control_pending:
+            self.flush_once()
         if len(queue) == queue.maxlen:
             self.dropped += 1
         queue.append((bytes(p), time.monotonic(), tx_channel))
@@ -695,8 +850,8 @@ class Channel:
             await asyncio.sleep(.5)
             if self.ready and self.polls and not self.busy and self.commands.empty():
                 self.enqueue('renew', [])
-            for token, (sent, _) in list(self.pending_tx.items()):
-                if time.monotonic()-sent >= 3:
+            for token, pending in list(self.pending_tx.items()):
+                if pending.deadline is not None and time.monotonic() >= pending.deadline:
                     self.pending_tx.pop(token, None)
                     self.emit('manualResult', dict(token=token, status='等待超时；发送结果未知，不自动重发'))
 
