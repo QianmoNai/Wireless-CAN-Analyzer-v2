@@ -91,12 +91,35 @@ button,.tab{transition:background-color .16s,color .16s,opacity .16s}.detail-plo
       <button type="button" data-theme-option="dark" aria-pressed="false" onclick="setAppTheme('dark')">深色</button>
     </div>
     <div class="setting-sub" id="accentLabel">主题色</div>
-    <div class="ios-segmented accent-control" id="accentControl" role="group" aria-labelledby="accentLabel">
-      <button type="button" data-accent-option="#65E6CB" aria-pressed="true" onclick="setAppAccent('#65E6CB')">青绿</button>
-      <button type="button" data-accent-option="#007AFF" aria-pressed="false" onclick="setAppAccent('#007AFF')">蓝色</button>
-      <button type="button" data-accent-option="#AF52DE" aria-pressed="false" onclick="setAppAccent('#AF52DE')">紫色</button>
-      <button type="button" data-accent-option="#FF9500" aria-pressed="false" onclick="setAppAccent('#FF9500')">橙色</button>
+    <div class="accent-grid" id="accentControl" role="group" aria-labelledby="accentLabel">
+      <button type="button" class="accent-swatch" data-accent-option="#65E6CB" style="--swatch:#65E6CB" aria-pressed="true" onclick="setAppAccent('#65E6CB')"><i aria-hidden="true"></i>青绿</button>
+      <button type="button" class="accent-swatch" data-accent-option="#007AFF" style="--swatch:#007AFF" aria-pressed="false" onclick="setAppAccent('#007AFF')"><i aria-hidden="true"></i>蓝色</button>
+      <button type="button" class="accent-swatch" data-accent-option="#5856D6" style="--swatch:#5856D6" aria-pressed="false" onclick="setAppAccent('#5856D6')"><i aria-hidden="true"></i>靛蓝</button>
+      <button type="button" class="accent-swatch" data-accent-option="#AF52DE" style="--swatch:#AF52DE" aria-pressed="false" onclick="setAppAccent('#AF52DE')"><i aria-hidden="true"></i>紫色</button>
+      <button type="button" class="accent-swatch" data-accent-option="#FF2D55" style="--swatch:#FF2D55" aria-pressed="false" onclick="setAppAccent('#FF2D55')"><i aria-hidden="true"></i>粉红</button>
+      <button type="button" class="accent-swatch" data-accent-option="#FF3B30" style="--swatch:#FF3B30" aria-pressed="false" onclick="setAppAccent('#FF3B30')"><i aria-hidden="true"></i>红色</button>
+      <button type="button" class="accent-swatch" data-accent-option="#FF9500" style="--swatch:#FF9500" aria-pressed="false" onclick="setAppAccent('#FF9500')"><i aria-hidden="true"></i>橙色</button>
+      <button type="button" class="accent-swatch" data-accent-option="#34C759" style="--swatch:#34C759" aria-pressed="false" onclick="setAppAccent('#34C759')"><i aria-hidden="true"></i>绿色</button>
+      <label class="accent-swatch accent-custom" id="accentCustom" title="自定义任意颜色"><i aria-hidden="true"><input type="color" id="accentColor" value="#65E6CB" aria-label="自定义主题色" oninput="previewCustomAccent(this.value)" onchange="setAppAccent(this.value)"></i><span id="accentCustomLabel">自定义</span></label>
     </div>
+    <div class="setting-sub" id="darkSurfaceLabel">深色背景</div>
+    <div class="ios-segmented" id="darkSurfaceControl" role="group" aria-labelledby="darkSurfaceLabel">
+      <button type="button" data-appearance-key="darkSurface" data-appearance-value="black" aria-pressed="true" onclick="setAppAppearance({darkSurface:'black'})">纯黑</button>
+      <button type="button" data-appearance-key="darkSurface" data-appearance-value="gray" aria-pressed="false" onclick="setAppAppearance({darkSurface:'gray'})">深灰</button>
+      <button type="button" data-appearance-key="darkSurface" data-appearance-value="tinted" aria-pressed="false" onclick="setAppAppearance({darkSurface:'tinted'})">主题色调</button>
+    </div>
+    <div class="setting-sub" id="radiusLabel">圆角</div>
+    <div class="ios-segmented" id="radiusControl" role="group" aria-labelledby="radiusLabel">
+      <button type="button" data-appearance-key="radius" data-appearance-value="compact" aria-pressed="false" onclick="setAppAppearance({radius:'compact'})">紧凑</button>
+      <button type="button" data-appearance-key="radius" data-appearance-value="standard" aria-pressed="true" onclick="setAppAppearance({radius:'standard'})">标准</button>
+      <button type="button" data-appearance-key="radius" data-appearance-value="round" aria-pressed="false" onclick="setAppAppearance({radius:'round'})">圆润</button>
+    </div>
+    <div class="setting-sub" id="contrastLabel">文字对比度</div>
+    <div class="ios-segmented" id="contrastControl" role="group" aria-labelledby="contrastLabel">
+      <button type="button" data-appearance-key="contrast" data-appearance-value="standard" aria-pressed="true" onclick="setAppAppearance({contrast:'standard'})">标准</button>
+      <button type="button" data-appearance-key="contrast" data-appearance-value="high" aria-pressed="false" onclick="setAppAppearance({contrast:'high'})">增强</button>
+    </div>
+    <button type="button" class="secondary wide appearance-reset" onclick="resetAppAppearance()">恢复默认外观</button>
   </div>
   <div class="panel">
     <h3>帧记录保存上限</h3>
@@ -108,7 +131,7 @@ button,.tab{transition:background-color .16s,color .16s,opacity .16s}.detail-plo
     <button class="secondary wide" onclick="applyHistoryLimits()">保存上限设置</button>
     <div class="hint" id="historyResult" role="status"></div>
   </div>
-  <p class="protocol">CAN Scope · 状态监控版 · 离线运行，无云端服务<br>退出到后台时断开监控连接，返回后可重新连接。</p>
+  <p class="protocol"><b>Wireless CAN Analyzer v2</b> · ESP32-C5 · ESP-IDF 6.0.2<br>CAN Scope · 状态监控版 · 离线运行，无云端服务<br>退出到后台时断开监控连接，返回后可重新连接。</p>
 </section>
 </div>
 <section id="detailChartFullscreen" class="detail-chart-fullscreen" role="dialog" aria-modal="true" aria-labelledby="detailChartTitle" hidden>

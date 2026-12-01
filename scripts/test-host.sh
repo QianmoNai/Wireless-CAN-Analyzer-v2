@@ -137,11 +137,12 @@ node tests/test_android_manual_fd.cjs
 node tests/test_uart_ui.cjs
 node tests/test_uart_render.cjs
 node tests/test_uart_waveform.cjs
+node tests/test_theme_sync.cjs
 java_src=android/app/src/main/java/dev/qianmo/canview
 javac -encoding UTF-8 -d "$test_build_dir/java" \
     "$java_src/LanTransport.java" "$java_src/MonitorCommands.java" "$java_src/CanWriteQueue.java" "$java_src/CanTxResult.java" "$java_src/FeedbackQueries.java" "$java_src/HomeTelemetry.java" \
-    "$java_src/PollingStatus.java" "$java_src/ReconnectHistory.java" "$java_src/TelemetryInbox.java" "$java_src/ConnectionPriority.java" "$java_src/BleNotifications.java" "$java_src/LanSubnet.java" tests/*Test.java
-for name in FeedbackQueriesTest HomeTelemetryTest MonitorCommandsTest CanWriteQueueTest PollingStatusTest ReconnectHistoryTest TelemetryInboxTest ConnectionPriorityTest BleNotificationsTest LanSubnetTest LanDiscoveryTest LanPacketReadTest; do
+    "$java_src/PollingStatus.java" "$java_src/ReconnectHistory.java" "$java_src/TelemetryInbox.java" "$java_src/ConnectionPriority.java" "$java_src/BleNotifications.java" "$java_src/LanSubnet.java" "$java_src/ThemeColors.java" tests/*Test.java
+for name in FeedbackQueriesTest HomeTelemetryTest MonitorCommandsTest CanWriteQueueTest PollingStatusTest ReconnectHistoryTest TelemetryInboxTest ConnectionPriorityTest BleNotificationsTest LanSubnetTest LanDiscoveryTest LanPacketReadTest ThemeColorsTest; do
     java -cp "$test_build_dir/java" "dev.qianmo.canview.$name"
 done
 

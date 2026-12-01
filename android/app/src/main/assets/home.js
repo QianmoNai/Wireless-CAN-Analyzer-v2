@@ -45,8 +45,22 @@ window.setAppTheme=function(mode){
 };
 window.getAppTheme=function(){return currentThemeMode||readStoredThemeMode();};
 function normalizeAccent(value){return typeof value==='string'&&/^#[0-9a-fA-F]{6}$/.test(value)?value.toUpperCase():ACCENT_PRESETS.cyan}
-function readStoredAccent(){try{return normalizeAccent(localStorage.getItem(ACCENT_STORAGE_KEY)||ACCENT_PRESETS.cyan)}catch(e){return ACCENT_PRESETS.cyan}}
-window.applyAppAccent=function(value,options){const next=normalizeAccent(value);document.documentElement.style.setProperty('--can-accent',next);if(options===undefined||options.persist!==false)try{localStorage.setItem(ACCENT_STORAGE_KEY,next)}catch(e){}window.dispatchEvent(new CustomEvent('can-accent-change',{detail:{accent:next}}));return next}
+function readStoredAccent(){if(window.HomeAndroid&&typeof HomeAndroid.getThemeAccent==='function'){try{const v=HomeAndroid.getThemeAccent();if(v)return normalizeAccent(v)}catch(e){}}try{return normalizeAccent(localStorage.getItem(ACCENT_STORAGE_KEY)||ACCENT_PRESETS.cyan)}catch(e){return ACCENT_PRESETS.cyan}}
+// Home only mirrors the shared appearance (set from a channel's 应用设置); values are already validated natively.
+window.applyAppAppearance=function(value){const v=value&&typeof value==='object'?value:{},root=document.documentElement,defaults={darkSurface:'black',radius:'standard',contrast:'standard'};for(const key in defaults){if(typeof v[key]==='string'&&/^[a-z]+$/.test(v[key])&&v[key]!==defaults[key])root.dataset[key]=v[key];else delete root.dataset[key]}return v};
+// Same as monitor.js: derive readable roles from one user accent: the raw colour fills buttons, text on it picks dark or white,
+// and accent-coloured text is darkened (light) or lightened (dark) until it reaches WCAG AA 4.5:1.
+function accentTokens(hex){
+ const rgb=[1,3,5].map(i=>parseInt(hex.substr(i,2),16)),out=c=>'#'+c.map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,'0')).join('').toUpperCase();
+ const lum=c=>{const l=c.map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*l[0]+.7152*l[1]+.0722*l[2]};
+ const ratio=(a,b)=>{const x=lum(a),y=lum(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)},mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
+ const ink=(bg,target=4.5)=>{const to=lum(bg)>.5?[0,0,0]:[255,255,255];for(let t=0;t<=1;t+=.02){const c=mix(rgb,to,t);if(ratio(c,bg)>=target)return out(c)}return out(to)};
+ return{'--can-accent':out(rgb),'--accent-rgb':rgb.join(', '),'--accent-on':ratio(rgb,[255,255,255])>=3?'#FFFFFF':out(mix(rgb,[0,0,0],.82)),'--accent-deep':out(mix(rgb,[0,0,0],.18)),'--accent-ink-light':ink([255,255,255]),'--accent-ink-dark':ink([28,28,30]),'--accent-ink-light-hc':ink([255,255,255],7),'--accent-ink-dark-hc':ink([28,28,30],7),
+  // Dark surfaces faintly washed with the accent for the "主题色调" background option.
+  '--tinted-bg':out(mix([0,0,0],rgb,.05)),'--tinted-surface':out(mix([28,28,30],rgb,.08)),'--tinted-elevated':out(mix([44,44,46],rgb,.10))};
+}
+function applyAccentTokens(hex){const tokens=accentTokens(hex),style=document.documentElement.style;for(const name in tokens)style.setProperty(name,tokens[name])}
+window.applyAppAccent=function(value,options){const next=normalizeAccent(value);applyAccentTokens(next);if(options===undefined||options.persist!==false)try{localStorage.setItem(ACCENT_STORAGE_KEY,next)}catch(e){}window.dispatchEvent(new CustomEvent('can-accent-change',{detail:{accent:next}}));return next}
 window.setAppAccent=function(value){const next=window.applyAppAccent(value,{persist:true});if(themeChannel){try{themeChannel.postMessage({accent:next});}catch(e){}}callNative('setThemeAccent',next);return next}
 window.getAppAccent=function(){return readStoredAccent()};
 if(themeChannel){
@@ -67,7 +81,7 @@ try{
  }
 }catch(e){}
 window.applyAppTheme(readStoredThemeMode(),{force:true,persist:true});
-window.applyAppAccent(readStoredAccent(),{persist:false});
+window.applyAppAccent(readStoredAccent(),{persist:false});if(window.HomeAndroid&&typeof HomeAndroid.getThemeAppearance==='function'){try{window.applyAppAppearance(JSON.parse(HomeAndroid.getThemeAppearance()))}catch(e){}}
 $('addChannel').onclick=()=>callNative('addChannel');$('filter').onchange=()=>{endGesture(false);renderHome()};
 function updateConnectButton(){const button=$('connectAll');button.disabled=reconnectBusy||homeConfigBusy;button.textContent=reconnectBusy?'连接中…':'连接';button.setAttribute('aria-busy',String(reconnectBusy))}
 $('connectAll').onclick=()=>{if(reconnectBusy||homeConfigBusy)return;if(!window.HomeAndroid||typeof HomeAndroid.connectAll!=='function')return;window.reconnectStatus({busy:true,message:'正在连接各通道上次成功连接的设备…'});callNative('connectAll')};

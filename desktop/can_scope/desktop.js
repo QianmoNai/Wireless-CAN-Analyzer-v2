@@ -170,6 +170,14 @@
    return next;
   };
  }
+ if(typeof window.applyAppAppearance==='function'){
+  // Appearance is stored by the desktop shell and pushed to every channel tab.
+  window.setAppAppearance=function(partial){
+   const next=window.applyAppAppearance(Object.assign({},window.getAppAppearance(),partial),{persist:true});
+   try{invoke('setThemeAppearance',JSON.stringify(next));}catch(e){}
+   return next;
+  };
+ }
  const desktopCsvButton=$('desktopCsv');
  let lastDesktopCsvUart=null;
  function syncDesktopCsvButton(){
@@ -200,6 +208,10 @@
    if(typeof window.applyAppAccent==='function')window.applyAppAccent(typeof d==='string'?d:d&&d.accent,{persist:false});
    return;
   }
+  if(type==='themeAppearance'){
+   if(typeof window.applyAppAppearance==='function')window.applyAppAppearance(d,{persist:false});
+   return;
+  }
   if(type==='queryMetrics'){
    const m=watchedMotors.find(m=>JSON.stringify(m.config)===d.key);
    if(connected&&m&&m.polling&&!m.queryPending&&m.config.pollHz===d.requested){m.queryMessage=d.message;refreshWatchedMotors()}
@@ -217,5 +229,5 @@
   syncDesktopCsvButton();
  };
  // App lifecycle copy differs on desktop: minimizing does not disconnect.
- document.querySelectorAll('.protocol').forEach(p=>{p.textContent='CAN Scope Desktop '+version+' · 本地运行 · 关闭窗口断开连接；最小化继续监控。'});
+ document.querySelectorAll('.protocol').forEach(p=>{const head=document.createElement('b');head.textContent='Wireless CAN Analyzer v2';p.replaceChildren(head,' · ESP32-C5 · ESP-IDF 6.0.2',document.createElement('br'),'CAN Scope Desktop '+version+' · 本地运行 · 关闭窗口断开连接；最小化继续监控。')});
 })();

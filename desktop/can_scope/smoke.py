@@ -217,7 +217,12 @@ def run(app, window, output):
         def confirm():
             dialog = app.activeModalWidget()
             if isinstance(dialog, QMessageBox):
-                dialog.button(QMessageBox.StandardButton.Yes).click()
+                buttons = {button.text(): button for button in dialog.buttons()}
+                checks['deleteDialogLabels'] = sorted(buttons)
+                if '删除' in buttons:
+                    buttons['删除'].click()
+                else:
+                    dialog.reject()
         QTimer.singleShot(0, confirm)
         actions[index + 1].trigger()
         def removed():
@@ -240,7 +245,7 @@ def run(app, window, output):
         ok=ok and checks.get('overview',{}).get('version')==__version__ and ('Desktop '+__version__+' ·') in checks.get('overview',{}).get('versionLabel','')
         settings = checks.get('appSettings', {})
         ok=ok and all(settings.get(key) for key in ('visible', 'localControls', 'deviceControls'))
-        ok=ok and checks.get('native_fullscreen') and checks.get('fullscreen_state_restored') and checks.get('channelDeletion')
+        ok=ok and checks.get('native_fullscreen') and checks.get('fullscreen_state_restored') and checks.get('channelDeletion') and checks.get('deleteDialogLabels') == ['删除', '取消']
         ok=ok and checks.get('live',{}).get('dropRates','').startswith('近期监控丢弃')
         ok=ok and checks.get('detail',{}).get('ready') and checks.get('detail',{}).get('portIsolated')
         uart=checks.get('uart',{})
