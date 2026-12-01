@@ -622,15 +622,19 @@ window.setAppTheme=function(mode){
 window.getAppTheme=function(){return currentThemeMode||readStoredThemeMode();};
 function normalizeAccent(value){return typeof value==='string'&&/^#[0-9a-fA-F]{6}$/.test(value)?value.toUpperCase():ACCENT_PRESETS.cyan}
 function readStoredAccent(){try{return normalizeAccent(localStorage.getItem(ACCENT_STORAGE_KEY)||ACCENT_PRESETS.cyan)}catch(e){return ACCENT_PRESETS.cyan}}
-function syncAccentButtons(value){document.querySelectorAll('#accentControl button[data-accent-option]').forEach(btn=>{const active=normalizeAccent(btn.dataset.accentOption)===value;btn.setAttribute('aria-pressed',String(active));btn.classList.toggle('active',active);});const input=$('accentColor');if(input&&/^#[0-9a-fA-F]{6}$/.test(value))input.value=value}
+function syncAccentButtons(value){let preset=false;document.querySelectorAll('#accentControl button[data-accent-option]').forEach(btn=>{const active=normalizeAccent(btn.dataset.accentOption)===value;preset=preset||active;btn.setAttribute('aria-pressed',String(active));btn.classList.toggle('active',active);});const input=$('accentColor');if(input&&/^#[0-9a-fA-F]{6}$/.test(value))input.value=value.toLowerCase();const custom=$('accentCustom');if(custom){custom.classList.toggle('active',!preset);custom.style.setProperty('--swatch',value);const label=$('accentCustomLabel');if(label)label.textContent=preset?'自定义':value}}
+// Live preview while the colour picker is dragged; the change event persists the final pick.
+window.previewCustomAccent=function(value){if(/^#[0-9a-fA-F]{6}$/.test(value))window.applyAppAccent(value,{persist:false})}
 // Derive readable roles from one user accent: the raw colour fills buttons, text on it picks dark or white,
 // and accent-coloured text is darkened (light) or lightened (dark) until it reaches WCAG AA 4.5:1.
 function accentTokens(hex){
  const rgb=[1,3,5].map(i=>parseInt(hex.substr(i,2),16)),out=c=>'#'+c.map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,'0')).join('').toUpperCase();
  const lum=c=>{const l=c.map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*l[0]+.7152*l[1]+.0722*l[2]};
  const ratio=(a,b)=>{const x=lum(a),y=lum(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)},mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
- const ink=bg=>{const to=lum(bg)>.5?[0,0,0]:[255,255,255];for(let t=0;t<=1;t+=.02){const c=mix(rgb,to,t);if(ratio(c,bg)>=4.5)return out(c)}return out(to)};
- return{'--can-accent':out(rgb),'--accent-rgb':rgb.join(', '),'--accent-on':ratio(rgb,[255,255,255])>=3?'#FFFFFF':out(mix(rgb,[0,0,0],.82)),'--accent-deep':out(mix(rgb,[0,0,0],.18)),'--accent-ink-light':ink([255,255,255]),'--accent-ink-dark':ink([28,28,30])};
+ const ink=(bg,target=4.5)=>{const to=lum(bg)>.5?[0,0,0]:[255,255,255];for(let t=0;t<=1;t+=.02){const c=mix(rgb,to,t);if(ratio(c,bg)>=target)return out(c)}return out(to)};
+ return{'--can-accent':out(rgb),'--accent-rgb':rgb.join(', '),'--accent-on':ratio(rgb,[255,255,255])>=3?'#FFFFFF':out(mix(rgb,[0,0,0],.82)),'--accent-deep':out(mix(rgb,[0,0,0],.18)),'--accent-ink-light':ink([255,255,255]),'--accent-ink-dark':ink([28,28,30]),'--accent-ink-light-hc':ink([255,255,255],7),'--accent-ink-dark-hc':ink([28,28,30],7),
+  // Dark surfaces faintly washed with the accent for the "主题色调" background option.
+  '--tinted-bg':out(mix([0,0,0],rgb,.05)),'--tinted-surface':out(mix([28,28,30],rgb,.08)),'--tinted-elevated':out(mix([44,44,46],rgb,.10))};
 }
 function applyAccentTokens(hex){const tokens=accentTokens(hex),style=document.documentElement.style;for(const name in tokens)style.setProperty(name,tokens[name])}
 window.applyAppAccent=function(value,options){const next=normalizeAccent(value),persist=!options||options.persist!==false;applyAccentTokens(next);if(persist)try{localStorage.setItem(ACCENT_STORAGE_KEY,next)}catch(e){}syncAccentButtons(next);window.dispatchEvent(new CustomEvent('can-accent-change',{detail:{accent:next}}));return next}
@@ -639,7 +643,7 @@ window.getAppAccent=function(){return readStoredAccent()}
 if(themeChannel){
  themeChannel.onmessage=event=>{
   const data=event&&event.data||{},incoming=data.mode;
-  if(incoming==='auto'||incoming==='light'||incoming==='dark')window.applyAppTheme(incoming);if(data.accent)window.applyAppAccent(data.accent,{persist:false});
+  if(incoming==='auto'||incoming==='light'||incoming==='dark')window.applyAppTheme(incoming);if(data.accent)window.applyAppAccent(data.accent,{persist:false});if(data.appearance)window.applyAppAppearance(data.appearance,{persist:false});
  };
 }
 window.addEventListener('storage',event=>{
@@ -655,6 +659,26 @@ try{
 }catch(e){}
 window.applyAppTheme(readStoredThemeMode(),{force:true,persist:true});
 window.applyAppAccent(readStoredAccent(),{persist:false});
+// Extra appearance options beyond mode + accent. Defaults leave no attribute on <html>.
+const APPEARANCE_STORAGE_KEY='canScopeAppearanceV1';
+const APPEARANCE_OPTIONS={darkSurface:['black','gray','tinted'],radius:['standard','compact','round'],contrast:['standard','high']};
+function normalizeAppearance(value){const v=value&&typeof value==='object'?value:{},out={};for(const key in APPEARANCE_OPTIONS){const choices=APPEARANCE_OPTIONS[key];out[key]=choices.includes(v[key])?v[key]:choices[0]}return out}
+function readStoredAppearance(){try{return normalizeAppearance(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)||'{}'))}catch(e){return normalizeAppearance({})}}
+let currentAppearance=normalizeAppearance({});
+window.applyAppAppearance=function(value,options){
+ const next=normalizeAppearance(value),root=document.documentElement,attrs={darkSurface:'darkSurface',radius:'radius',contrast:'contrast'};
+ for(const key in attrs){if(next[key]===APPEARANCE_OPTIONS[key][0])delete root.dataset[attrs[key]];else root.dataset[attrs[key]]=next[key]}
+ currentAppearance=next;
+ if(!options||options.persist!==false)try{localStorage.setItem(APPEARANCE_STORAGE_KEY,JSON.stringify(next))}catch(e){}
+ document.querySelectorAll('button[data-appearance-key]').forEach(btn=>{const active=next[btn.dataset.appearanceKey]===btn.dataset.appearanceValue;btn.setAttribute('aria-pressed',String(active));btn.classList.toggle('active',active)});
+ window.dispatchEvent(new CustomEvent('can-appearance-change',{detail:next}));
+ return next;
+};
+window.setAppAppearance=function(partial){const next=window.applyAppAppearance(Object.assign({},currentAppearance,partial),{persist:true});if(themeChannel){try{themeChannel.postMessage({appearance:next})}catch(e){}}if(native()&&typeof native().setThemeAppearance==='function'){try{native().setThemeAppearance(JSON.stringify(next))}catch(e){}}return next};
+window.getAppAppearance=function(){return Object.assign({},currentAppearance)};
+window.resetAppAppearance=function(){window.setAppTheme('auto');window.setAppAccent(ACCENT_PRESETS.cyan);window.setAppAppearance(normalizeAppearance({}));toast('已恢复默认外观')};
+window.addEventListener('storage',event=>{if(event.key===APPEARANCE_STORAGE_KEY)window.applyAppAppearance(readStoredAppearance(),{persist:false})});
+window.applyAppAppearance(readStoredAppearance(),{persist:false});
 window.createIosSegmented=function(selectEl,ariaLabel){
  if(!selectEl||selectEl._iosSegmented)return selectEl&&selectEl._syncSegmented||(()=>{});
  selectEl.classList.add('ios-segmented-native');

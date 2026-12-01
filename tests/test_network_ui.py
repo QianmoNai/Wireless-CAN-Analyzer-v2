@@ -26,6 +26,22 @@ with sync_playwright() as p:
  page.reload();app_tab.click()
  assert dark.get_attribute('aria-pressed')=='true' and purple.get_attribute('aria-pressed')=='true'
  assert page.evaluate("setAppAccent('bad');getAppAccent()") == '#65E6CB'
+ # Custom colour and appearance options persist across reloads and reset cleanly.
+ css=lambda name:page.evaluate(f"getComputedStyle(document.documentElement).getPropertyValue('{name}').trim()")
+ page.evaluate("setAppAccent('#12AB34')")
+ assert page.locator('#accentCustom').get_attribute('class').split().count('active')==1 and page.locator('#accentCustomLabel').inner_text()=='#12AB34'
+ page.locator('#darkSurfaceControl [data-appearance-value="gray"]').click()
+ page.locator('#radiusControl [data-appearance-value="round"]').click()
+ page.locator('#contrastControl [data-appearance-value="high"]').click()
+ assert css('--ios-bg')=='#1C1C1E' and css('--ios-radius-lg')=='22px' and css('--ios-muted')=='#D1D1D6'
+ page.reload();app_tab.click()
+ assert page.evaluate("getAppAppearance()")=={'darkSurface':'gray','radius':'round','contrast':'high'}
+ assert page.locator('#radiusControl [data-appearance-value="round"]').get_attribute('aria-pressed')=='true'
+ assert page.evaluate("getAppAccent()")=='#12AB34'
+ page.locator('.appearance-reset').click()
+ assert page.evaluate("[getAppTheme(),getAppAccent(),getAppAppearance()]")==['auto','#65E6CB',{'darkSurface':'black','radius':'standard','contrast':'standard'}]
+ assert page.evaluate("['darkSurface','radius','contrast'].some(k=>k in document.documentElement.dataset)")==False
+ page.evaluate("setAppTheme('dark')")
  page.locator('.tab[data-tab="settings"]').click()
  assert device_settings.is_visible() and app_settings.is_hidden()
  assert device_settings.locator('#themeModeControl, #accentControl, #rxLimit, #txLimit').count()==0

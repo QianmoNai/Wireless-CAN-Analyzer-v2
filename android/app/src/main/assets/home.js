@@ -52,8 +52,10 @@ function accentTokens(hex){
  const rgb=[1,3,5].map(i=>parseInt(hex.substr(i,2),16)),out=c=>'#'+c.map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,'0')).join('').toUpperCase();
  const lum=c=>{const l=c.map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*l[0]+.7152*l[1]+.0722*l[2]};
  const ratio=(a,b)=>{const x=lum(a),y=lum(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)},mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
- const ink=bg=>{const to=lum(bg)>.5?[0,0,0]:[255,255,255];for(let t=0;t<=1;t+=.02){const c=mix(rgb,to,t);if(ratio(c,bg)>=4.5)return out(c)}return out(to)};
- return{'--can-accent':out(rgb),'--accent-rgb':rgb.join(', '),'--accent-on':ratio(rgb,[255,255,255])>=3?'#FFFFFF':out(mix(rgb,[0,0,0],.82)),'--accent-deep':out(mix(rgb,[0,0,0],.18)),'--accent-ink-light':ink([255,255,255]),'--accent-ink-dark':ink([28,28,30])};
+ const ink=(bg,target=4.5)=>{const to=lum(bg)>.5?[0,0,0]:[255,255,255];for(let t=0;t<=1;t+=.02){const c=mix(rgb,to,t);if(ratio(c,bg)>=target)return out(c)}return out(to)};
+ return{'--can-accent':out(rgb),'--accent-rgb':rgb.join(', '),'--accent-on':ratio(rgb,[255,255,255])>=3?'#FFFFFF':out(mix(rgb,[0,0,0],.82)),'--accent-deep':out(mix(rgb,[0,0,0],.18)),'--accent-ink-light':ink([255,255,255]),'--accent-ink-dark':ink([28,28,30]),'--accent-ink-light-hc':ink([255,255,255],7),'--accent-ink-dark-hc':ink([28,28,30],7),
+  // Dark surfaces faintly washed with the accent for the "主题色调" background option.
+  '--tinted-bg':out(mix([0,0,0],rgb,.05)),'--tinted-surface':out(mix([28,28,30],rgb,.08)),'--tinted-elevated':out(mix([44,44,46],rgb,.10))};
 }
 function applyAccentTokens(hex){const tokens=accentTokens(hex),style=document.documentElement.style;for(const name in tokens)style.setProperty(name,tokens[name])}
 window.applyAppAccent=function(value,options){const next=normalizeAccent(value);applyAccentTokens(next);if(options===undefined||options.persist!==false)try{localStorage.setItem(ACCENT_STORAGE_KEY,next)}catch(e){}window.dispatchEvent(new CustomEvent('can-accent-change',{detail:{accent:next}}));return next}

@@ -31,6 +31,11 @@
   --accent-deep: #53BDA6;
   --accent-ink-light: #398172;
   --accent-ink-dark: #65E6CB;
+  --accent-ink-light-hc: #2A6155;
+  --accent-ink-dark-hc: #65E6CB;
+  --tinted-bg: #050C0A;
+  --tinted-surface: #222C2C;
+  --tinted-elevated: #323F3E;
   --accent-ink: var(--accent-ink-light);
   --accent-tint: rgba(var(--accent-rgb), 0.16);
   --accent-glow: rgba(var(--accent-rgb), 0.40);
@@ -1155,17 +1160,62 @@ body .modal {
 #view-app-settings .setting-sub { margin: 14px 0 6px; }
 #view-app-settings .protocol { margin: 20px 4px 0; text-align: center; line-height: 1.7; color: var(--ios-tertiary); }
 #view-app-settings .protocol b { color: var(--ios-muted); font-weight: 600; }
-#accentControl button::before {
-  content: "";
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 6px;
+/* Accent picker: preset swatches + custom colour */
+.accent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(54px, 1fr));
+  gap: 6px;
+}
+.accent-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px 2px 6px;
+  border: 0;
+  border-radius: var(--ios-radius-sm);
+  background: transparent;
+  color: var(--ios-muted);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.accent-swatch > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.accent-swatch i {
+  position: relative;
+  display: block;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  vertical-align: -1px;
   background: var(--swatch, var(--can-accent));
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.10);
+  transition: box-shadow 0.16s;
 }
+.accent-swatch:hover { background: var(--ios-fill-secondary); }
+.accent-swatch[aria-pressed="true"], .accent-swatch.active { color: var(--ios-ink); font-weight: 650; }
+.accent-swatch[aria-pressed="true"] i, .accent-swatch.active i {
+  box-shadow: 0 0 0 2px var(--ios-surface), 0 0 0 4px var(--swatch, var(--can-accent));
+}
+.accent-custom i {
+  background: conic-gradient(from 0deg, #FF3B30, #FF9500, #FFCC00, #34C759, #00C7BE, #007AFF, #AF52DE, #FF2D55, #FF3B30);
+}
+.accent-custom.active i { background: var(--swatch); }
+.accent-custom input[type="color"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.accent-custom:focus-within { outline: 2.5px solid var(--ios-blue); outline-offset: 2px; }
+.appearance-reset { margin-top: 18px; }
 
 .connection-actions {
   display: grid;
@@ -1394,3 +1444,46 @@ body:not(.desktop-app) .toast { bottom: calc(70px + env(safe-area-inset-bottom))
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* ---- Appearance options (applied as data attributes on <html>) ---- */
+html[data-radius="compact"] {
+  --ios-radius-xs: 6px; --ios-radius-sm: 7px; --ios-radius-md: 8px; --ios-radius-lg: 10px; --ios-radius-xl: 12px;
+}
+html[data-radius="round"] {
+  --ios-radius-xs: 10px; --ios-radius-sm: 14px; --ios-radius-md: 16px; --ios-radius-lg: 22px; --ios-radius-xl: 28px;
+}
+
+/* Dark background variants: true black suits OLED; gray and tinted are softer for long sessions. */
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"])[data-dark-surface="gray"] {
+    --ios-bg: #1C1C1E; --ios-surface: #2C2C2E; --ios-surface-elevated: #3A3A3C; --ios-surface-subtle: #242426; --ios-fill-input: #3A3A3C;
+    --ios-glass: rgba(36, 36, 38, 0.86);
+  }
+  html:not([data-theme="light"])[data-dark-surface="tinted"] {
+    --ios-bg: var(--tinted-bg); --ios-surface: var(--tinted-surface); --ios-surface-elevated: var(--tinted-elevated); --ios-fill-input: var(--tinted-elevated);
+  }
+}
+html[data-theme="dark"][data-dark-surface="gray"] {
+  --ios-bg: #1C1C1E; --ios-surface: #2C2C2E; --ios-surface-elevated: #3A3A3C; --ios-surface-subtle: #242426; --ios-fill-input: #3A3A3C;
+  --ios-glass: rgba(36, 36, 38, 0.86);
+}
+html[data-theme="dark"][data-dark-surface="tinted"] {
+  --ios-bg: var(--tinted-bg); --ios-surface: var(--tinted-surface); --ios-surface-elevated: var(--tinted-elevated); --ios-fill-input: var(--tinted-elevated);
+}
+
+/* Higher text contrast: secondary text, separators and accent text move closer to the ink colour. */
+html[data-contrast="high"] {
+  --ios-muted: #3A3A3C; --ios-tertiary: #545458; --ios-separator: rgba(60, 60, 67, 0.36); --ios-separator-strong: #8E8E93;
+  --accent-ink: var(--accent-ink-light-hc);
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"])[data-contrast="high"] {
+    --ios-muted: #D1D1D6; --ios-tertiary: #AEAEB2; --ios-separator: rgba(235, 235, 245, 0.30); --ios-separator-strong: #636366;
+    --accent-ink: var(--accent-ink-dark-hc);
+  }
+}
+html[data-theme="dark"][data-contrast="high"] {
+  --ios-muted: #D1D1D6; --ios-tertiary: #AEAEB2; --ios-separator: rgba(235, 235, 245, 0.30); --ios-separator-strong: #636366;
+  --accent-ink: var(--accent-ink-dark-hc);
+}
+.accent-custom.active > span { font-family: var(--ios-mono); font-size: 10.5px; letter-spacing: -0.02em; }
