@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix='can-panel-preview-') as temporary:
         for page in range(2):
             landscape = Image.open(output/f'panel-{angle}-{page}{"-sound" if page==1 else ""}.ppm')
             sheet.paste(landscape, (16+page*352, top+28))
-    target = ROOT/'docs/local-panel-preview.png'
+    target = ROOT/'docs/assets/local-panel/local-panel-preview.png'
     sheet.save(target)
     print(target)
     rotation_sheet = Image.new('RGB', (728, 480), '#0c1320')
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix='can-panel-preview-') as temporary:
         frame = Image.open(output/f'panel-{angle}-1-rotation.ppm')
         rotation_sheet.paste(frame, (left, top+28))
     draw.text((10, 452), 'Firmware renderer - simulated data', fill='#c7d5e6', font=font)
-    target = ROOT/'docs/local-panel-rotation-preview.png'
+    target = ROOT/'docs/assets/local-panel/local-panel-rotation-preview.png'
     rotation_sheet.save(target)
     print(target)
 
@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='can-panel-preview-') as temporary:
         x=16+i*240;draw.text((x,444),caption,fill='#c7d5e6',font=font)
         network_sheet.paste(Image.open(output/f'panel-0-1{suffix}.ppm'),(x,478))
     draw.text((16,826),'Firmware renderer - simulated data',fill='#c7d5e6',font=font)
-    target=ROOT/'docs/local-panel-network-preview.png';network_sheet.save(target);print(target)
+    target=ROOT/'docs/assets/local-panel/local-panel-network-preview.png';network_sheet.save(target);print(target)
 
     volume_sheet = Image.new('RGB', (1132, 856), '#0c1320')
     draw = ImageDraw.Draw(volume_sheet)
@@ -68,6 +68,6 @@ with tempfile.TemporaryDirectory(prefix='can-panel-preview-') as temporary:
             frame = Image.open(output/f'panel-{angle}-1-volume-{level}.ppm')
             volume_sheet.paste(frame, (x, top+28))
     draw.text((16, 824), 'Firmware renderer - simulated data', fill='#c7d5e6', font=font)
-    target = ROOT/'docs/local-panel-volume-preview.png'
+    target = ROOT/'docs/assets/local-panel/local-panel-volume-preview.png'
     volume_sheet.save(target)
     print(target)

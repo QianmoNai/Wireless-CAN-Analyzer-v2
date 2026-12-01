@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='can-panel-animation-') as temporary:
         draw.text((208, 266), 'BLE blue -> Wi-Fi purple', fill='#c7d5e6', font=font)
         draw.text((16, 370), 'Firmware renderer - simulated animation', fill='#8c9bac', font=font)
         frames.append(sheet)
-    target = ROOT/'docs/local-panel-animation.gif'
+    target = ROOT/'docs/assets/local-panel/local-panel-animation.gif'
     # One common palette prevents frame-by-frame quantization from flickering.
     atlas = Image.new('RGB', (544, 390*len(frames)))
     for index, frame in enumerate(frames):
@@ -45,6 +45,6 @@ with tempfile.TemporaryDirectory(prefix='can-panel-animation-') as temporary:
         y = 10+(index//4)*214
         draw.text((x, y), f'{time} ms', fill='#c7d5e6', font=font)
         sheet.paste(Image.open(output/f'animation-270-{time:04}.ppm'), (x, y+24))
-    target = ROOT/'docs/local-panel-animation-frames.png'
+    target = ROOT/'docs/assets/local-panel/local-panel-animation-frames.png'
     sheet.save(target)
     print(target)

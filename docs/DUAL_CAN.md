@@ -30,7 +30,7 @@ CAN 总线 A ⇄ ESP32 A ⇄ ESP-NOW ⇄ ESP32 B ⇄ CAN 总线 B
 
 进入双机模式会退出原来的手机数据会话、停止自动查询，关闭蓝牙广播及已有蓝牙连接，并停止连接路由器。退出双机模式后恢复对应的蓝牙/Wi-Fi 工作方式。原有 Wi-Fi 凭据保留。
 
-![四方向双机设置和配对页面；实际绘制代码，模拟数据](local-panel-dual-preview.png)
+![四方向双机设置和配对页面；实际绘制代码，模拟数据](assets/local-panel/local-panel-dual-preview.png)
 
 ## 电脑通过 USB 配对（固件 1.24.4）
 

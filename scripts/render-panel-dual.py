@@ -45,6 +45,6 @@ with tempfile.TemporaryDirectory(prefix="can-dual-preview-") as temporary:
             frame(angle, suffix, 16 + column * 348, 374 + row * 216, caption)
     draw.text((16, 1020), "Firmware renderer - simulated data, not a hardware capture",
               fill="#c7d5e6", font=font)
-    target = ROOT / "docs/local-panel-dual-preview.png"
+    target = ROOT / "docs/assets/local-panel/local-panel-dual-preview.png"
     sheet.save(target)
     print(target)

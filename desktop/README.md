@@ -1,9 +1,9 @@
 # CAN Scope Desktop 2.0.5
 
 
-适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。桌面端与 C5 OTA 固件为 2.0.5，Android 为 2.0.4；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
+适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。桌面端为 2.0.5，配套 C5 固件 2.0.17，Android 为 2.0.4；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
 
-- 设备设置显示芯片、硬件配置、固件版本、协议兼容性、当前 CAN 端口。C5 CAN1=CN6，CAN2=CN5；由固件 `CONFIG_CAN_LOCAL_PORT` 选择，不能在客户端切换，也不提供同时双路。
+- 设备设置显示芯片、硬件配置、固件版本、协议兼容性、当前 CAN 端口。C5 CAN1=CN6，CAN2=CN5；固件同时运行两路控制器，每路可独立选择经典 CAN 或 CAN FD，发送时按通道指定。`CONFIG_CAN_LOCAL_PORT` 只决定旧单路入口的默认端口。
 - BLE 为低功耗 GATT；Linux 用 Bleak/BlueZ，Windows 用 Bleak/WinRT，不需要经典蓝牙 SPP。BLE、USB 和 Wi-Fi 默认直接连接，Wi-Fi 保留 TLS 1.2 传输。
 - C5 支持 2.4 / 5 GHz STA；扫描列表显示频段/信道。电脑与设备可在不同频段但必须同一可互访的局域网；ESP-NOW 仍为 2.4 GHz。旧设备只报告已支持的频段，旧扫描行缺信道时不猜测。
 - 缺少身份事件的旧固件仍可使用原功能，身份显示未知。报告超时或断线清除身份，避免沿用另一台设备的端口/芯片信息。
@@ -75,17 +75,17 @@ Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.17 免认证固�
 - 蓝牙直接配网、局域网设备发现和手动 IPv4 连接。支持修改 CAN 波特率、设备名称。
 - 与 Android 兼容的 JSON 通道配置导入/导出；多个通道的备份导入时选择其中一个到当前标签页。CSV 导出当前保留的帧记录。
 
-此版本使用每通道的设备卡片页，不提供 Android 的跨通道汇总首页。没有新增电机自动使能、周期运动指令或 CAN FD 功能。
+此版本使用每通道的设备卡片页，不提供 Android 的跨通道汇总首页。不提供电机自动使能或周期运动指令。
 
 ## 界面预览
 
 以下为 Linux 桌面程序实际渲染，使用模拟数据。
 
-![设备与温度](preview-overview.png)
+![设备与温度](../docs/assets/desktop/preview-overview.png)
 
-![电机曲线](preview-detail.png)
+![电机曲线](../docs/assets/desktop/preview-detail.png)
 
-![CAN 单次发送](preview-live.png)
+![CAN 单次发送](../docs/assets/desktop/preview-live.png)
 
 ## 从源码运行
 

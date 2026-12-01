@@ -47,7 +47,7 @@ Wi-Fi 必须完成上位机认证连接，只有连上路由器不会亮灯。�
 
 **切换动画**：总览进入设置时向左滑动，返回时反向滑回，过渡约 240ms；选中框在菜单项之间用约 180ms 平滑移动；蓝牙蓝色与 Wi-Fi 紫色用约 280ms 渐变。页面滑动采用缓入缓出曲线，减小起步跳动；菜单和主题采用缓出曲线。连续按键会从当前插值位置转向最新目标；按键动作和通信模式立即生效。四个方向均支持这些效果，屏幕旋转仍在完整帧结束后切换方向。
 
-![页面滑动、选中框移动和主题渐变（实际绘制代码，模拟数据与时序）](local-panel-animation.gif)
+![页面滑动、选中框移动和主题渐变（实际绘制代码，模拟数据与时序）](assets/local-panel/local-panel-animation.gif)
 
 以 270° 时屏幕上方三个按键从左到右为 BT3、BT2、BT1 的安装位置为基准，菜单选择随当前屏幕方向变化。四个方向编辑亮度时均由上方或左侧按键增加、下方或右侧按键减少；方向编辑固定使用 BT1 顺时针、BT3 逆时针：
 
@@ -101,9 +101,9 @@ bash firmware/idf.sh -p /dev/ttyACM0 -b 115200 flash
 
 动画测试另外覆盖中途反向、连续输入、计时回绕、旋转时重建坐标、配对弹层和蓝紫主题渐变；将局部刷新应用到上一帧后，与整屏重新绘制逐像素比对，检查残影和漏刷。`python3 scripts/render-panel-animation.py` 重新生成上面的动画及分帧预览；预览时序不代表设备实测帧率。
 
-![中文总览与设置，横竖屏预览（模拟数据）](local-panel-preview.png)
+![中文总览与设置，横竖屏预览（模拟数据）](assets/local-panel/local-panel-preview.png)
 
-![方向编辑，固定 BT1 顺时针、BT3 逆时针（模拟数据）](local-panel-rotation-preview.png)
+![方向编辑，固定 BT1 顺时针、BT3 逆时针（模拟数据）](assets/local-panel/local-panel-rotation-preview.png)
 
 旧版本的独立音量菜单预览已由合并声音设置替代。
 
@@ -117,7 +117,7 @@ bash firmware/idf.sh -p /dev/ttyACM0 -b 115200 flash
 
 下图由当前 C 绘制代码生成，用于检查布局；数值为测试输入。
 
-![UART 总览与菜单](local-panel-uart-preview.png)
+![UART 总览与菜单](assets/local-panel/local-panel-uart-preview.png)
 
 1.23.1：竖屏设置超过五项时（例如 UART），底部优先显示“长按2返回”；横屏仍同时显示“自动保存”和返回提示。保存失败时继续显示错误提示。
 

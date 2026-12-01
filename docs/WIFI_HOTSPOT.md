@@ -6,7 +6,7 @@
 ## 只读检查
 
 ```bash
-cd /home/qianmo/Documents/Project/BLE-CAN-Scope
+cd <仓库根目录>
 python scripts/test-hotspot.py preflight
 python scripts/test-hotspot.py status
 ```
