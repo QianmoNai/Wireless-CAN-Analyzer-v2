@@ -1,6 +1,7 @@
 """Offline UI acceptance sequence; never opens a hardware transport."""
 import json
 from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QMessageBox, QToolBar
 from .protocol import packet, can_command
 from . import __version__
 
@@ -30,7 +31,7 @@ def run(app, window, output):
         onNative('state',{value:'ready',name:'ESP32-C5 · v2 模拟设备',message:'离线界面测试 · 模拟数据'});
         onNative('packets',{items:[CONFIG,FRAME,IDENTITY],dropped:0});publishDashboard();
         setInterval(()=>onNative('packets',{items:[IDENTITY],dropped:0}),1000);
-        JSON.stringify({cards:document.querySelectorAll('#desktopMotors button').length,bridge:!!window.CanAndroid,version:window.CAN_SCOPE_VERSION,versionLabel:document.querySelector('#view-settings .protocol').textContent,send:!!document.getElementById('sendOnce')});
+        JSON.stringify({cards:document.querySelectorAll('#desktopMotors button').length,bridge:!!window.CanAndroid,version:window.CAN_SCOPE_VERSION,versionLabel:document.querySelector('#view-app-settings .protocol').textContent,send:!!document.getElementById('sendOnce')});
         """.replace('CONFIG',json.dumps(packet(5,b=0xc9,x=1000000,z=1000).hex())).replace('FRAME',json.dumps(frame.hex())).replace('IDENTITY',json.dumps(identity))
         def done(value):
             checks['overview'] = json.loads(value or '{}')
@@ -86,10 +87,27 @@ def run(app, window, output):
         capture('-detail')
         def done(value):
             checks['live']=json.loads(value or '{}')
-            QTimer.singleShot(600, settings)
+            QTimer.singleShot(600, app_settings)
         js("showTab('live');document.getElementById('sendOnce').scrollIntoView();JSON.stringify({visible:!document.getElementById('view-live').hidden,send:document.getElementById('sendOnce').textContent,dropRates:document.getElementById('dropRates').textContent})",done)
-    def settings():
+    def app_settings():
         capture('-live')
+        source = """
+        document.querySelector('[data-tab="app-settings"]').click();
+        const settingsView = $('view-app-settings');
+        JSON.stringify({
+          visible: !settingsView.hidden && $('view-settings').hidden,
+          localControls: ['themeModeControl', 'accentControl', 'rxLimit', 'txLimit',
+                          'desktopImport', 'desktopExport'].every(id => settingsView.contains($(id))),
+          deviceControls: ['remoteNetwork', 'wifiSave', 'busBitrate', 'bleNameInput']
+                          .every(id => $('view-settings').contains($(id)))
+        });
+        """
+        def checked(value):
+            checks['appSettings'] = json.loads(value or '{}')
+            QTimer.singleShot(600, settings)
+        js(source, checked)
+    def settings():
+        capture('-app-settings')
         js("showTab('settings');document.getElementById('view-settings').scrollIntoView();JSON.stringify({identity:$('deviceIdentity').textContent,port:$('deviceCanPort').textContent,compatibility:$('deviceCompatibility').textContent,authenticationHints:/配对|快闪|双键/.test($('view-settings').textContent),pairingControls:document.querySelectorAll('[onclick^=blePairing]').length})", settings_checked)
     def settings_checked(value):
         checks['identity']=json.loads(value or '{}')
@@ -184,7 +202,33 @@ def run(app, window, output):
         window.views[2].page().runJavaScript('watchedMotors.length',lambda count:isolated(count))
     def isolated(count):
         checks['isolated'] = count == 0
-        finish()
+        QTimer.singleShot(0, channel_deletion)
+    def channel_deletion():
+        actions = window.findChild(QToolBar).actions()
+        labels = [action.text() for action in actions]
+        index = labels.index('重连当前通道')
+        if labels[index + 1] != '删除当前通道':
+            failure('delete channel action missing beside reconnect')
+            return
+        window.add_channel_action.trigger()
+        if window.tabs.currentWidget() != window.views.get(3):
+            failure('added channel was not selected')
+            return
+        def confirm():
+            dialog = app.activeModalWidget()
+            if isinstance(dialog, QMessageBox):
+                dialog.button(QMessageBox.StandardButton.Yes).click()
+        QTimer.singleShot(0, confirm)
+        actions[index + 1].trigger()
+        def removed():
+            if finished:
+                return
+            if 3 in window.views:
+                QTimer.singleShot(50, removed)
+                return
+            checks['channelDeletion'] = sorted(window.views) == [1, 2] and window.tabs.count() == 2
+            finish()
+        removed()
     def finish():
         nonlocal finished
         if finished:
@@ -194,7 +238,9 @@ def run(app, window, output):
         output.with_suffix('.json').write_text(json.dumps(report,ensure_ascii=False,indent=2), encoding='utf-8')
         ok=(not window.js_errors and checks.get('isolated') and checks.get('overview',{}).get('cards')==1 and checks.get('detail',{}).get('samples')==50 and checks.get('detail',{}).get('connectionHidden') and checks.get('detail',{}).get('toolsHidden') and checks.get('detail',{}).get('sampleCompact') and checks.get('live',{}).get('visible'))
         ok=ok and checks.get('overview',{}).get('version')==__version__ and ('Desktop '+__version__+' ·') in checks.get('overview',{}).get('versionLabel','')
-        ok=ok and checks.get('native_fullscreen') and checks.get('fullscreen_state_restored')
+        settings = checks.get('appSettings', {})
+        ok=ok and all(settings.get(key) for key in ('visible', 'localControls', 'deviceControls'))
+        ok=ok and checks.get('native_fullscreen') and checks.get('fullscreen_state_restored') and checks.get('channelDeletion')
         ok=ok and checks.get('live',{}).get('dropRates','').startswith('近期监控丢弃')
         ok=ok and checks.get('detail',{}).get('ready') and checks.get('detail',{}).get('portIsolated')
         uart=checks.get('uart',{})

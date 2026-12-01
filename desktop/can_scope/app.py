@@ -57,41 +57,86 @@ IOS_PALETTES = {
 
 class Runtime(QObject):
     message = Signal(int, str, str)
+    removed = Signal(int, str)
     def __init__(self, folder):
         super().__init__()
         self.folder = folder
         self.diagnostic_log = None
         self.channels = {}
+        self.removals = {}
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(target=self.loop.run_forever, name='CAN transports', daemon=True)
         self.thread.start()
 
-    def add(self, slot):
+    def _create_channel(self, slot):
         path = self.folder/f'connection-{slot}.json'
         try:
             saved = load_connection(path)
         except (OSError, ValueError):
             saved = {}
+        def emit(kind, data):
+            if self.channels.get(slot) is channel and not channel.closed:
+                self.message.emit(slot, kind, json.dumps(data, ensure_ascii=False))
         def save(value):
-            save_connection(path, value)
+            if self.channels.get(slot) is channel and not channel.closed:
+                save_connection(path, value)
+        channel = Channel(emit, saved, save)
+        if self.diagnostic_log is not None:
+            channel.enable_wifi_diagnostics(self.diagnostic_log, slot)
+        self.channels[slot] = channel
+        channel.start()
+
+    def add(self, slot):
         async def create():
-            channel = Channel(lambda kind, data: self.message.emit(slot, kind, json.dumps(data, ensure_ascii=False)), saved, save)
-            if self.diagnostic_log is not None:
-                channel.enable_wifi_diagnostics(self.diagnostic_log, slot)
-            self.channels[slot] = channel
-            channel.start()
+            if slot in self.channels:
+                raise ValueError('通道已存在')
+            self._create_channel(slot)
         asyncio.run_coroutine_threadsafe(create(), self.loop).result(3)
+
+    def remove(self, slot):
+        async def retire():
+            if slot in self.removals:
+                return
+            channel = self.channels.get(slot)
+            if channel is None:
+                self.removed.emit(slot, '')
+                return
+            if channel.updating_firmware:
+                self.removed.emit(slot, '请等待固件升级完成后再删除通道')
+                return
+            self.removals[slot] = asyncio.current_task()
+            error = ''
+            try:
+                await channel.close()
+            except Exception as exc:
+                # The old command worker is stopped. Restore an idle worker
+                # with its saved connection so the same tab can reconnect.
+                self._create_channel(slot)
+                self.channels[slot].state('idle', '连接已断开')
+                error = f'关闭通道失败：{exc}'
+            else:
+                del self.channels[slot]
+            finally:
+                del self.removals[slot]
+            # Messages and this completion share one sending thread. The GUI
+            # can reuse the slot after receiving this final queued signal.
+            self.removed.emit(slot, error)
+        asyncio.run_coroutine_threadsafe(retire(), self.loop)
 
     def call(self, slot, name, args):
         def execute():
+            channel = self.channels.get(slot)
+            if channel is None:
+                return
             try:
-                self.channels[slot].submit(name, args)
+                channel.submit(name, args)
             except Exception as e:
                 self.message.emit(slot, 'error', json.dumps(dict(message=str(e))))
         self.loop.call_soon_threadsafe(execute)
 
     def stop(self):
         async def shutdown():
+            await asyncio.gather(*self.removals.values(), return_exceptions=True)
             await asyncio.gather(*(c.close() for c in self.channels.values()), return_exceptions=True)
         asyncio.run_coroutine_threadsafe(shutdown(), self.loop).result(8)
         self.loop.call_soon_threadsafe(self.loop.stop)
@@ -122,6 +167,11 @@ class Bridge(QObject):
 
     @Slot(str, str)
     def call(self, name, payload):
+        view = self.window.views.get(self.slot)
+        if view is None or view.bridge is not self:
+            return
+        if self.slot == self.window.removing_slot and name != 'delivered':
+            return
         try:
             limit = csv_export.MAX_BRIDGE_PAYLOAD if name == 'exportCsv' else 2_000_000
             if len(payload) > limit:
@@ -176,11 +226,13 @@ class Window(QMainWindow):
         self.chart_restore_generation = 0
         self.chart_restore_pending = None
         self.views = {}
+        self.removing_slot = None
         self.profiles = []
         self.folder = folder
         self.runtime = Runtime(folder)
         self.runtime.diagnostic_log = diagnostic_log
         self.runtime.message.connect(self.deliver)
+        self.runtime.removed.connect(self.channel_removed)
         self.tabs = QTabWidget()
         self.tabs.currentChanged.connect(self.channel_changed)
         self.setCentralWidget(self.tabs)
@@ -188,7 +240,9 @@ class Window(QMainWindow):
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
         self.add_channel_action = toolbar.addAction('＋ 添加通道', self.add_and_select_channel)
-        toolbar.addAction('重连当前通道', lambda: self.runtime.call(self.tabs.currentIndex()+1, 'reconnect', []))
+        toolbar.addAction('重连当前通道', lambda: self.runtime.call(self.current_slot(), 'reconnect', []))
+        self.delete_channel_action = toolbar.addAction('删除当前通道', self.delete_current_channel)
+        self.delete_channel_action.setToolTip('断开并移除当前通道，保留本地配置')
         space = QWidget()
         space.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(space)
@@ -229,17 +283,40 @@ class Window(QMainWindow):
         hints = app_instance.styleHints() if app_instance is not None else None
         if hints is not None and hasattr(hints, 'colorSchemeChanged'):
             hints.colorSchemeChanged.connect(self._on_system_theme_changed)
-        count = 1
+        for slot in self.saved_slots():
+            self.create_channel(slot)
+
+    def saved_slots(self):
         try:
-            count = max(1, min(4, int((folder/'channels.txt').read_text())))
+            layout = json.loads((self.folder/'channels.txt').read_text())
         except (OSError, ValueError):
-            pass
-        for _ in range(count):
-            self.add_channel()
+            return [1]
+        if type(layout) is int:  # Older releases saved only the channel count.
+            return list(range(1, max(1, min(4, layout)) + 1))
+        if (isinstance(layout, list) and 1 <= len(layout) <= 4
+                and all(type(slot) is int and 1 <= slot <= 4 for slot in layout)
+                and len(set(layout)) == len(layout)):
+            return layout
+        return [1]
+
+    def save_slots(self, slots):
+        file = QSaveFile(str(self.folder/'channels.txt'))
+        data = json.dumps(slots).encode('ascii')
+        if not file.open(QIODevice.OpenModeFlag.WriteOnly) or file.write(data) != len(data) or not file.commit():
+            raise OSError(file.errorString())
+
+    def current_slot(self):
+        view = self.tabs.currentWidget()
+        return view.bridge.slot if view is not None else None
+
+    def update_channel_actions(self):
+        available = self.removing_slot is None
+        self.add_channel_action.setEnabled(available and len(self.views) < 4)
+        self.delete_channel_action.setEnabled(available and len(self.views) > 1)
 
     def set_chart_fullscreen(self, slot, enabled):
         if enabled:
-            if slot != self.tabs.currentIndex()+1:
+            if slot != self.current_slot():
                 return
             if self.chart_window_state is None or (self.chart_window_slot is None and
                     self.chart_restore_pending is None and not self.isFullScreen()):
@@ -251,7 +328,7 @@ class Window(QMainWindow):
             # A tab switch can restore and enter in the same event turn.
             # Reconcile after Qt processes the preceding window-state change.
             QTimer.singleShot(0, lambda: self.showFullScreen()
-                              if self.chart_window_slot == slot and self.tabs.currentIndex()+1 == slot else None)
+                              if self.chart_window_slot == slot and self.current_slot() == slot else None)
         elif self.chart_window_slot == slot and self.chart_window_state is not None:
             # Preserve this baseline across Qt's asynchronous restore. A new
             # tab can enter while windowState still reports the old fullscreen.
@@ -338,33 +415,34 @@ class Window(QMainWindow):
         slot = getattr(self, 'chart_window_slot', None)
         if event.type() == QEvent.Type.WindowStateChange and slot is not None and not self.isFullScreen():
             QTimer.singleShot(0, lambda: self.showFullScreen()
-                              if self.chart_window_slot == slot and self.tabs.currentIndex()+1 == slot else None)
+                              if self.chart_window_slot == slot and self.current_slot() == slot else None)
 
     def channel_changed(self, index):
+        active = self.current_slot()
         previous = self.chart_window_slot
-        if previous is not None and previous != index+1:
+        if previous is not None and previous != active:
             self.set_chart_fullscreen(previous, False)
             # The native tab change owns this transition. A hidden page's
             # later visibility callback cannot close another tab's fullscreen.
             self.views[previous].page().runJavaScript('closeDetailChartFullscreen(false)')
         for slot in self.views:
-            self.runtime.call(slot, 'setChannelVisible', [slot == index+1])
+            self.runtime.call(slot, 'setChannelVisible', [slot == active])
         self.refresh_connection_status()
         self.refresh_zoom()
 
     def refresh_zoom(self):
-        view = self.views.get(self.tabs.currentIndex()+1)
+        view = self.views.get(self.current_slot())
         if view is not None:
             self.zoom_action.setText(f'{round(view.zoomFactor()*100)}%')
 
     def set_active_zoom(self, factor):
-        view = self.views.get(self.tabs.currentIndex()+1)
+        view = self.views.get(self.current_slot())
         if view is not None:
             view.setZoomFactor(max(.75, min(2.0, factor)))
             self.refresh_zoom()
 
     def adjust_zoom(self, direction):
-        view = self.views.get(self.tabs.currentIndex()+1)
+        view = self.views.get(self.current_slot())
         if view is None:
             return
         current = view.zoomFactor()
@@ -374,25 +452,90 @@ class Window(QMainWindow):
             self.set_active_zoom(choices[0])
 
     def refresh_connection_status(self):
-        slot = self.tabs.currentIndex()+1
+        slot = self.current_slot()
         state = self.channel_states.get(slot)
         if state:
             mode = {'usb':'USB直连', 'ble':'蓝牙', 'wifi':'Wi-Fi'}.get(state.get('transport'), '')
             self.statusBar().showMessage(f'通道 {slot} · {mode} · '+state.get('message', ''))
+        else:
+            self.statusBar().showMessage('就绪')
 
     def disconnect_all_channels(self):
         for slot in self.views:
             self.runtime.call(slot, 'disconnect', [])
 
+    def delete_current_channel(self):
+        if len(self.views) <= 1 or self.removing_slot is not None:
+            return
+        slot = self.current_slot()
+        answer = QMessageBox.question(
+            self, '删除当前通道',
+            f'断开连接并删除通道 {slot}？本地配置将保留，再次添加该编号时可恢复。',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.removing_slot = slot
+            self.update_channel_actions()
+            self.views[slot].setEnabled(False)
+            self.runtime.remove(slot)
+
+    @Slot(int, str)
+    def channel_removed(self, slot, error):
+        if slot != self.removing_slot:
+            return
+        self.removing_slot = None
+        view = self.views[slot]
+        if not error:
+            try:
+                self.save_slots([other for other in self.views if other != slot])
+            except OSError as exc:
+                # The persisted layout still includes this slot. Restore its
+                # disconnected runtime so all visible channels remain usable.
+                self.runtime.add(slot)
+                self.channel_states.pop(slot, None)
+                self.tabs.setTabText(self.tabs.indexOf(view), f'通道 {slot}')
+                self.refresh_connection_status()
+                view.reload()
+                error = f'通道已断开，无法保存通道列表：{exc}'
+        if error:
+            view.setEnabled(True)
+            self.update_channel_actions()
+            QMessageBox.warning(self, '删除当前通道', error)
+            return
+        if self.chart_window_slot == slot:
+            self.set_chart_fullscreen(slot, False)
+        page = view.page()
+        profile = page.profile()
+        del self.views[slot]
+        self.ready.discard(slot)
+        self.channel_states.pop(slot, None)
+        self.tabs.removeTab(self.tabs.indexOf(view))
+        page.setWebChannel(None)
+        view.stop()
+        delete(page)
+        delete(view.bridge)
+        delete(view)
+        self.profiles.remove(profile)
+        delete(profile)
+        self.update_channel_actions()
+
     def add_and_select_channel(self):
-        if len(self.views) < 4:
-            self.add_channel()
-            self.tabs.setCurrentIndex(self.tabs.count() - 1)
+        slot = self.add_channel()
+        if slot is not None:
+            self.tabs.setCurrentWidget(self.views[slot])
 
     def add_channel(self):
-        if len(self.views) >= 4:
-            return
-        slot = len(self.views)+1
+        if len(self.views) >= 4 or self.removing_slot is not None:
+            return None
+        slot = next(n for n in range(1, 5) if n not in self.views)
+        try:
+            self.save_slots([*self.views, slot])
+        except OSError as exc:
+            QMessageBox.warning(self, '添加通道', f'无法保存通道列表：{exc}')
+            return None
+        self.create_channel(slot)
+        return slot
+
+    def create_channel(self, slot):
         self.runtime.add(slot)
         profile = QWebEngineProfile(f'can-scope-{slot}', self)
         profile.setPersistentStoragePath(str(self.folder/f'web-{slot}'))
@@ -427,13 +570,13 @@ class Window(QMainWindow):
         page.scripts().insert(script('native', bootstrap, QWebEngineScript.InjectionPoint.DocumentCreation))
         page.scripts().insert(script('desktop', (SOURCE/'desktop.js').read_text('utf8'), QWebEngineScript.InjectionPoint.DocumentReady))
         self.views[slot] = view
-        self.tabs.addTab(view, f'通道 {slot}')
-        self.add_channel_action.setEnabled(slot < 4)
-        self.runtime.call(slot, 'setChannelVisible', [slot == self.tabs.currentIndex()+1])
-        view.loadStarted.connect(lambda: self.ready.discard(slot))
-        view.loadFinished.connect(lambda ok: self.loaded(slot, ok))
+        tab_index = sorted(self.views).index(slot)
+        self.tabs.insertTab(tab_index, view, f'通道 {slot}')
+        self.update_channel_actions()
+        self.runtime.call(slot, 'setChannelVisible', [slot == self.current_slot()])
+        view.loadStarted.connect(lambda: self.ready.discard(slot) if self.views.get(slot) is view else None)
+        view.loadFinished.connect(lambda ok: self.loaded(slot, ok) if self.views.get(slot) is view else None)
         view.setUrl(QUrl.fromLocalFile(str(ASSETS/'index.html')))
-        (self.folder/'channels.txt').write_text(str(slot))
 
     def set_theme(self, mode):
         file = QSaveFile(str(self.folder/'theme.txt'))
@@ -481,18 +624,26 @@ class Window(QMainWindow):
         if slot not in self.ready:
             return
         expression = f'window.onNative&&window.onNative({json.dumps(kind)},{payload})'
-        self.views[slot].page().runJavaScript(expression, lambda _: self.runtime.call(slot, 'delivered', [json.loads(payload)['delivery']]) if kind in ('packets', 'motorSamples') else None)
+        view = self.views[slot]
+        if kind in ('packets', 'motorSamples'):
+            token = json.loads(payload)['delivery']
+            def acknowledge(_):
+                if self.views.get(slot) is view:
+                    self.runtime.call(slot, 'delivered', [token])
+            view.page().runJavaScript(expression, acknowledge)
+        else:
+            view.page().runJavaScript(expression)
         if kind == 'state':
             value = json.loads(payload)
             self.channel_states[slot] = value
             mode = {'usb':'USB', 'ble':'蓝牙', 'wifi':'Wi-Fi'}.get(value.get('transport'), '')
-            self.tabs.setTabText(slot-1, f'通道 {slot}'+(f' · {mode} · 已连接' if value['value'] == 'ready' else ''))
+            self.tabs.setTabText(self.tabs.indexOf(view), f'通道 {slot}'+(f' · {mode} · 已连接' if value['value'] == 'ready' else ''))
             self.refresh_connection_status()
         elif kind == 'error':
             self.statusBar().showMessage(json.loads(payload)['message'], 8000)
 
     def update_firmware(self):
-        slot = self.tabs.currentIndex() + 1
+        slot = self.current_slot()
         state = self.channel_states.get(slot, {})
         if state.get('transport') != 'wifi' or state.get('value') != 'ready':
             QMessageBox.information(self, 'Wi-Fi 固件升级', '请先通过 Wi-Fi 连接要升级的分析仪。')
@@ -537,6 +688,7 @@ class Window(QMainWindow):
             view.page().setWebChannel(None)
             view.stop()
         self.runtime.message.disconnect(self.deliver)
+        self.runtime.removed.disconnect(self.channel_removed)
         try:
             self.runtime.stop()
         except Exception:

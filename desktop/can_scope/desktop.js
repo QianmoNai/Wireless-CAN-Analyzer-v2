@@ -48,8 +48,8 @@
  window.scan=function(){if(transportMode!=='usb')return originalScan();deviceMap.clear();$('deviceList').replaceChildren();$('scanHint').textContent='正在列出 USB 串口…';invoke('scan',$('desktopAllSerial').checked)};
  $('desktopAllSerial').onchange=()=>scan();refreshUsbChooser();
  const bar=document.createElement('section');bar.className='panel desktop-bar';
- bar.innerHTML='<h3>通道配置</h3><div class="config-actions"><button class="secondary" id="desktopImport">导入配置</button><button class="secondary" id="desktopExport">导出配置</button></div>';
- $('view-settings').append(bar);
+ bar.innerHTML='<h3>当前通道配置</h3><div class="config-actions"><button class="secondary" id="desktopImport">导入配置</button><button class="secondary" id="desktopExport">导出配置</button></div>';
+ $('view-app-settings').querySelector('.protocol').before(bar);
  const frameActions=document.createElement('div');frameActions.className='frame-actions';
  frameActions.innerHTML='<button type="button" class="secondary" id="desktopCompose">手动发帧</button><button type="button" class="secondary" id="desktopCsv">导出 CSV</button>';
  $('view-live').querySelector('.toolbar').after(frameActions);

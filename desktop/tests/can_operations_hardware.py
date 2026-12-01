@@ -316,6 +316,7 @@ def main():
                             future.result(timeout=20)
 
                     config = folder/'bench-config.json'
+                    page.locator('.tab[data-tab="app-settings"]').click()
                     file_dialog('#desktopExport', config, '导出当前通道')
                     wait_until(config.exists)
                     exported = json.loads(config.read_text())
@@ -325,6 +326,7 @@ def main():
                     # Capture what the actual CSV button submits, then compare every written cell.
                     page.evaluate("()=>{const prior=invoke;window.exportExpected=null;window.invoke=(name,...args)=>{if(name==='exportCsv')exportExpected=args[0];return prior(name,...args)}}")
                     csv_path = folder/'bench-frames.csv'
+                    page.locator('.tab[data-tab="live"]').click()
                     file_dialog('#desktopCsv', csv_path, '导出当前通道')
                     wait_until(csv_path.exists)
                     from can_scope.csv_export import HEADER, rows
@@ -343,6 +345,7 @@ def main():
                     report['active_operation']='remove-test-roster'
                     page.evaluate("for(const motor of [...watchedMotors])removeWatchedMotor(motor)")
                     page.wait_for_function('watchedMotors.length===0')
+                    page.locator('.tab[data-tab="app-settings"]').click()
                     file_dialog('#desktopImport', config, '导入当前通道配置')
                     page.wait_for_function('watchedMotors.length===8', timeout=10000)
                     actual = page.evaluate("ConfigIO.exportChannel(1,'','').motors")

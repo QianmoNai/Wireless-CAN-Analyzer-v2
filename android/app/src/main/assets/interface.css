@@ -1129,6 +1129,8 @@ body .modal {
 /* Status & manual sender panels */
 .panel > h3:first-child, .panel > .section-row:first-child { margin-top: 0; }
 .panel .form-grid + .form-grid { margin-top: 10px; }
+#view-app-settings > .panel + .panel { margin-top: 16px; }
+#view-app-settings .setting-sub { margin: 14px 0 6px; }
 
 .connection-actions {
   display: grid;

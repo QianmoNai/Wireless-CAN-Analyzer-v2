@@ -39,14 +39,14 @@ with sync_playwright() as p:
  assert page.evaluate('watchedMotors.length')==2
  # The native home/back path closes detail without calling showTab again.
  # Reopening that channel must match its visible page and selected tab.
- for previous in ('live','settings'):
+ for previous in ('live','settings','app-settings'):
   page.locator('.tab[data-tab="'+previous+'"]').click()
   page.evaluate('dashboardOpen(JSON.stringify(watchedMotors[1].config))')
   page.evaluate('closeMotorDetail(false)')
   assert page.locator('.tabs .tab.active').count()==1
   assert page.locator('.tabs .tab.active').get_attribute('data-tab')=='motor'
   assert page.locator('.view:visible').evaluate_all('(nodes)=>nodes.map(n=>n.id)')==['view-motor']
-  for current in ('live','settings','motor'):
+  for current in ('live','settings','app-settings','motor'):
    page.locator('.tab[data-tab="'+current+'"]').click()
    assert page.locator('.tabs .tab.active').get_attribute('data-tab')==current
    assert page.locator('.view:visible').evaluate_all('(nodes)=>nodes.map(n=>n.id)')==['view-'+current]
@@ -77,9 +77,15 @@ with sync_playwright() as p:
  # Telemetry statistics remain independent of retained motor feedback.
  page.evaluate("showTab('live');$('filter').value='321';renderFrames()")
  assert page.locator('.frame').count()==1
- page.evaluate("showTab('settings');$('rxLimit').value=0;applyHistoryLimits()")
+ page.locator('.tab[data-tab="app-settings"]').click()
+ app_settings=page.locator('#view-app-settings')
+ app_settings.locator('#rxLimit').fill('0')
+ app_settings.locator('#txLimit').fill('15')
+ app_settings.get_by_role('button',name='保存上限设置').click()
+ assert page.evaluate('sent.length')==0
  assert page.evaluate('frames.filter(f=>f.kind===1).length')==0
  # Only bridge settings create writes, and results still await device notifications.
+ page.locator('.tab[data-tab="settings"]').click()
  page.select_option('#busBitrate','500000');page.locator('#saveBitrate').click()
  cmd=bytes.fromhex(page.evaluate('sent[0]'));assert cmd[1]==0x12 and struct.unpack_from('<I',cmd,4)[0]==500000
  reply=bytearray(cmd);reply[1]=5;reply[3]=7;page.evaluate('h=>processPacket(h)',reply.hex())
@@ -93,7 +99,7 @@ with sync_playwright() as p:
  assert page.evaluate('watchedMotors.every(m=>m.feedback===null)')
  assert page.locator('#saveBitrate').is_disabled()
  page.reload();assert page.evaluate('watchedMotors.length')==2
- assert page.evaluate('rxSaveLimit')==0
+ assert page.evaluate('[rxSaveLimit, txSaveLimit]')==[0,15]
  assert not errors,errors
  b.close()
 print('PASS: monitor-only navigation and no control codecs, DJI/DM feedback, card focus, editing, undo, zero RX retention, bitrate/name settings and disconnect/persistence.')

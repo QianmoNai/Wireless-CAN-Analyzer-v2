@@ -6,12 +6,26 @@ with sync_playwright() as p:
  browser=p.chromium.launch(args=['--no-sandbox'])
  context=browser.new_context(viewport={'width':412,'height':915},device_scale_factor=2)
  context.route('https://**/*',lambda r:r.fulfill(path=str(ASSETS/r.request.url.rsplit('/',1)[-1])))
- context.add_init_script('''window.calls=[];window.CanAndroid={networkState(){},connectionMode(mode){calls.push(['mode',mode]);onNative('networkMode',{mode,paired:true,ip:'192.168.1.10'})},wifiConfigure(op,ssid,password){calls.push([op,ssid,password]);onNative('wifiResult',{busy:true,message:'正在安全配网'})},connectLan(ip){calls.push(['lan',ip])},scan(){}};''')
+ context.add_init_script('''window.calls=[];window.CanAndroid={send(h){calls.push(['send',h])},networkState(){},connectionMode(mode){calls.push(['mode',mode]);onNative('networkMode',{mode,paired:true,ip:'192.168.1.10'})},wifiConfigure(op,ssid,password){calls.push([op,ssid,password]);onNative('wifiResult',{busy:true,message:'正在安全配网'})},connectLan(ip){calls.push(['lan',ip])},scan(){}};''')
  page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.goto('https://app.local/index.html')
- page.evaluate("setAppAccent('#AF52DE');JSON.stringify({accent:getComputedStyle(document.documentElement).getPropertyValue('--ios-blue').trim(),saved:localStorage.getItem('canScopeAccentV1'),button:document.querySelector('#accentControl button[data-accent-option=\\\"#AF52DE\\\"]').getAttribute('aria-pressed')})")
- assert page.evaluate("JSON.stringify({accent:getComputedStyle(document.documentElement).getPropertyValue('--ios-blue').trim(),saved:localStorage.getItem('canScopeAccentV1'),button:document.querySelector('#accentControl button[data-accent-option=\\\"#AF52DE\\\"]').getAttribute('aria-pressed')})") == '{"accent":"#AF52DE","saved":"#AF52DE","button":"true"}'
+ app_tab=page.locator('.tab[data-tab="app-settings"]')
+ app_settings=page.locator('#view-app-settings')
+ device_settings=page.locator('#view-settings')
+ app_tab.click()
+ assert app_settings.is_visible() and device_settings.is_hidden()
+ dark=app_settings.locator('[data-theme-option="dark"]')
+ purple=app_settings.locator('[data-accent-option="#AF52DE"]')
+ dark.click();purple.click()
+ assert page.evaluate('calls')==[]
+ assert page.evaluate("document.documentElement.dataset.theme")=="dark"
+ assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ios-blue').trim()")=='#AF52DE'
+ page.reload();app_tab.click()
+ assert dark.get_attribute('aria-pressed')=='true' and purple.get_attribute('aria-pressed')=='true'
  assert page.evaluate("setAppAccent('bad');getAppAccent()") == '#65E6CB'
- page.evaluate("showTab('settings')")
+ page.locator('.tab[data-tab="settings"]').click()
+ assert device_settings.is_visible() and app_settings.is_hidden()
+ assert device_settings.locator('#themeModeControl, #accentControl, #rxLimit, #txLimit').count()==0
+ assert app_settings.locator('#wifiSsid, #busBitrate, #remoteData').count()==0
  assert page.locator('#wifiScan').is_disabled()
  page.evaluate("onNative('state',{value:'ready',name:'ESP32-CAN'});onNative('networkMode',{mode:'ble',paired:false})")
  assert page.locator('#wifiScan').is_enabled()

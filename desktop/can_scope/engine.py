@@ -88,6 +88,7 @@ class Channel:
         self.closed = False
         self.busy = False
         self.current = None
+        self.updating_firmware = False
         self.wifi_diagnostics = None
         self.usb_wifi_waiter = None
         self.usb_wifi_operation = None
@@ -179,7 +180,7 @@ class Channel:
             self.emit('error', dict(message='命令队列已满，请等待当前操作完成'))
 
     async def owner(self):
-        while True:
+        while not self.closed:
             name, args, epoch = await self.commands.get()
             if epoch != self.epoch and name not in ('disconnect', 'connectionMode'):
                 continue
@@ -319,6 +320,7 @@ class Channel:
                 raise
         elif name == 'firmwareUpdate':
             from .firmware_update import install, read_image
+            self.updating_firmware = True
             try:
                 if not self.ready or self.mode != 'wifi':
                     raise ValueError('请先通过 Wi-Fi 连接需要升级的分析仪')
@@ -332,6 +334,8 @@ class Channel:
                 self.emit('otaResult', dict(ok=False, message=str(exc) or type(exc).__name__))
             else:
                 self.emit('otaResult', dict(ok=True, message=message))
+            finally:
+                self.updating_firmware = False
         elif name == 'deviceSettings':
             if len(args) != 1 or not isinstance(args[0], dict) or set(args[0]) - {'network', 'data', 'baud'}:
                 raise ValueError('设备设置参数无效')
@@ -885,14 +889,25 @@ class Channel:
         self.waiters.clear()
         transport, self.transport = self.transport, None
         if transport:
-            await transport.close()
+            # A repeated disconnect and then tab removal can both cancel this
+            # command. Keep the transport close shielded until it finishes.
+            closing = asyncio.create_task(transport.close())
+            cancelled = False
+            while not closing.done():
+                try:
+                    await asyncio.shield(closing)
+                except asyncio.CancelledError:
+                    cancelled = True
+            closing.result()
+            if cancelled:
+                raise asyncio.CancelledError
         self.state('idle', message)
 
     async def close(self):
         self.closed = True
-        for task in self.tasks:
-            task.cancel()
         if self.current:
             self.current.cancel()
+        for task in self.tasks:
+            task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
         await self.disconnect()

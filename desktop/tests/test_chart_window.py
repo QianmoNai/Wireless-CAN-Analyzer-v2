@@ -16,7 +16,7 @@ class ChartWindowTests(unittest.TestCase):
             chart_restore_generation=0,chart_restore_pending=None,visible=True,
             current=state.WindowMaximized if maximized else state.WindowNoState,
             maximizations=0,tabs=SimpleNamespace(index=0))
-        window.tabs.currentIndex=lambda:window.tabs.index
+        window.current_slot=lambda:window.tabs.index+1
         window.windowState=lambda:window.current
         window.isFullScreen=lambda:bool(window.current&state.WindowFullScreen)
         window.isMaximized=lambda:bool(window.current&state.WindowMaximized)
