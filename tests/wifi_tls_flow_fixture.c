@@ -31,8 +31,9 @@ static atomic_bool linked;
 static int network_select_certificate(void *ssl){(void)ssl;return 0;}
 #else
 static const char network_cert[]="",network_key[]="";
-#endif
+/* Only the historical v1 serve_client() reads the authentication token. */
 static const uint8_t network_token[32]={0};
+#endif
 static esp_tls_t context;
 static unsigned clock_ms,delays,queue_calls,auth_reads,data_reads,closes,deletes;
 static unsigned auth_offset,writes,body_writes,command_calls;

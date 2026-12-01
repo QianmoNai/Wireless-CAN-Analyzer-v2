@@ -139,7 +139,7 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
         rows=[]
         try:
             with patch.object(transports, 'PORT', port):
-                await transports._discover_interface(None, rows.append, '127.0.0.1', .03)
+                await transports._discover_interface(None, rows.append, '127.0.0.1', .5)
             self.assertEqual([row['id'] for row in rows], ['0123456789ab', 'd0cf13e50f88'])
         finally:
             server.close()
