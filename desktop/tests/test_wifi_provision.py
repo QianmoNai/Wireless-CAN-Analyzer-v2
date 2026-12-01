@@ -417,7 +417,7 @@ class ProvisionTests(unittest.IsolatedAsyncioTestCase):
             async def start_notify(self, _, notify):
                 self.notify = notify
             async def pair(self):
-                test.assertFalse(reuse)
+                # Auth-free firmware: provisioning must never trigger BLE pairing.
                 events.append('pair')
             @property
             def _backend(self):
@@ -513,7 +513,10 @@ class ProvisionTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     await cli.provision(options)
                     saved = load_connection(path)
-                    self.assertTrue(all(saved.get(k) for k in ('id', 'fp', 'token', 'ip')))
+                    self.assertTrue(all(saved.get(k) for k in ('id', 'ip')))
+                    # The auth-free desktop no longer persists TLS pin/token material.
+                    self.assertNotIn('fp', saved)
+                    self.assertNotIn('token', saved)
                     self.assertEqual((saved['id'], saved['ip'], saved['mode']), (cli.TARGET, '192.168.1.42', 'wifi'))
                     self.assertTrue(saved['unrelated'])
                     self.assertNotIn('FixturePassword', path.read_text())
@@ -521,7 +524,7 @@ class ProvisionTests(unittest.IsolatedAsyncioTestCase):
                 text = output.getvalue()
                 self.assertTrue('FixturePassword' not in text and '11' * 32 not in text and '22' * 32 not in text)
         self.assertEqual(len(clients), 2 if join_error else 1)
-        self.assertEqual(events.count('pair'), 0 if reuse else 1)
+        self.assertNotIn('pair', events)
         self.assertFalse(clients[0].is_connected)
         # Mutable protocol buffers must be wiped on success and failure.
         self.assertTrue(all(not any(buffer) for buffer in buffers if isinstance(buffer, bytearray)))
@@ -529,8 +532,7 @@ class ProvisionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_full_order_single_pair_tls_and_query(self):
         events = await self.exercise()
-        self.assertLess(events.index('pair'), events.index('status'))
-        self.assertLess(events.index('register-agent'), events.index('pair'))
+        self.assertLess(events.index('register-agent'), events.index('status'))
         self.assertLess(events.index('unregister-agent'), events.index('credentials'))
         self.assertLess(events.index('status'), events.index('credentials'))
         self.assertLess(events.index('apply-ack'), events.index('receipt-fence'))
@@ -578,11 +580,24 @@ class ProvisionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('pair', events)
         self.assertNotIn('tls', events)
 
-    async def test_pair_false_requires_authentication_on_same_connection(self):
+    async def test_provision_requires_connected_ble(self):
         transport = BleTransport(lambda _: None, lambda _: None)
-        transport.client = SimpleNamespace(is_connected=True)
+        transport.client = SimpleNamespace(is_connected=False)
         with self.assertRaises(ConnectionError):
-            await transport.provision(1, '', '', lambda _: None, lambda _: None, pair=False)
+            await transport.provision(1, '', '', lambda _: None, lambda _: None)
+
+    async def test_provision_needs_no_prior_authentication(self):
+        transport = BleTransport(lambda _: None, lambda _: None)
+        writes, seen = [], []
+        async def write_gatt_char(uuid, data, response):
+            writes.append((uuid, bytes(data)))
+        transport.client = SimpleNamespace(
+            is_connected=True, write_gatt_char=write_gatt_char,
+            read_gatt_char=AsyncMock(return_value=json.dumps(dict(busy=False, state=4)).encode()))
+        self.assertFalse(transport.provision_authenticated)
+        await transport.provision(1, '', '', seen.append, lambda _: None)
+        self.assertEqual([uuid for uuid, _ in writes], [NETWORK])
+        self.assertEqual(seen, [dict(busy=False, state=4)])
 
 
 if __name__ == '__main__':

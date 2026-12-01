@@ -27,7 +27,7 @@ const {chromium}=require('playwright');
    assert((await page.locator('#deviceRadio').innerText()).includes('2.4 / 5 GHz'));
    assert((await page.locator('#deviceWiring').innerText()).includes('TX GPIO11 / RX GPIO12'));
    assert.equal(await page.locator('#firmwareUpgrade input,#firmwareUpgrade button').count(),0);
-   assert((await page.locator('#firmwareUpgrade').innerText()).includes('禁止使用 v1'));
+   assert((await page.locator('#firmwareUpgrade').innerText()).includes('仅支持 Wi-Fi OTA'));
    identity[6]=2;await send(identity);
    assert((await page.locator('#deviceIdentitySummary').innerText()).includes('CAN2 · CN5'));
    // v2mini has a distinct hardware profile; never show the old CAN2 wiring.
