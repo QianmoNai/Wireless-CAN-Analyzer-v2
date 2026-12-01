@@ -91,6 +91,30 @@ def accent_ink(accent, background):
     return _hex(target)
 
 
+APPEARANCE_OPTIONS = {
+    'darkSurface': ('black', 'gray', 'tinted'),
+    'radius': ('standard', 'compact', 'round'),
+    'contrast': ('standard', 'high'),
+}
+
+
+def normalize_appearance(value):
+    """Keep only known appearance keys/values (same rules as normalizeAppearance in monitor.js)."""
+    value = value if isinstance(value, dict) else {}
+    return {key: value.get(key) if value.get(key) in choices else choices[0] for key, choices in APPEARANCE_OPTIONS.items()}
+
+
+def dark_surface_palette(t, surface, accent):
+    """Match the WebView's gray / accent-tinted dark backgrounds in the Qt chrome."""
+    if surface == 'gray':
+        t.update(bg='#1C1C1E', bar='#2C2C2E', surface='#3A3A3C', track='#2C2C2E')
+    elif surface == 'tinted':
+        rgb = _channels(accent)
+        tint = lambda base, k: _hex([b + (a - b) * k for a, b in zip(rgb, _channels(base))])
+        t.update(bg=tint('#000000', 0.05), bar=tint('#1C1C1E', 0.08), surface=tint('#2C2C2E', 0.10), track=tint('#1C1C1E', 0.08))
+    return t
+
+
 def accent_on(accent):
     """Text colour for labels drawn on an accent fill: white, or a deep shade of the accent."""
     rgb = _channels(accent)
@@ -238,6 +262,10 @@ class Bridge(QObject):
                 if len(args) != 1 or not isinstance(args[0], str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', args[0]):
                     raise ValueError('主题色无效')
                 self.window.set_theme_accent(args[0])
+            elif name == 'setThemeAppearance':
+                if len(args) != 1 or not isinstance(args[0], str) or len(args[0]) > 512:
+                    raise ValueError('外观设置无效')
+                self.window.set_theme_appearance(json.loads(args[0]))
             elif name in ('setMonitorVisible', 'connectionMode', 'networkState', 'wifiConfigure', 'connectLan', 'showDetail', 'leaveDetail', 'dashboard', 'scan', 'connect', 'disconnect', 'setPolling', 'send', 'manual', 'delivered', 'reconnect', 'deviceSettings', 'blePair', 'uartSend', 'uartCancel'):
                 self.window.runtime.call(self.slot, name, args)
         except Exception as e:
@@ -312,6 +340,10 @@ class Window(QMainWindow):
         self._ios_theme_mode = 'auto'
         self._ios_theme_name = None
         self._ios_theme_accent = '#65E6CB'
+        try:
+            self._ios_appearance = normalize_appearance(json.loads((folder/'appearance.json').read_text(encoding='utf-8')))
+        except (OSError, UnicodeError, ValueError):
+            self._ios_appearance = normalize_appearance({})
         try:
             saved_accent = (folder/'accent.txt').read_text(encoding='ascii').strip()
             if re.fullmatch(r'#[0-9a-fA-F]{6}', saved_accent):
@@ -415,7 +447,8 @@ class Window(QMainWindow):
         resolved_mode = getattr(self, '_ios_theme_mode', 'auto')
         name = resolved_mode if resolved_mode in ('light', 'dark') else ('dark' if self._is_dark_theme() else 'light')
         # Re-style when either the palette or the accent changes; the accent picker calls this too.
-        key = (name, getattr(self, '_ios_theme_accent', None))
+        appearance = getattr(self, '_ios_appearance', None) or normalize_appearance({})
+        key = (name, getattr(self, '_ios_theme_accent', None), appearance['darkSurface'])
         if key == getattr(self, '_ios_theme_key', None):
             return resolved_mode
         self._ios_theme_key = key
@@ -423,6 +456,8 @@ class Window(QMainWindow):
         t = IOS_PALETTES[name]
         t = dict(t)
         raw_accent = getattr(self, '_ios_theme_accent', t['accent'])
+        if name == 'dark':
+            dark_surface_palette(t, appearance['darkSurface'], raw_accent)
         rgb = tuple(int(raw_accent[i:i+2], 16) for i in (1, 3, 5))
         # Toolbar labels and the selected tab are text, so use the readable ink variant.
         t['accent'] = accent_ink(raw_accent, t['bar'])
@@ -455,6 +490,7 @@ class Window(QMainWindow):
             QMenu::item:selected {{ background: {t['tint']}; color: {t['accent']}; }}
         """)
         bg_color = QColor(t['bg'])
+        self._ios_theme_bg = t['bg']
         for view in getattr(self, 'views', {}).values():
             if isValid(view):
                 view.page().setBackgroundColor(bg_color)
@@ -612,7 +648,7 @@ class Window(QMainWindow):
         view = QWebEngineView(self)
         page = Page(profile, self)
         view.setPage(page)
-        page.setBackgroundColor(QColor(IOS_PALETTES[self._ios_theme_name or 'light']['bg']))
+        page.setBackgroundColor(QColor(getattr(self, '_ios_theme_bg', None) or IOS_PALETTES[self._ios_theme_name or 'light']['bg']))
         page.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
         page.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
         page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
@@ -663,11 +699,23 @@ class Window(QMainWindow):
         for slot in self.ready:
             self.deliver(slot, 'themeAccent', json.dumps({'accent': accent}))
 
+    def set_theme_appearance(self, value):
+        appearance = normalize_appearance(value)
+        file = QSaveFile(str(self.folder/'appearance.json'))
+        encoded = json.dumps(appearance, sort_keys=True).encode('utf-8')
+        if not file.open(QIODevice.OpenModeFlag.WriteOnly) or file.write(encoded) != len(encoded) or not file.commit():
+            raise OSError('无法保存外观设置')
+        self._ios_appearance = appearance
+        self.apply_ios_theme()
+        for slot in self.ready:
+            self.deliver(slot, 'themeAppearance', json.dumps(appearance))
+
     def loaded(self, slot, ok):
         if ok:
             self.ready.add(slot)
             self.deliver(slot, 'theme', json.dumps({'mode': self._ios_theme_mode}))
             self.deliver(slot, 'themeAccent', json.dumps({'accent': self._ios_theme_accent}))
+            self.deliver(slot, 'themeAppearance', json.dumps(self._ios_appearance))
             self.runtime.call(slot, 'networkState', [])
             self.runtime.call(slot, 'delivered', [])
             self.views[slot].page().runJavaScript("CanAndroid.setMonitorVisible(!$('view-live').hidden||!$('view-uart').hidden)")

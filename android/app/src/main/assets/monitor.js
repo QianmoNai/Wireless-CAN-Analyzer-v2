@@ -621,7 +621,9 @@ window.setAppTheme=function(mode){
 };
 window.getAppTheme=function(){return currentThemeMode||readStoredThemeMode();};
 function normalizeAccent(value){return typeof value==='string'&&/^#[0-9a-fA-F]{6}$/.test(value)?value.toUpperCase():ACCENT_PRESETS.cyan}
-function readStoredAccent(){try{return normalizeAccent(localStorage.getItem(ACCENT_STORAGE_KEY)||ACCENT_PRESETS.cyan)}catch(e){return ACCENT_PRESETS.cyan}}
+// Android keeps one app-wide accent natively so every channel page agrees; desktop pushes it via onNative.
+function nativeThemeValue(getter){if(window.qt&&window.qt.webChannelTransport)return null;const n=native();if(n&&typeof n[getter]==='function'){try{return n[getter]()}catch(e){}}return null}
+function readStoredAccent(){const v=nativeThemeValue('getThemeAccent');if(v)return normalizeAccent(v);try{return normalizeAccent(localStorage.getItem(ACCENT_STORAGE_KEY)||ACCENT_PRESETS.cyan)}catch(e){return ACCENT_PRESETS.cyan}}
 function syncAccentButtons(value){let preset=false;document.querySelectorAll('#accentControl button[data-accent-option]').forEach(btn=>{const active=normalizeAccent(btn.dataset.accentOption)===value;preset=preset||active;btn.setAttribute('aria-pressed',String(active));btn.classList.toggle('active',active);});const input=$('accentColor');if(input&&/^#[0-9a-fA-F]{6}$/.test(value))input.value=value.toLowerCase();const custom=$('accentCustom');if(custom){custom.classList.toggle('active',!preset);custom.style.setProperty('--swatch',value);const label=$('accentCustomLabel');if(label)label.textContent=preset?'自定义':value}}
 // Live preview while the colour picker is dragged; the change event persists the final pick.
 window.previewCustomAccent=function(value){if(/^#[0-9a-fA-F]{6}$/.test(value))window.applyAppAccent(value,{persist:false})}
@@ -663,7 +665,7 @@ window.applyAppAccent(readStoredAccent(),{persist:false});
 const APPEARANCE_STORAGE_KEY='canScopeAppearanceV1';
 const APPEARANCE_OPTIONS={darkSurface:['black','gray','tinted'],radius:['standard','compact','round'],contrast:['standard','high']};
 function normalizeAppearance(value){const v=value&&typeof value==='object'?value:{},out={};for(const key in APPEARANCE_OPTIONS){const choices=APPEARANCE_OPTIONS[key];out[key]=choices.includes(v[key])?v[key]:choices[0]}return out}
-function readStoredAppearance(){try{return normalizeAppearance(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)||'{}'))}catch(e){return normalizeAppearance({})}}
+function readStoredAppearance(){const v=nativeThemeValue('getThemeAppearance');if(v){try{return normalizeAppearance(JSON.parse(v))}catch(e){}}try{return normalizeAppearance(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)||'{}'))}catch(e){return normalizeAppearance({})}}
 let currentAppearance=normalizeAppearance({});
 window.applyAppAppearance=function(value,options){
  const next=normalizeAppearance(value),root=document.documentElement,attrs={darkSurface:'darkSurface',radius:'radius',contrast:'contrast'};

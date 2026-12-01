@@ -170,6 +170,14 @@
    return next;
   };
  }
+ if(typeof window.applyAppAppearance==='function'){
+  // Appearance is stored by the desktop shell and pushed to every channel tab.
+  window.setAppAppearance=function(partial){
+   const next=window.applyAppAppearance(Object.assign({},window.getAppAppearance(),partial),{persist:true});
+   try{invoke('setThemeAppearance',JSON.stringify(next));}catch(e){}
+   return next;
+  };
+ }
  const desktopCsvButton=$('desktopCsv');
  let lastDesktopCsvUart=null;
  function syncDesktopCsvButton(){
@@ -198,6 +206,10 @@
   }
   if(type==='themeAccent'){
    if(typeof window.applyAppAccent==='function')window.applyAppAccent(typeof d==='string'?d:d&&d.accent,{persist:false});
+   return;
+  }
+  if(type==='themeAppearance'){
+   if(typeof window.applyAppAppearance==='function')window.applyAppAppearance(d,{persist:false});
    return;
   }
   if(type==='queryMetrics'){

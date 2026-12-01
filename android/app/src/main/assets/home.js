@@ -45,7 +45,9 @@ window.setAppTheme=function(mode){
 };
 window.getAppTheme=function(){return currentThemeMode||readStoredThemeMode();};
 function normalizeAccent(value){return typeof value==='string'&&/^#[0-9a-fA-F]{6}$/.test(value)?value.toUpperCase():ACCENT_PRESETS.cyan}
-function readStoredAccent(){try{return normalizeAccent(localStorage.getItem(ACCENT_STORAGE_KEY)||ACCENT_PRESETS.cyan)}catch(e){return ACCENT_PRESETS.cyan}}
+function readStoredAccent(){if(window.HomeAndroid&&typeof HomeAndroid.getThemeAccent==='function'){try{const v=HomeAndroid.getThemeAccent();if(v)return normalizeAccent(v)}catch(e){}}try{return normalizeAccent(localStorage.getItem(ACCENT_STORAGE_KEY)||ACCENT_PRESETS.cyan)}catch(e){return ACCENT_PRESETS.cyan}}
+// Home only mirrors the shared appearance (set from a channel's 应用设置); values are already validated natively.
+window.applyAppAppearance=function(value){const v=value&&typeof value==='object'?value:{},root=document.documentElement,defaults={darkSurface:'black',radius:'standard',contrast:'standard'};for(const key in defaults){if(typeof v[key]==='string'&&/^[a-z]+$/.test(v[key])&&v[key]!==defaults[key])root.dataset[key]=v[key];else delete root.dataset[key]}return v};
 // Same as monitor.js: derive readable roles from one user accent: the raw colour fills buttons, text on it picks dark or white,
 // and accent-coloured text is darkened (light) or lightened (dark) until it reaches WCAG AA 4.5:1.
 function accentTokens(hex){
@@ -79,7 +81,7 @@ try{
  }
 }catch(e){}
 window.applyAppTheme(readStoredThemeMode(),{force:true,persist:true});
-window.applyAppAccent(readStoredAccent(),{persist:false});
+window.applyAppAccent(readStoredAccent(),{persist:false});if(window.HomeAndroid&&typeof HomeAndroid.getThemeAppearance==='function'){try{window.applyAppAppearance(JSON.parse(HomeAndroid.getThemeAppearance()))}catch(e){}}
 $('addChannel').onclick=()=>callNative('addChannel');$('filter').onchange=()=>{endGesture(false);renderHome()};
 function updateConnectButton(){const button=$('connectAll');button.disabled=reconnectBusy||homeConfigBusy;button.textContent=reconnectBusy?'连接中…':'连接';button.setAttribute('aria-busy',String(reconnectBusy))}
 $('connectAll').onclick=()=>{if(reconnectBusy||homeConfigBusy)return;if(!window.HomeAndroid||typeof HomeAndroid.connectAll!=='function')return;window.reconnectStatus({busy:true,message:'正在连接各通道上次成功连接的设备…'});callNative('connectAll')};

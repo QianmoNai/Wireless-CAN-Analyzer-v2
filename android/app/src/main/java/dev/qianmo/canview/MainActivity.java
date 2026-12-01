@@ -32,16 +32,21 @@ import android.net.Uri;
 public class MainActivity extends Activity {
     private static final int MAX_CHANNELS = 4;
     private static final int SURFACE = Color.rgb(242, 242, 247);
-    private static final int ACCENT = Color.rgb(0, 95, 199);
     private static final String THEME_PREFERENCE = "app_theme";
+    private static final String ACCENT_PREFERENCE = "app_accent";
+    private static final String APPEARANCE_PREFERENCE = "app_appearance";
     private volatile String themeMode = "auto";
+    // One accent and appearance for the whole app: every channel WebView reads and receives these.
+    private volatile String themeAccent = ThemeColors.DEFAULT_ACCENT;
+    private volatile String themeAppearance = ThemeColors.normalizeAppearance(null);
 
     private boolean darkTheme() {
         int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         return "dark".equals(themeMode) || ("auto".equals(themeMode) && night == Configuration.UI_MODE_NIGHT_YES);
     }
-    private int surfaceColor() { return darkTheme() ? Color.BLACK : SURFACE; }
-    private int accentColor() { return darkTheme() ? Color.rgb(10, 132, 255) : ACCENT; }
+    private int surfaceColor() { return darkTheme() ? 0xFF000000 | ThemeColors.darkBackground(themeAppearance, themeAccent) : SURFACE; }
+    private int raisedColor() { return darkTheme() ? 0xFF000000 | ThemeColors.darkRaised(themeAppearance, themeAccent) : Color.WHITE; }
+    private int accentColor() { return 0xFF000000 | ThemeColors.ink(themeAccent, darkTheme() ? 0x1C1C1E : 0xFFFFFF, 4.5); }
     private void applyBarColors() {
         int surface = surfaceColor();
         Window window = getWindow();
@@ -56,6 +61,12 @@ public class MainActivity extends Activity {
         view.setBackgroundColor(surfaceColor());
         view.evaluateJavascript("window.applyAppTheme && window.applyAppTheme(" +
             JSONObject.quote(themeMode) + ",{force:true})", null);
+        applyWebLook(view);
+    }
+    // Accent is a validated #RRGGBB and appearance is canonical JSON of known words, so both are safe to inline.
+    private void applyWebLook(WebView view) {
+        view.evaluateJavascript("window.applyAppAccent && window.applyAppAccent(" + JSONObject.quote(themeAccent) +
+            ",{persist:false});window.applyAppAppearance && window.applyAppAppearance(" + themeAppearance + ",{persist:false})", null);
     }
     private void refreshTheme() {
         applyBarColors();
@@ -72,6 +83,26 @@ public class MainActivity extends Activity {
                 if (next.equals(themeMode)) return;
                 themeMode = next;
                 getPreferences(MODE_PRIVATE).edit().putString(THEME_PREFERENCE, next).apply();
+                refreshTheme();
+            });
+        }
+        @JavascriptInterface public String getThemeAccent() { return themeAccent; }
+        @JavascriptInterface public void setThemeAccent(String value) {
+            String next = ThemeColors.normalizeAccent(value);
+            runOnUiThread(() -> {
+                if (next.equals(themeAccent)) return;
+                themeAccent = next;
+                getPreferences(MODE_PRIVATE).edit().putString(ACCENT_PREFERENCE, next).apply();
+                refreshTheme();
+            });
+        }
+        @JavascriptInterface public String getThemeAppearance() { return themeAppearance; }
+        @JavascriptInterface public void setThemeAppearance(String json) {
+            String next = ThemeColors.normalizeAppearance(json);
+            runOnUiThread(() -> {
+                if (next.equals(themeAppearance)) return;
+                themeAppearance = next;
+                getPreferences(MODE_PRIVATE).edit().putString(APPEARANCE_PREFERENCE, next).apply();
                 refreshTheme();
             });
         }
@@ -126,6 +157,8 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         themeMode = getPreferences(MODE_PRIVATE).getString(THEME_PREFERENCE, "auto");
+        themeAccent = ThemeColors.normalizeAccent(getPreferences(MODE_PRIVATE).getString(ACCENT_PREFERENCE, ThemeColors.DEFAULT_ACCENT));
+        themeAppearance = ThemeColors.normalizeAppearance(getPreferences(MODE_PRIVATE).getString(APPEARANCE_PREFERENCE, null));
         applyBarColors();
         rootLayout=new LinearLayout(this);rootLayout.setOrientation(LinearLayout.VERTICAL);
         rootLayout.setBackgroundColor(surfaceColor());
@@ -320,10 +353,10 @@ public class MainActivity extends Activity {
         int secondary = darkTheme() ? Color.rgb(174,174,178) : Color.rgb(80,80,91);
         button.setTextColor(active ? accentColor() : secondary);
         GradientDrawable shape = new GradientDrawable();
-        int selectedColor = darkTheme() ? Color.rgb(28,28,30) : Color.WHITE;
+        int selectedColor = raisedColor();
         shape.setColor(active ? selectedColor : surfaceColor());
         shape.setCornerRadius(dp(13));
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x19005fc7), shape, null));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x19000000 | (accentColor() & 0xFFFFFF)), shape, null));
         return button;
     }
     private void renderTabs() {
