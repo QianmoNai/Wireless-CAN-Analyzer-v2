@@ -18,7 +18,11 @@ with sync_playwright() as p:
  dark.click();purple.click()
  assert page.evaluate('calls')==[]
  assert page.evaluate("document.documentElement.dataset.theme")=="dark"
- assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ios-blue').trim()")=='#AF52DE'
+ assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--can-accent').trim()")=='#AF52DE'
+ # Accent text is lifted for AA contrast on the dark surface; fills keep the chosen colour.
+ assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ios-blue').trim()")=='#B45CE0'
+ page.wait_for_timeout(300)  # buttons transition colour changes
+ assert page.evaluate("getComputedStyle(document.querySelector('#connectButton')).color")=='rgb(255, 255, 255)'
  page.reload();app_tab.click()
  assert dark.get_attribute('aria-pressed')=='true' and purple.get_attribute('aria-pressed')=='true'
  assert page.evaluate("setAppAccent('bad');getAppAccent()") == '#65E6CB'

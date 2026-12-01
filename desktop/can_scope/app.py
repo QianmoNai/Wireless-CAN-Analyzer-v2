@@ -39,6 +39,8 @@ IOS_PALETTES = {
         'muted': '#6C6C70',
         'disabled': '#8E8E93',
         'separator': '#D1D1D6',
+        'danger': '#D70015',
+        'danger_tint': 'rgba(255, 59, 48, 0.12)',
     },
     'dark': {
         'bg': '#000000',
@@ -51,8 +53,48 @@ IOS_PALETTES = {
         'muted': '#AEAEB2',
         'disabled': '#636366',
         'separator': '#38383A',
+        'danger': '#FF453A',
+        'danger_tint': 'rgba(255, 69, 58, 0.18)',
     },
 }
+
+
+def _channels(value):
+    return [int(value[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+def _hex(c):
+    return '#' + ''.join(f'{round(v):02X}' for v in c)
+
+
+def _luminance(c):
+    linear = [(v / 255) / 12.92 if v / 255 <= 0.03928 else (((v / 255) + 0.055) / 1.055) ** 2.4 for v in c]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast(a, b):
+    x, y = _luminance(a), _luminance(b)
+    return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+
+
+def accent_ink(accent, background):
+    """Darken/lighten the accent until text in it reaches WCAG AA (4.5:1) on background.
+
+    Mirrors accentTokens() in monitor.js so Qt chrome and the WebView agree."""
+    rgb, bg = _channels(accent), _channels(background)
+    target = [0, 0, 0] if _luminance(bg) > 0.5 else [255, 255, 255]
+    for step in range(51):
+        t = step / 50
+        mixed = [v + (target[i] - v) * t for i, v in enumerate(rgb)]
+        if _contrast(mixed, bg) >= 4.5:
+            return _hex(mixed)
+    return _hex(target)
+
+
+def accent_on(accent):
+    """Text colour for labels drawn on an accent fill: white, or a deep shade of the accent."""
+    rgb = _channels(accent)
+    return '#FFFFFF' if _contrast(rgb, [255, 255, 255]) >= 3 else _hex([v * 0.18 for v in rgb])
 
 
 class Runtime(QObject):
@@ -243,6 +285,8 @@ class Window(QMainWindow):
         toolbar.addAction('重连当前通道', lambda: self.runtime.call(self.current_slot(), 'reconnect', []))
         self.delete_channel_action = toolbar.addAction('删除当前通道', self.delete_current_channel)
         self.delete_channel_action.setToolTip('断开并移除当前通道，保留本地配置')
+        toolbar.widgetForAction(self.add_channel_action).setObjectName('primaryAction')
+        toolbar.widgetForAction(self.delete_channel_action).setObjectName('dangerAction')
         space = QWidget()
         space.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(space)
@@ -370,13 +414,19 @@ class Window(QMainWindow):
             self._ios_theme_mode = mode if mode in ('auto', 'light', 'dark') else 'auto'
         resolved_mode = getattr(self, '_ios_theme_mode', 'auto')
         name = resolved_mode if resolved_mode in ('light', 'dark') else ('dark' if self._is_dark_theme() else 'light')
-        if name == self._ios_theme_name:
+        # Re-style when either the palette or the accent changes; the accent picker calls this too.
+        key = (name, getattr(self, '_ios_theme_accent', None))
+        if key == getattr(self, '_ios_theme_key', None):
             return resolved_mode
+        self._ios_theme_key = key
         self._ios_theme_name = name
         t = IOS_PALETTES[name]
         t = dict(t)
-        t['accent'] = getattr(self, '_ios_theme_accent', t['accent'])
-        rgb = tuple(int(t['accent'][i:i+2], 16) for i in (1, 3, 5))
+        raw_accent = getattr(self, '_ios_theme_accent', t['accent'])
+        rgb = tuple(int(raw_accent[i:i+2], 16) for i in (1, 3, 5))
+        # Toolbar labels and the selected tab are text, so use the readable ink variant.
+        t['accent'] = accent_ink(raw_accent, t['bar'])
+        t['accent_deep'] = _hex([v * 0.88 for v in rgb])
         t['tint'] = f'rgba({rgb[0]}, {rgb[1]}, {rgb[2]}, 0.14)'
         self.setStyleSheet(f"""
             QWidget {{ font-family: "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif; }}
@@ -386,9 +436,15 @@ class Window(QMainWindow):
             QToolBar::separator {{ background: {t['separator']}; width: 1px; margin: 6px 4px; }}
             QStatusBar {{ border-top: 1px solid {t['separator']}; font-size: 12px; }}
             QStatusBar QLabel {{ color: {t['muted']}; background: transparent; }}
-            QToolButton {{ color: {t['accent']}; background: transparent; border: 0; border-radius: 9px; padding: 6px 12px; font-weight: 600; }}
-            QToolButton:hover, QToolButton:pressed {{ background: {t['tint']}; }}
+            QToolButton {{ color: {t['ink']}; background: transparent; border: 0; border-radius: 9px; padding: 6px 12px; font-weight: 500; }}
+            QToolButton:hover, QToolButton:pressed {{ background: {t['tint']}; color: {t['accent']}; }}
             QToolButton:disabled {{ color: {t['disabled']}; }}
+            QToolButton#primaryAction {{ background: {raw_accent}; color: {accent_on(raw_accent)}; font-weight: 600; }}
+            QToolButton#primaryAction:hover, QToolButton#primaryAction:pressed {{ background: {t['accent_deep']}; color: {accent_on(raw_accent)}; }}
+            QToolButton#primaryAction:disabled {{ background: {t['track']}; color: {t['disabled']}; }}
+            QToolButton#dangerAction {{ color: {t['danger']}; }}
+            QToolButton#dangerAction:hover, QToolButton#dangerAction:pressed {{ background: {t['danger_tint']}; color: {t['danger']}; }}
+            QToolButton#dangerAction:disabled {{ color: {t['disabled']}; }}
             QToolButton:focus, QTabBar::tab:focus {{ border: 1px solid {t['accent']}; }}
             QTabWidget::tab-bar {{ left: 10px; }}
             QTabBar {{ background: {t['bg']}; }}
@@ -464,15 +520,22 @@ class Window(QMainWindow):
         for slot in self.views:
             self.runtime.call(slot, 'disconnect', [])
 
+    def confirm_action(self, title, text, accept_label, destructive=False):
+        """Ask with Chinese button labels; Qt's standard Yes/No ignore the UI language."""
+        box = QMessageBox(QMessageBox.Icon.Warning if destructive else QMessageBox.Icon.Question, title, text, parent=self)
+        accept = box.addButton(accept_label, QMessageBox.ButtonRole.DestructiveRole if destructive else QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton('取消', QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is accept
+
     def delete_current_channel(self):
         if len(self.views) <= 1 or self.removing_slot is not None:
             return
         slot = self.current_slot()
-        answer = QMessageBox.question(
-            self, '删除当前通道',
-            f'断开连接并删除通道 {slot}？本地配置将保留，再次添加该编号时可恢复。',
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-        if answer == QMessageBox.StandardButton.Yes:
+        if self.confirm_action('删除当前通道',
+                f'断开连接并删除通道 {slot}？本地配置将保留，再次添加该编号时可恢复。', '删除', destructive=True):
             self.removing_slot = slot
             self.update_channel_actions()
             self.views[slot].setEnabled(False)
@@ -649,8 +712,8 @@ class Window(QMainWindow):
             QMessageBox.information(self, 'Wi-Fi 固件升级', '请先通过 Wi-Fi 连接要升级的分析仪。')
             return
         path, _ = QFileDialog.getOpenFileName(self, '选择 v2mini 应用固件', '', 'ESP32-C5 应用镜像 (*.bin)')
-        if path and QMessageBox.question(self, 'Wi-Fi 固件升级',
-                f'将 {Path(path).name} 安装到通道 {slot}？采集会断开，写入成功后设备会重启。') == QMessageBox.StandardButton.Yes:
+        if path and self.confirm_action('Wi-Fi 固件升级',
+                f'将 {Path(path).name} 安装到通道 {slot}？采集会断开，写入成功后设备会重启。', '开始升级'):
             self.runtime.call(slot, 'firmwareUpdate', [path])
 
     def file_action(self, slot, name, args):

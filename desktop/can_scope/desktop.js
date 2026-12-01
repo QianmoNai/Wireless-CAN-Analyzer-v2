@@ -217,5 +217,5 @@
   syncDesktopCsvButton();
  };
  // App lifecycle copy differs on desktop: minimizing does not disconnect.
- document.querySelectorAll('.protocol').forEach(p=>{p.textContent='CAN Scope Desktop '+version+' · 本地运行 · 关闭窗口断开连接；最小化继续监控。'});
+ document.querySelectorAll('.protocol').forEach(p=>{const head=document.createElement('b');head.textContent='Wireless CAN Analyzer v2';p.replaceChildren(head,' · ESP32-C5 · ESP-IDF 6.0.2',document.createElement('br'),'CAN Scope Desktop '+version+' · 本地运行 · 关闭窗口断开连接；最小化继续监控。')});
 })();

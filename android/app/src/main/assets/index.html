@@ -92,10 +92,10 @@ button,.tab{transition:background-color .16s,color .16s,opacity .16s}.detail-plo
     </div>
     <div class="setting-sub" id="accentLabel">主题色</div>
     <div class="ios-segmented accent-control" id="accentControl" role="group" aria-labelledby="accentLabel">
-      <button type="button" data-accent-option="#65E6CB" aria-pressed="true" onclick="setAppAccent('#65E6CB')">青绿</button>
-      <button type="button" data-accent-option="#007AFF" aria-pressed="false" onclick="setAppAccent('#007AFF')">蓝色</button>
-      <button type="button" data-accent-option="#AF52DE" aria-pressed="false" onclick="setAppAccent('#AF52DE')">紫色</button>
-      <button type="button" data-accent-option="#FF9500" aria-pressed="false" onclick="setAppAccent('#FF9500')">橙色</button>
+      <button type="button" data-accent-option="#65E6CB" style="--swatch:#65E6CB" aria-pressed="true" onclick="setAppAccent('#65E6CB')">青绿</button>
+      <button type="button" data-accent-option="#007AFF" style="--swatch:#007AFF" aria-pressed="false" onclick="setAppAccent('#007AFF')">蓝色</button>
+      <button type="button" data-accent-option="#AF52DE" style="--swatch:#AF52DE" aria-pressed="false" onclick="setAppAccent('#AF52DE')">紫色</button>
+      <button type="button" data-accent-option="#FF9500" style="--swatch:#FF9500" aria-pressed="false" onclick="setAppAccent('#FF9500')">橙色</button>
     </div>
   </div>
   <div class="panel">
@@ -108,7 +108,7 @@ button,.tab{transition:background-color .16s,color .16s,opacity .16s}.detail-plo
     <button class="secondary wide" onclick="applyHistoryLimits()">保存上限设置</button>
     <div class="hint" id="historyResult" role="status"></div>
   </div>
-  <p class="protocol">CAN Scope · 状态监控版 · 离线运行，无云端服务<br>退出到后台时断开监控连接，返回后可重新连接。</p>
+  <p class="protocol"><b>Wireless CAN Analyzer v2</b> · ESP32-C5 · ESP-IDF 6.0.2<br>CAN Scope · 状态监控版 · 离线运行，无云端服务<br>退出到后台时断开监控连接，返回后可重新连接。</p>
 </section>
 </div>
 <section id="detailChartFullscreen" class="detail-chart-fullscreen" role="dialog" aria-modal="true" aria-labelledby="detailChartTitle" hidden>

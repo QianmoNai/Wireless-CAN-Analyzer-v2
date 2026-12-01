@@ -623,7 +623,17 @@ window.getAppTheme=function(){return currentThemeMode||readStoredThemeMode();};
 function normalizeAccent(value){return typeof value==='string'&&/^#[0-9a-fA-F]{6}$/.test(value)?value.toUpperCase():ACCENT_PRESETS.cyan}
 function readStoredAccent(){try{return normalizeAccent(localStorage.getItem(ACCENT_STORAGE_KEY)||ACCENT_PRESETS.cyan)}catch(e){return ACCENT_PRESETS.cyan}}
 function syncAccentButtons(value){document.querySelectorAll('#accentControl button[data-accent-option]').forEach(btn=>{const active=normalizeAccent(btn.dataset.accentOption)===value;btn.setAttribute('aria-pressed',String(active));btn.classList.toggle('active',active);});const input=$('accentColor');if(input&&/^#[0-9a-fA-F]{6}$/.test(value))input.value=value}
-window.applyAppAccent=function(value,options){const next=normalizeAccent(value),persist=!options||options.persist!==false;document.documentElement.style.setProperty('--can-accent',next);document.documentElement.style.setProperty('--ios-blue',next);document.documentElement.style.setProperty('--ios-blue-hover',next);document.documentElement.style.setProperty('--ios-blue-tint',next+'22');document.documentElement.style.setProperty('--cyan',next);if(persist)try{localStorage.setItem(ACCENT_STORAGE_KEY,next)}catch(e){}syncAccentButtons(next);window.dispatchEvent(new CustomEvent('can-accent-change',{detail:{accent:next}}));return next}
+// Derive readable roles from one user accent: the raw colour fills buttons, text on it picks dark or white,
+// and accent-coloured text is darkened (light) or lightened (dark) until it reaches WCAG AA 4.5:1.
+function accentTokens(hex){
+ const rgb=[1,3,5].map(i=>parseInt(hex.substr(i,2),16)),out=c=>'#'+c.map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,'0')).join('').toUpperCase();
+ const lum=c=>{const l=c.map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*l[0]+.7152*l[1]+.0722*l[2]};
+ const ratio=(a,b)=>{const x=lum(a),y=lum(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)},mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
+ const ink=bg=>{const to=lum(bg)>.5?[0,0,0]:[255,255,255];for(let t=0;t<=1;t+=.02){const c=mix(rgb,to,t);if(ratio(c,bg)>=4.5)return out(c)}return out(to)};
+ return{'--can-accent':out(rgb),'--accent-rgb':rgb.join(', '),'--accent-on':ratio(rgb,[255,255,255])>=3?'#FFFFFF':out(mix(rgb,[0,0,0],.82)),'--accent-deep':out(mix(rgb,[0,0,0],.18)),'--accent-ink-light':ink([255,255,255]),'--accent-ink-dark':ink([28,28,30])};
+}
+function applyAccentTokens(hex){const tokens=accentTokens(hex),style=document.documentElement.style;for(const name in tokens)style.setProperty(name,tokens[name])}
+window.applyAppAccent=function(value,options){const next=normalizeAccent(value),persist=!options||options.persist!==false;applyAccentTokens(next);if(persist)try{localStorage.setItem(ACCENT_STORAGE_KEY,next)}catch(e){}syncAccentButtons(next);window.dispatchEvent(new CustomEvent('can-accent-change',{detail:{accent:next}}));return next}
 window.setAppAccent=function(value){const next=window.applyAppAccent(value,{persist:true});if(themeChannel){try{themeChannel.postMessage({accent:next})}catch(e){}}if(native()&&typeof native().setThemeAccent==='function'){try{native().setThemeAccent(next)}catch(e){}}return next}
 window.getAppAccent=function(){return readStoredAccent()}
 if(themeChannel){
