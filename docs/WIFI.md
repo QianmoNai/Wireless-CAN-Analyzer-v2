@@ -66,7 +66,7 @@ python tests/test_network_ui.py
 
 主机测试覆盖凭据边界/分片/重放/超时、TLS 证书拒绝与真实本地 TLS 握手、TCP 拆包合包/写入/断开、UI 配网流程及按键设置迁移。预览是实际绘制代码的模拟数据，不代表实体屏幕照片；实际路由器配网与手机系统配对仍需硬件联调。
 
-![蓝牙蓝色、Wi-Fi 紫色及配对界面（模拟数据）](local-panel-network-preview.png)
+![蓝牙蓝色、Wi-Fi 紫色及配对界面（模拟数据）](assets/local-panel/local-panel-network-preview.png)
 
 ## 与双机模式的关系
 

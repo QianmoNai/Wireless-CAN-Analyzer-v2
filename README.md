@@ -26,7 +26,7 @@
   <a href="#docs">文档导航</a>
 </p>
 
-**Wireless-CAN-Analyzer-v2（CAN Scope v2）** 的目标硬件是 **ESP32-C5**。当前 v2 2.0.4 完成固件和三端适配、编译与离线测试；引脚已按最新 v2mini EDA 复查结果适配，实物通信尚未验证。C5 的实际接线、芯片适配边界和构建方法见 [ESP32-C5 迁移说明](docs/ESP32_C5.md)。本仓库继承的 v1 Release、照片及 S3 实测记录不代表 C5 版本已经发布或通过验收。
+**Wireless-CAN-Analyzer-v2（CAN Scope v2）** 的目标硬件是 **ESP32-C5**。当前源码为 C5 固件 2.0.17、桌面端 2.0.5、Android 2.0.4（见[版本表](#download)），已完成三端适配、编译与离线测试；引脚已按最新 v2mini EDA 复查结果适配，实物通信尚未验证。C5 的实际接线、芯片适配边界和构建方法见 [ESP32-C5 迁移说明](docs/ESP32_C5.md)。本仓库继承的 v1 Release、照片及 S3 实测记录不代表 C5 版本已经发布或通过验收。
 
 **CAN Scope** 是面向机器人与嵌入式调试的 CAN / UART 工具，提供 ESP32-C5 固件、Android App 和 Windows / Linux 桌面端完整源码。通过蓝牙、局域网或 USB 查看原始报文、电机与 IMU 状态、实时曲线，也能把外部单片机的 UART 字节流带到手机和电脑上。
 
@@ -40,14 +40,14 @@ v2mini 没有屏幕或背光，配有 K1/K2 按键；通过客户端远程设置
 
 ### 桌面端：多通道监控与实时曲线
 
-![CAN Scope Linux 桌面端：通道、设备状态与温度卡片，使用模拟数据](desktop/preview-overview.png)
+![CAN Scope Linux 桌面端：通道、设备状态与温度卡片，使用模拟数据](docs/assets/desktop/preview-overview.png)
 
 <details>
 <summary>查看电机曲线与 CAN 报文界面</summary>
 
-![电机详情与实时曲线，使用模拟数据](desktop/preview-detail.png)
+![电机详情与实时曲线，使用模拟数据](docs/assets/desktop/preview-detail.png)
 
-![CAN 报文监视与单次发送，使用模拟数据](desktop/preview-live.png)
+![CAN 报文监视与单次发送，使用模拟数据](docs/assets/desktop/preview-live.png)
 
 </details>
 
@@ -112,7 +112,7 @@ ESP32-C5 v2mini 固件与桌面端现支持 Wi-Fi OTA。2.0.4 及更早的单应
 
 | 组件 | 源码版本 | 入口 |
 | --- | --- | --- |
-| ESP32-C5 固件 | **2.0.5** | [C5 构建说明](docs/ESP32_C5.md) |
+| ESP32-C5 固件 | **2.0.17**（S3 / ESP32 旧目标仍为 2.0.4） | [C5 构建说明](docs/ESP32_C5.md) |
 | Android App | **2.0.4**（versionCode 20004） | [Android 使用与构建](android/README.md) |
 | Windows / Linux Desktop | **2.0.5** | [桌面使用说明](desktop/README.md) |
 
@@ -226,9 +226,32 @@ bash android/build.sh
 
 </details>
 
+<a id="layout"></a>
+
+## 仓库结构
+
+```text
+firmware/            ESP-IDF 固件（默认目标 ESP32-C5 v2mini；兼容 S3 / ESP32）
+  main/              固件源码
+  tests/wifi_txtest/ 独立的 Wi-Fi 发射测试固件
+android/             Android App（WebView 界面资源在 app/src/main/assets/，由桌面端复用）
+desktop/             Windows / Linux 桌面端（Python + Qt）
+  can_scope/         桌面端源码
+  tests/             桌面单元测试与 Qt 实机台架脚本
+tests/               固件 C 主机测试、Android 纯 Java 测试、共享 WebView 页面测试
+scripts/             主机测试入口、实机测试、配对 / 配网与渲染工具，见 scripts/README.md
+fixtures/stm32-h723/ STM32H723 CAN 电机 / IMU 模拟台架固件
+hardware/            原理图网表与接线说明
+docs/                专题文档，索引见 docs/README.md；图片在 docs/assets/
+```
+
+`build/`、`dist/`、`sdkconfig` 等构建产物和本机配置已被 `.gitignore` 排除，不提交到仓库。
+
 <a id="docs"></a>
 
 ## 文档导航
+
+完整的分类索引见 [docs/README.md](docs/README.md)。
 
 | 主题 | 文档 |
 | --- | --- |
