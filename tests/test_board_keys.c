@@ -20,7 +20,7 @@ int gpio_get_level(int pin){
  bool boot_hold=now<50;
  bool mute_hold=now>=9100&&now<10600;
  bool short_chord=now>=10700&&now<(pin==0?10860:10920);
- // Dual mode: GPIO0 (K1) previews down, GPIO1 (K2) up, a short chord confirms.
+ // Dual mode: GPIO0 (K1) previews up, GPIO1 (K2) down, a short chord confirms.
  dual_mode=now>=11000&&now<12500;
  bool short_dual=pin==0 ? (now>=11100 && now<11300) : (now>=11400 && now<11600);
  bool confirm_chord=now>=11900&&now<(pin==0?12050:12150);
@@ -64,8 +64,8 @@ int main(void){
  save_ok=false;dispatch(ACTION_MODE);dispatch(ACTION_DATA);
  assert(mode_beeps==2&&feedback_count==3&&last_feedback==BOARD_FEEDBACK_ERROR);
  clear_ok=false;dispatch(ACTION_CLEAR);assert(last_feedback==BOARD_FEEDBACK_ERROR);
- // The bounced overlap neither confirms nor leaks a K1 decrement.
- assert(dual_button_count==3 && dual_buttons[0]==DUAL_MINI_DOWN &&
-        dual_buttons[1]==DUAL_MINI_UP && dual_buttons[2]==DUAL_MINI_CONFIRM);
- puts("Key task: short chords leave settings unchanged, dual K1 down/K2 up/chord confirm and long actions including mute PASS");
+ // The bounced overlap neither confirms nor leaks a K1 increment.
+ assert(dual_button_count==3 && dual_buttons[0]==DUAL_MINI_UP &&
+        dual_buttons[1]==DUAL_MINI_DOWN && dual_buttons[2]==DUAL_MINI_CONFIRM);
+ puts("Key task: short chords leave settings unchanged, dual K1 up/K2 down/chord confirm and long actions including mute PASS");
 }
