@@ -8,6 +8,11 @@ on:
     paths: ['desktop/**', 'android/app/src/main/assets/**', '.github/workflows/desktop.yml']
 permissions:
   contents: read
+# A newer pull request push supersedes the old run. Main builds are never
+# cancelled, so a half-uploaded Release draft is not left behind.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   prepare:
     if: github.event_name != 'pull_request'
@@ -101,3 +106,24 @@ jobs:
           path: |
             desktop/build/*.png
             desktop/build/*.json
+  prune-drafts:
+    # Each main build creates a desktop-build-<run id> draft of ~500 MB.
+    # Keep only the newest few; published releases and other tags are untouched.
+    needs: build
+    if: ${{ github.event_name != 'pull_request' && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      KEEP_DRAFTS: 5
+    steps:
+      - name: Delete older desktop build drafts
+        run: |
+          gh api "repos/$GH_REPO/releases?per_page=100" \
+            --jq '[.[] | select(.draft and (.tag_name | startswith("desktop-build-")))] | sort_by(.created_at) | reverse | .['"$KEEP_DRAFTS"':][] | "\(.id) \(.tag_name)"' |
+          while read -r id tag; do
+            echo "Deleting draft $tag"
+            gh api -X DELETE "repos/$GH_REPO/releases/$id"
+          done

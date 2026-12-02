@@ -1,0 +1,65 @@
+name: Firmware build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'firmware/**'
+      - '.github/workflows/firmware.yml'
+  pull_request:
+    paths:
+      - 'firmware/**'
+      - '.github/workflows/firmware.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [esp32c5, esp32s3, esp32]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Same ESP-IDF release as the README build instructions.
+    container: espressif/idf:v6.0.2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.target }}
+        shell: bash
+        env:
+          CAN_IDF_TARGET: ${{ matrix.target }}
+          CAN_IDF_BUILD_DIR: ${{ runner.temp }}/firmware-${{ matrix.target }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . "$IDF_PATH/export.sh" > /dev/null
+          firmware/idf.sh build
+      - name: Size report
+        shell: bash
+        env:
+          CAN_IDF_TARGET: ${{ matrix.target }}
+          CAN_IDF_BUILD_DIR: ${{ runner.temp }}/firmware-${{ matrix.target }}
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          firmware/idf.sh size | tee size.txt
+          {
+            echo "### Firmware size: ${{ matrix.target }}"
+            echo '```'
+            cat size.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.target }}
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/firmware-${{ matrix.target }}/*.bin
+            ${{ runner.temp }}/firmware-${{ matrix.target }}/bootloader/bootloader.bin
+            ${{ runner.temp }}/firmware-${{ matrix.target }}/partition_table/partition-table.bin
+            ${{ runner.temp }}/firmware-${{ matrix.target }}/flasher_args.json
