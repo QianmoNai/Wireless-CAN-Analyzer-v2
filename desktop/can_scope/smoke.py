@@ -144,7 +144,7 @@ def run(app, window, output):
     def uart_check():
         code = """
         JSON.stringify({visible:!$('view-uart').hidden,canHidden:$('view-live').hidden,
-         motorsHidden:document.querySelector('[data-tab="motor"]').hidden,
+         motorsHidden:document.querySelector('[data-tab="motor"]').hidden,uartTabVisible:!document.querySelector('[data-tab="uart"]').hidden,
          wiring:$('uartModeHint').textContent,binary:$('uartLog').textContent,sendEnabled:!$('uartSend').disabled,
          bitrateDisabled:$('saveBitrate').disabled,csvDisabled:$('desktopCsv').disabled});
         """
@@ -155,7 +155,7 @@ def run(app, window, output):
         js(code,done)
     def uart_text(value):
         checks['uart_text']=json.loads(value or '{}').get('text','')
-        js("onNative('packets',{items:[STATUS],dropped:0});JSON.stringify({can:!window.uartMode,motorsVisible:!document.querySelector('[data-tab=\"motor\"]').hidden})".replace('STATUS',json.dumps(packet(21,x=115200).hex())),uart_restored)
+        js("onNative('packets',{items:[STATUS],dropped:0});JSON.stringify({can:!window.uartMode,motorsVisible:!document.querySelector('[data-tab=\"motor\"]').hidden,uartTabHidden:document.querySelector('[data-tab=\"uart\"]').hidden})".replace('STATUS',json.dumps(packet(21,x=115200).hex())),uart_restored)
     def uart_restored(value):
         checks['uart_restored']=json.loads(value or '{}')
         js("onNative('networkMode',{mode:'usb',busy:false});onNative('device',{address:'usb:TEST',name:'ESP32 USB',transport:'usb',rssi:0});JSON.stringify({mode:$('connectionMode').value,badge:$('transportBadge').textContent,manualHidden:$('lanManual').hidden,port:$('deviceList').textContent.includes('usb:TEST')})", usb_checked)
@@ -265,7 +265,7 @@ def run(app, window, output):
         ok=ok and checks.get('live',{}).get('dropRates','').startswith('近期监控丢弃')
         ok=ok and checks.get('detail',{}).get('ready') and checks.get('detail',{}).get('portIsolated')
         uart=checks.get('uart',{})
-        ok=ok and all(uart.get(k) for k in ('visible','canHidden','motorsHidden','sendEnabled','bitrateDisabled','csvDisabled')) and uart.get('binary')=='00 FF 41 E4 B8 AD' and '中' in checks.get('uart_text','') and all(checks.get('uart_restored',{}).get(k) for k in ('can','motorsVisible'))
+        ok=ok and all(uart.get(k) for k in ('visible','canHidden','motorsHidden','uartTabVisible','sendEnabled','bitrateDisabled','csvDisabled')) and uart.get('binary')=='00 FF 41 E4 B8 AD' and '中' in checks.get('uart_text','') and all(checks.get('uart_restored',{}).get(k) for k in ('can','motorsVisible','uartTabHidden'))
         info=checks.get('identity',{})
         ok=ok and info.get('authenticationHints') is False and info.get('pairingControls')==0
         ok=ok and 'ESP32-C5' in info.get('identity','') and '2.0.4' in info.get('identity','') and 'CAN2 · CN5' in info.get('port','') and 'v2 C5' in info.get('compatibility','')
