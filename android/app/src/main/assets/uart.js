@@ -80,7 +80,7 @@ window.uartMode=false;
  }
  window.uartIdentityChanged=()=>{if(reported)modeHint();};
  function mode(enabled){const previous=window.uartMode;window.uartMode=enabled;
-  document.querySelector('[data-tab="live"]').hidden=enabled;document.querySelector('[data-tab="motor"]').hidden=enabled;
+  document.querySelector('[data-tab="live"]').hidden=enabled;document.querySelector('[data-tab="motor"]').hidden=enabled;document.querySelector('[data-tab="uart"]').hidden=!enabled;
   if(previous!==enabled){stop('数据类型已改变，已停止后续发送');lastSequence=null;resetWatchedFeedback();if(window.uartWaveformReset)window.uartWaveformReset();if(enabled)showTab('uart');else if(!panel.hidden)showTab('motor');}
   modeHint();
   document.body.classList.toggle('uart-mode',enabled);

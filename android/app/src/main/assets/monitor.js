@@ -27,7 +27,7 @@ document.querySelector('.tabs').addEventListener('click',event=>{
  const page=document.getElementById('view-'+button.dataset.tab);
  if(page&&!page.hidden)page.scrollIntoView({block:'start'});
 });
-function showTab(name){if(window.uartMode&&(name==='motor'||name==='live'))name='uart';if(!['motor','live','settings','app-settings','uart'].includes(name))return;if(window.closeMotorDetail)closeMotorDetail(true,name);renderChannelTab(name)}
+function showTab(name){if(window.uartMode&&(name==='motor'||name==='live'))name='uart';else if(!window.uartMode&&name==='uart')name='motor';if(!['motor','live','settings','app-settings','uart'].includes(name))return;if(window.closeMotorDetail)closeMotorDetail(true,name);renderChannelTab(name)}
 function setConnection(d){
  connected=d.value==='ready';connectionPending=d.value==='connecting';$('connectionMessage').textContent=d.message||'';$('badgeText').textContent=connected?'已连接':connectionPending?'连接中':d.value==='scanning'?'扫描中':'未连接';$('connectionBadge').classList.toggle('online',connected);$('connectButton').textContent=connected?'断开连接':connectionPending?'取消连接':'连接设备';$('connectButton').disabled=false;updateFrameViewState();$('deviceName').textContent=connected?d.name:'连接 CAN 设备';
  resetMonitorMetrics();gotStatus=false;lastStatus=Date.now();rxHistory.fill(0);txHistory.fill(0);graphHead=0;graphScaleMax=4;bucketRx=bucketTx=0;
