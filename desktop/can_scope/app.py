@@ -488,6 +488,12 @@ class Window(QMainWindow):
             QMenu {{ background: {t['surface']}; color: {t['ink']}; border: 1px solid {t['separator']}; border-radius: 10px; padding: 5px; }}
             QMenu::item {{ padding: 7px 18px; border-radius: 7px; }}
             QMenu::item:selected {{ background: {t['tint']}; color: {t['accent']}; }}
+            QMessageBox {{ background: {t['surface'] if name == 'dark' else '#FFFFFF'}; }}
+            QMessageBox QLabel {{ color: {t['ink']}; font-size: 13px; }}
+            QMessageBox QPushButton {{ min-width: 72px; padding: 7px 16px; border-radius: 9px; border: 0; background: {t['track']}; color: {t['ink']}; font-weight: 500; }}
+            QMessageBox QPushButton:hover {{ background: {t['tint']}; color: {t['accent']}; }}
+            QMessageBox QPushButton:focus {{ border: 1px solid {t['accent']}; }}
+            QMessageBox QPushButton#dangerButton {{ background: {t['danger_tint']}; color: {t['danger']}; font-weight: 600; }}
         """)
         bg_color = QColor(t['bg'])
         self._ios_theme_bg = t['bg']
@@ -560,6 +566,10 @@ class Window(QMainWindow):
         """Ask with Chinese button labels; Qt's standard Yes/No ignore the UI language."""
         box = QMessageBox(QMessageBox.Icon.Warning if destructive else QMessageBox.Icon.Question, title, text, parent=self)
         accept = box.addButton(accept_label, QMessageBox.ButtonRole.DestructiveRole if destructive else QMessageBox.ButtonRole.AcceptRole)
+        if destructive:
+            accept.setObjectName('dangerButton')
+            accept.style().unpolish(accept)  # re-apply the stylesheet now that the id selector matches
+            accept.style().polish(accept)
         cancel = box.addButton('取消', QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(cancel)
         box.setEscapeButton(cancel)
