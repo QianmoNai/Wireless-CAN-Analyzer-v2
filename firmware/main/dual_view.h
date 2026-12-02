@@ -19,7 +19,7 @@ enum {
   DUAL_BUTTON_NEXT = 1,
   DUAL_BUTTON_CANCEL = 2
 };
-// v2mini numbered pairing: GPIO1 (K2) previews the next group, GPIO0 (K1)
+// v2mini numbered pairing: GPIO0 (K1) previews the next group, GPIO1 (K2)
 // the previous one, and a short K1+K2 chord confirms the previewed group.
 enum { DUAL_MINI_DOWN, DUAL_MINI_UP, DUAL_MINI_CONFIRM };
 typedef struct {

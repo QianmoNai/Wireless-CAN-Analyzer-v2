@@ -14,8 +14,8 @@ typedef enum { ACTION_NONE, ACTION_MODE, ACTION_MUTE, ACTION_DATA, ACTION_CLEAR 
 typedef enum { CHORD_IDLE, CHORD_PENDING, CHORD_PRESSED, CHORD_LONG } key_chord_t;
 // Individual long presses retain their mode actions. In a dual-device mode,
 // short presses are routed to the local pairing state machine instead of the
-// settings actions used by the other transports: K2 (GPIO1) previews the next
-// group, K1 (GPIO0) the previous one, and a short K1+K2 chord confirms it.
+// settings actions used by the other transports: K1 (GPIO0) previews the next
+// group, K2 (GPIO1) the previous one, and a short K1+K2 chord confirms it.
 static const struct { int pin; uint32_t long_ms; key_action_t short_action,long_action; } bindings[]={
     {BOARD_KEY_K1,1000,ACTION_NONE,ACTION_MODE},
     {BOARD_KEY_K2,1000,ACTION_NONE,ACTION_DATA},
@@ -55,7 +55,7 @@ static void keys_task(void *arg) {
                 if(keys[i].fired||long_release)chord=CHORD_LONG;
             }else if(event){
                 if (event == KEY_SHORT && network_dual_mode())
-                    dual_link_mini_key(network_get_mode(), i == 1 ? DUAL_MINI_UP : DUAL_MINI_DOWN);
+                    dual_link_mini_key(network_get_mode(), i == 0 ? DUAL_MINI_UP : DUAL_MINI_DOWN);
                 else
                     dispatch(event==KEY_LONG?bindings[i].long_action:bindings[i].short_action);
             }

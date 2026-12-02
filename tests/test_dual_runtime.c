@@ -421,7 +421,7 @@ int main(int argc, char **argv) {
       assert(shown_group[node]==next && shown_preview[node]);
     }
   }
-  // K1 steps down and wraps from 1 to 9; a preview alone never saves.
+  // K2 steps down and wraps from 1 to 9; a preview alone never saves.
   for(unsigned i=0;i<9;i++) {
     unsigned previous=(initial+16-i)%9+1;
     for(int node=0;node<2;node++) {
@@ -442,7 +442,7 @@ int main(int argc, char **argv) {
   assert(!shown_preview[0] && !shown_preview[1] && shown_group[0]==target);
   ticks(3000);
   assert(dual_a_connected() && dual_b_connected() && !searching[0] && !searching[1]);
-  puts("v2mini: boot group, K2 up/K1 down preview, chord confirm, LED-S solid until linked PASS");
+  puts("v2mini: boot group, K1 up/K2 down preview, chord confirm, LED-S solid until linked PASS");
   return 0;
 #endif
   if(boot_group) {
