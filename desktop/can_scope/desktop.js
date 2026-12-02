@@ -4,7 +4,7 @@
  if(window.removeAndroidSender)window.removeAndroidSender();else{const old=$('androidSendPanel');if(old)old.remove();}
  const version=String(window.CAN_SCOPE_VERSION||'development');
  const app=document.querySelector('.app');
- const sidebar=document.createElement('aside');sidebar.className='channel-sidebar';sidebar.setAttribute('aria-label','当前通道');
+ const sidebar=document.createElement('aside');sidebar.className='channel-sidebar';sidebar.setAttribute('aria-label','当前设备');
  app.prepend(sidebar);
  sidebar.append(app.querySelector('header'),app.querySelector('.hero'),app.querySelector('.tabs'));
  const renameButton=document.createElement('button');
@@ -48,7 +48,7 @@
  window.scan=function(){if(transportMode!=='usb')return originalScan();deviceMap.clear();$('deviceList').replaceChildren();$('scanHint').textContent='正在列出 USB 串口…';invoke('scan',$('desktopAllSerial').checked)};
  $('desktopAllSerial').onchange=()=>scan();refreshUsbChooser();
  const bar=document.createElement('section');bar.className='panel desktop-bar';
- bar.innerHTML='<h3>当前通道配置</h3><div class="config-actions"><button class="secondary" id="desktopImport">导入配置</button><button class="secondary" id="desktopExport">导出配置</button></div>';
+ bar.innerHTML='<h3>当前设备配置</h3><div class="config-actions"><button class="secondary" id="desktopImport">导入配置</button><button class="secondary" id="desktopExport">导出配置</button></div>';
  $('view-app-settings').querySelector('.protocol').before(bar);
  const frameActions=document.createElement('div');frameActions.className='frame-actions';
  frameActions.innerHTML='<button type="button" class="secondary" id="desktopCompose">手动发帧</button><button type="button" class="secondary" id="desktopCsv">导出 CSV</button>';
@@ -57,7 +57,7 @@
  $('desktopExport').onclick=()=>{try{invoke('exportConfig',JSON.stringify({format:'can-scope-config',version:1,channels:[ConfigIO.exportChannel(1,$('deviceName').textContent,'')]}))}catch(e){toast(e.message)}};
  $('desktopImport').onclick=()=>invoke('importConfig');
  $('desktopCsv').onclick=()=>invoke('exportCsv',JSON.stringify(frames));
- window.desktopImport=text=>{try{if(connected)throw Error('请先断开当前通道，再导入配置');const backup=ConfigIO.parse(text);let c=backup.channels[0];if(backup.channels.length>1){const slot=Number(prompt('配置含多个通道，请输入要导入当前标签页的通道编号：',String(c.slot)));c=backup.channels.find(x=>x.slot===slot);if(!c)throw Error('已取消或编号无效')}const result=ConfigIO.install(c,String(Date.now()));if(!result.ok)throw Error(result.error);location.reload()}catch(e){toast(e.message)}};
+ window.desktopImport=text=>{try{if(connected)throw Error('请先断开当前设备，再导入配置');const backup=ConfigIO.parse(text);let c=backup.channels[0];if(backup.channels.length>1){const slot=Number(prompt('配置含多个设备，请输入要导入当前标签页的设备编号：',String(c.slot)));c=backup.channels.find(x=>x.slot===slot);if(!c)throw Error('已取消或编号无效')}const result=ConfigIO.install(c,String(Date.now()));if(!result.ok)throw Error(result.error);location.reload()}catch(e){toast(e.message)}};
  $('uartSend').title='发送串口内容（Ctrl+Enter）';
  $('uartInput').addEventListener('keydown',event=>{
   if(event.ctrlKey && event.key==='Enter' && !event.repeat && !event.isComposing){

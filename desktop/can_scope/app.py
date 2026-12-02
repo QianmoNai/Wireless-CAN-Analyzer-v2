@@ -155,7 +155,7 @@ class Runtime(QObject):
     def add(self, slot):
         async def create():
             if slot in self.channels:
-                raise ValueError('通道已存在')
+                raise ValueError('设备已存在')
             self._create_channel(slot)
         asyncio.run_coroutine_threadsafe(create(), self.loop).result(3)
 
@@ -168,7 +168,7 @@ class Runtime(QObject):
                 self.removed.emit(slot, '')
                 return
             if channel.updating_firmware:
-                self.removed.emit(slot, '请等待固件升级完成后再删除通道')
+                self.removed.emit(slot, '请等待固件升级完成后再删除设备')
                 return
             self.removals[slot] = asyncio.current_task()
             error = ''
@@ -179,7 +179,7 @@ class Runtime(QObject):
                 # with its saved connection so the same tab can reconnect.
                 self._create_channel(slot)
                 self.channels[slot].state('idle', '连接已断开')
-                error = f'关闭通道失败：{exc}'
+                error = f'关闭设备失败：{exc}'
             else:
                 del self.channels[slot]
             finally:
@@ -306,13 +306,13 @@ class Window(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.currentChanged.connect(self.channel_changed)
         self.setCentralWidget(self.tabs)
-        toolbar = QToolBar('通道')
+        toolbar = QToolBar('设备')
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
-        self.add_channel_action = toolbar.addAction('＋ 添加通道', self.add_and_select_channel)
-        toolbar.addAction('重连当前通道', lambda: self.runtime.call(self.current_slot(), 'reconnect', []))
-        self.delete_channel_action = toolbar.addAction('删除当前通道', self.delete_current_channel)
-        self.delete_channel_action.setToolTip('断开并移除当前通道，保留本地配置')
+        self.add_channel_action = toolbar.addAction('＋ 添加设备', self.add_and_select_channel)
+        toolbar.addAction('重连当前设备', lambda: self.runtime.call(self.current_slot(), 'reconnect', []))
+        self.delete_channel_action = toolbar.addAction('删除当前设备', self.delete_current_channel)
+        self.delete_channel_action.setToolTip('断开并移除当前设备，保留本地配置')
         toolbar.widgetForAction(self.add_channel_action).setObjectName('primaryAction')
         toolbar.widgetForAction(self.delete_channel_action).setObjectName('dangerAction')
         space = QWidget()
@@ -320,19 +320,19 @@ class Window(QMainWindow):
         toolbar.addWidget(space)
         smaller = toolbar.addAction('缩小', lambda: self.adjust_zoom(-1))
         smaller.setShortcuts([QKeySequence('Ctrl+-')])
-        smaller.setToolTip('缩小当前通道显示（Ctrl+-）')
+        smaller.setToolTip('缩小当前设备显示（Ctrl+-）')
         self.zoom_action = toolbar.addAction('100%', lambda: self.set_active_zoom(1.0))
         self.zoom_action.setShortcuts([QKeySequence('Ctrl+0')])
-        self.zoom_action.setToolTip('恢复当前通道 100% 显示（Ctrl+0）')
+        self.zoom_action.setToolTip('恢复当前设备 100% 显示（Ctrl+0）')
         larger = toolbar.addAction('放大', lambda: self.adjust_zoom(1))
         larger.setShortcuts([QKeySequence('Ctrl++'), QKeySequence('Ctrl+=')])
-        larger.setToolTip('放大当前通道显示（Ctrl++ 或 Ctrl+=）')
+        larger.setToolTip('放大当前设备显示（Ctrl++ 或 Ctrl+=）')
         menu_button = QToolButton(toolbar)
         menu_button.setText('更多')
         menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(menu_button)
         menu.addAction('Wi-Fi 固件升级…', self.update_firmware)
-        menu.addAction('断开所有通道', self.disconnect_all_channels)
+        menu.addAction('断开所有设备', self.disconnect_all_channels)
         menu_button.setMenu(menu)
         toolbar.addSeparator()
         toolbar.addWidget(menu_button)
@@ -548,7 +548,7 @@ class Window(QMainWindow):
         state = self.channel_states.get(slot)
         if state:
             mode = {'usb':'USB直连', 'ble':'蓝牙', 'wifi':'Wi-Fi'}.get(state.get('transport'), '')
-            self.statusBar().showMessage(f'通道 {slot} · {mode} · '+state.get('message', ''))
+            self.statusBar().showMessage(f'设备 {slot} · {mode} · '+state.get('message', ''))
         else:
             self.statusBar().showMessage('就绪')
 
@@ -570,8 +570,8 @@ class Window(QMainWindow):
         if len(self.views) <= 1 or self.removing_slot is not None:
             return
         slot = self.current_slot()
-        if self.confirm_action('删除当前通道',
-                f'断开连接并删除通道 {slot}？本地配置将保留，再次添加该编号时可恢复。', '删除', destructive=True):
+        if self.confirm_action('删除当前设备',
+                f'断开连接并删除设备 {slot}？本地配置将保留，再次添加该编号时可恢复。', '删除', destructive=True):
             self.removing_slot = slot
             self.update_channel_actions()
             self.views[slot].setEnabled(False)
@@ -591,14 +591,14 @@ class Window(QMainWindow):
                 # disconnected runtime so all visible channels remain usable.
                 self.runtime.add(slot)
                 self.channel_states.pop(slot, None)
-                self.tabs.setTabText(self.tabs.indexOf(view), f'通道 {slot}')
+                self.tabs.setTabText(self.tabs.indexOf(view), f'设备 {slot}')
                 self.refresh_connection_status()
                 view.reload()
-                error = f'通道已断开，无法保存通道列表：{exc}'
+                error = f'设备已断开，无法保存设备列表：{exc}'
         if error:
             view.setEnabled(True)
             self.update_channel_actions()
-            QMessageBox.warning(self, '删除当前通道', error)
+            QMessageBox.warning(self, '删除当前设备', error)
             return
         if self.chart_window_slot == slot:
             self.set_chart_fullscreen(slot, False)
@@ -629,7 +629,7 @@ class Window(QMainWindow):
         try:
             self.save_slots([*self.views, slot])
         except OSError as exc:
-            QMessageBox.warning(self, '添加通道', f'无法保存通道列表：{exc}')
+            QMessageBox.warning(self, '添加设备', f'无法保存设备列表：{exc}')
             return None
         self.create_channel(slot)
         return slot
@@ -670,7 +670,7 @@ class Window(QMainWindow):
         page.scripts().insert(script('desktop', (SOURCE/'desktop.js').read_text('utf8'), QWebEngineScript.InjectionPoint.DocumentReady))
         self.views[slot] = view
         tab_index = sorted(self.views).index(slot)
-        self.tabs.insertTab(tab_index, view, f'通道 {slot}')
+        self.tabs.insertTab(tab_index, view, f'设备 {slot}')
         self.update_channel_actions()
         self.runtime.call(slot, 'setChannelVisible', [slot == self.current_slot()])
         view.loadStarted.connect(lambda: self.ready.discard(slot) if self.views.get(slot) is view else None)
@@ -726,7 +726,7 @@ class Window(QMainWindow):
     def deliver(self, slot, kind, payload):
         if kind in ('otaProgress', 'otaResult'):
             result = json.loads(payload)
-            message = f"通道 {slot} · {result['message']}"
+            message = f"设备 {slot} · {result['message']}"
             self.statusBar().showMessage(message)
             if kind == 'otaResult':
                 show = QMessageBox.information if result['ok'] else QMessageBox.warning
@@ -748,7 +748,7 @@ class Window(QMainWindow):
             value = json.loads(payload)
             self.channel_states[slot] = value
             mode = {'usb':'USB', 'ble':'蓝牙', 'wifi':'Wi-Fi'}.get(value.get('transport'), '')
-            self.tabs.setTabText(self.tabs.indexOf(view), f'通道 {slot}'+(f' · {mode} · 已连接' if value['value'] == 'ready' else ''))
+            self.tabs.setTabText(self.tabs.indexOf(view), f'设备 {slot}'+(f' · {mode} · 已连接' if value['value'] == 'ready' else ''))
             self.refresh_connection_status()
         elif kind == 'error':
             self.statusBar().showMessage(json.loads(payload)['message'], 8000)
@@ -761,12 +761,12 @@ class Window(QMainWindow):
             return
         path, _ = QFileDialog.getOpenFileName(self, '选择 v2mini 应用固件', '', 'ESP32-C5 应用镜像 (*.bin)')
         if path and self.confirm_action('Wi-Fi 固件升级',
-                f'将 {Path(path).name} 安装到通道 {slot}？采集会断开，写入成功后设备会重启。', '开始升级'):
+                f'将 {Path(path).name} 安装到设备 {slot}？采集会断开，写入成功后设备会重启。', '开始升级'):
             self.runtime.call(slot, 'firmwareUpdate', [path])
 
     def file_action(self, slot, name, args):
         if name == 'importConfig':
-            path, _ = QFileDialog.getOpenFileName(self, '导入当前通道配置', '', 'CAN Scope 配置 (*.json)')
+            path, _ = QFileDialog.getOpenFileName(self, '导入当前设备配置', '', 'CAN Scope 配置 (*.json)')
             if path:
                 if Path(path).stat().st_size > 1048576:
                     raise ValueError('配置文件超过 1 MB')
@@ -777,7 +777,7 @@ class Window(QMainWindow):
         if len(args) != 1 or type(args[0]) is not str:
             raise ValueError('导出参数无效')
         value = csv_export.rows(args[0]) if extension == 'csv' else json.loads(args[0])
-        path, _ = QFileDialog.getSaveFileName(self, '导出当前通道', f'can-scope-channel-{slot}.{extension}', f'*.{extension}')
+        path, _ = QFileDialog.getSaveFileName(self, '导出当前设备', f'can-scope-channel-{slot}.{extension}', f'*.{extension}')
         if not path:
             return
         if extension == 'json':

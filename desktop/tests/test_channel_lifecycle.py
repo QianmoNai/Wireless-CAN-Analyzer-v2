@@ -66,7 +66,7 @@ class ChannelLifecycleTests(unittest.TestCase):
         channel.updating_firmware = True
         self.runtime.remove(1)
         self.wait_for(lambda: self.events)
-        self.assertEqual(self.events, [(1, '请等待固件升级完成后再删除通道')])
+        self.assertEqual(self.events, [(1, '请等待固件升级完成后再删除设备')])
         self.assertIn(1, self.runtime.channels)
 
 

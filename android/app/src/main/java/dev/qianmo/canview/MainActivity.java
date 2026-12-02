@@ -309,9 +309,9 @@ public class MainActivity extends Activity {
                 if(motor==null)return;
                 int epoch=connectionEpoch;
                 new AlertDialog.Builder(MainActivity.this).setTitle("删除电机？")
-                    .setMessage("通道 "+slot+" · "+motor.optString("name")+"\n电机 ID "+motor.optString("id")+" · 反馈 "+motor.optString("feedbackId")+"\n\n删除此电机的监控配置并停止持续查询。不会发送电机停机或失能指令。")
+                    .setMessage("设备 "+slot+" · "+motor.optString("name")+"\n电机 ID "+motor.optString("id")+" · 反馈 "+motor.optString("feedbackId")+"\n\n删除此电机的监控配置并停止持续查询。不会发送电机停机或失能指令。")
                     .setNegativeButton("取消",null).setPositiveButton("删除",(dialog,which)->{
-                        if(configBusy||epoch!=connectionEpoch||!panels.contains(p)){Toast.makeText(MainActivity.this,"通道配置已变化，请重试",Toast.LENGTH_SHORT).show();return;}
+                        if(configBusy||epoch!=connectionEpoch||!panels.contains(p)){Toast.makeText(MainActivity.this,"设备配置已变化，请重试",Toast.LENGTH_SHORT).show();return;}
                         p.web.evaluateJavascript("window.dashboardDelete("+JSONObject.quote(key)+")",result->{
                             String message="删除未完成，请重试";
                             try{message=new JSONArray("["+result+"]").getString(0);}catch(JSONException ignored){}
@@ -367,15 +367,15 @@ public class MainActivity extends Activity {
         Button overview=channelButton("首页",selected==null);overview.setOnClickListener(v->showHome());tabs.addView(overview);
         for(DevicePanel p:panels) {
             String suffix=p.address.isEmpty()?"": " · " + p.address.substring(Math.max(0,p.address.length()-5));
-            Button tab=channelButton("通道 "+p.slot+suffix+"\n"+p.label,p==selected);
+            Button tab=channelButton("设备 "+p.slot+suffix+"\n"+p.label,p==selected);
             tab.setOnClickListener(v->select(p));
             tab.setOnLongClickListener(v->{
                 if(configBusy){Toast.makeText(this,"请等待配置操作结束",Toast.LENGTH_SHORT).show();return true;}
-                new AlertDialog.Builder(this).setTitle("关闭通道 "+p.slot).setMessage("断开该通道的设备并清除本次监控记录？其他通道继续连接。")
+                new AlertDialog.Builder(this).setTitle("关闭设备 "+p.slot).setMessage("断开该设备并清除本次监控记录？其他设备继续连接。")
                     .setPositiveButton("关闭",(d,w)->{
                         if(permissionPanel==p)permissionPanel=null;
                         if(manualResumePanel==p)manualResumePanel=null;
-                        finishReconnectAttempt(p,false,"通道已移除");p.clearReconnectHistory();
+                        finishReconnectAttempt(p,false,"设备已移除");p.clearReconnectHistory();
                         p.shutdown();content.removeView(p.web);panels.remove(p);
                         if(panels.isEmpty())createChannel(1);saveChannels();showHome();
                     }).setNegativeButton("取消",null).show();return true;
@@ -407,7 +407,7 @@ public class MainActivity extends Activity {
         for(ReconnectHistory.Choice choice:ReconnectHistory.plan(reconnectChannels()))if(choice.kind==ReconnectHistory.CONNECT)eligible=true;
         if(!eligible){summarizeReconnectPlan();return;}
         if(!reconnectGate.begin()){publishReconnectStatus();return;}
-        reconnectMessage="正在准备连接各通道上次成功连接的设备…";publishReconnectStatus();resumeReconnect();
+        reconnectMessage="正在准备连接各设备上次成功连接的分析仪…";publishReconnectStatus();resumeReconnect();
     }
     private void resumeReconnect(){
         if(!reconnectGate.canStart())return;
@@ -443,7 +443,7 @@ public class MainActivity extends Activity {
         finishReconnectSummary();updateHome();
     }
     private void recordReconnectSkip(DevicePanel p,ReconnectHistory.Choice choice){
-        String reason=choice.kind==ReconnectHistory.READY?"已连接":choice.kind==ReconnectHistory.ACTIVE?"正在连接或扫描，已跳过":choice.kind==ReconnectHistory.LOADING?"页面载入中，请稍后重试":choice.kind==ReconnectHistory.DUPLICATE?"设备已由通道 "+choice.owner+" 连接，本通道已跳过":choice.kind==ReconnectHistory.NO_HISTORY?"无成功连接记录，请手动连接一次":"通道已关闭";
+        String reason=choice.kind==ReconnectHistory.READY?"已连接":choice.kind==ReconnectHistory.ACTIVE?"正在连接或扫描，已跳过":choice.kind==ReconnectHistory.LOADING?"页面载入中，请稍后重试":choice.kind==ReconnectHistory.DUPLICATE?"分析仪已由设备 "+choice.owner+" 连接，本设备已跳过":choice.kind==ReconnectHistory.NO_HISTORY?"无成功连接记录，请手动连接一次":"设备已关闭";
         reconnectResults.put(p.slot,reason);
         // A batch skip must not reset an existing connection or its query UI.
         if(choice.kind!=ReconnectHistory.READY&&choice.kind!=ReconnectHistory.ACTIVE)p.connectionMessage=reason;
@@ -455,9 +455,9 @@ public class MainActivity extends Activity {
     }
     private void finishReconnectSummary(){
         StringBuilder result=new StringBuilder();
-        if(!reconnectAttempts.isEmpty())result.append("正在连接 ").append(reconnectAttempts.size()).append(" 个通道…");
+        if(!reconnectAttempts.isEmpty())result.append("正在连接 ").append(reconnectAttempts.size()).append(" 个设备…");
         else result.append("连接完成：成功 ").append(reconnectSucceeded).append("，失败 ").append(reconnectFailed);
-        for(Map.Entry<Integer,String> row:reconnectResults.entrySet())result.append("；通道 ").append(row.getKey()).append("：").append(row.getValue());
+        for(Map.Entry<Integer,String> row:reconnectResults.entrySet())result.append("；设备 ").append(row.getKey()).append("：").append(row.getValue());
         reconnectMessage=result.toString();publishReconnectStatus();
     }
     private void cancelReconnect(String reason){reconnectGate.cancel();reconnectLaunching=false;reconnectAttempts.clear();reconnectMessage=reason;publishReconnectStatus();}
@@ -503,8 +503,8 @@ public class MainActivity extends Activity {
     private boolean devicesDisconnected(){for(DevicePanel p:panels)if(p.gatt!=null||p.lan!=null||p.lanConnecting||p.ready)return false;return true;}
     private void beginExport(){
         if(configBusy)return;
-        for(DevicePanel p:panels)if(!p.pageReady){configNotice("通道仍在载入，请稍后重试",false);return;}
-        configNotice("正在收集所有通道配置…",true);final int operation=++configGeneration;
+        for(DevicePanel p:panels)if(!p.pageReady){configNotice("设备仍在载入，请稍后重试",false);return;}
+        configNotice("正在收集所有设备配置…",true);final int operation=++configGeneration;
         ui.postDelayed(()->{if(operation==configGeneration&&configBusy&&exportText==null){configGeneration++;configNotice("读取配置超时，请重试",false);}},10000);
         collectExport(new ArrayList<>(panels),0,new JSONArray(),operation);
     }
@@ -545,7 +545,7 @@ public class MainActivity extends Activity {
     }
     private void beginImport(){
         if(configBusy)return;
-        if(!devicesDisconnected()){configNotice("请先断开所有通道连接，再导入配置",false);return;}
+        if(!devicesDisconnected()){configNotice("请先断开所有设备连接，再导入配置",false);return;}
         try{configGeneration++;configNotice("请选择 CAN Scope JSON 配置文件",true);Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");startActivityForResult(intent,IMPORT_CONFIG);}
         catch(Exception e){configNotice("无法打开文件选择器："+e.getMessage(),false);}
     }
@@ -567,8 +567,8 @@ public class MainActivity extends Activity {
             try{
                 JSONObject reply=jsResult(result);if(!reply.getBoolean("ok"))throw new IOException(reply.optString("error"));
                 JSONObject backup=reply.getJSONObject("data");JSONArray channels=backup.getJSONArray("channels");int motors=0;
-                StringBuilder lines=new StringBuilder();for(int i=0;i<channels.length();i++){JSONObject c=channels.getJSONObject(i);int n=c.getJSONArray("motors").length();motors+=n;ReconnectHistory saved=importedHistory(c);lines.append("通道 ").append(c.getInt("slot")).append(" · ").append(c.getString("name")).append("：").append(n).append(" 台电机\n");if(saved==null)lines.append("  无重连目标，需手动连接一次\n");else lines.append("  重连目标：").append(saved.name()).append(" · ").append(saved.address()).append("\n");}
-                String message="将恢复 "+channels.length()+" 个通道、"+motors+" 台电机：\n\n"+lines+"\n将替换当前全部通道和电机列表，并清除本次报文记录。不会连接设备、发送控制指令或修改 ESP32 内部名称。建议先导出当前配置。";
+                StringBuilder lines=new StringBuilder();for(int i=0;i<channels.length();i++){JSONObject c=channels.getJSONObject(i);int n=c.getJSONArray("motors").length();motors+=n;ReconnectHistory saved=importedHistory(c);lines.append("设备 ").append(c.getInt("slot")).append(" · ").append(c.getString("name")).append("：").append(n).append(" 台电机\n");if(saved==null)lines.append("  无重连目标，需手动连接一次\n");else lines.append("  重连目标：").append(saved.name()).append(" · ").append(saved.address()).append("\n");}
+                String message="将恢复 "+channels.length()+" 个设备、"+motors+" 台电机：\n\n"+lines+"\n将替换当前全部设备和电机列表，并清除本次报文记录。不会连接设备、发送控制指令或修改 ESP32 内部名称。建议先导出当前配置。";
                 configNotice("文件检查通过，请确认导入摘要",true);
                 new AlertDialog.Builder(this).setTitle("确认恢复配置").setMessage(message).setNegativeButton("取消",(d,w)->configNotice("已取消，当前配置未改变",false)).setOnCancelListener(d->configNotice("已取消，当前配置未改变",false)).setPositiveButton("替换并导入",(d,w)->commitImport(backup)).show();
             }catch(Exception e){configNotice("配置检查失败，当前配置未改变："+e.getMessage(),false);}
@@ -592,7 +592,7 @@ public class MainActivity extends Activity {
             // One durable native commit. Each channel applies this revision once; restart retries an interrupted restore.
             if(!prefs.putString("channels",slots.toString()).commit())throw new IOException("无法保存配置");
             cancelReconnect("配置已导入，请在首页连接设备");
-            restoring=true;configNotice("正在恢复各通道…",true);
+            restoring=true;configNotice("正在恢复各设备…",true);
             for(DevicePanel p:panels){p.clearNetworkIdentity();p.history.clear();p.shutdown();content.removeView(p.web);}panels.clear();
             for(int i=0;i<channels.length();i++)createChannel(channels.getJSONObject(i).getInt("slot"));showHome();
         }catch(Exception e){configNotice("导入未完成："+e.getMessage()+"；请重新打开 App 检查",false);}
@@ -608,13 +608,13 @@ public class MainActivity extends Activity {
             panel.web.evaluateJavascript("JSON.stringify(ConfigIO.install("+channel.toString()+","+JSONObject.quote(revision)+"))",result->{
                 if(panel.closed)return;
                 try{JSONObject reply=jsResult(result);if(!reply.getBoolean("ok"))throw new IOException(reply.optString("error"));if(reply.getBoolean("reload")){panel.snapshot=new JSONArray();panel.web.reload();}else panelReady(panel);}
-                catch(Exception e){configNotice("通道 "+panel.slot+" 恢复失败："+e.getMessage()+"；重新打开 App 可重试",false);}
+                catch(Exception e){configNotice("设备 "+panel.slot+" 恢复失败："+e.getMessage()+"；重新打开 App 可重试",false);}
             });
         }catch(Exception e){configNotice("无法读取导入记录："+e.getMessage(),false);}
     }
     private void panelReady(DevicePanel panel){
         panel.pageReady=true;panel.state("idle","准备连接 ESP32-CAN");
-        if(restoring){boolean done=true,hasSaved=false;for(DevicePanel p:panels){done&=p.pageReady;hasSaved|=p.history.known();}if(done){restoring=false;configNotice(hasSaved?"配置导入完成；请核对电机地址，在首页点击“连接”恢复已保存的设备；无成功记录的通道需先手动连接一次。":"配置导入完成；请核对电机地址，各通道手动连接成功一次后即可使用首页“连接”。",false);}}
+        if(restoring){boolean done=true,hasSaved=false;for(DevicePanel p:panels){done&=p.pageReady;hasSaved|=p.history.known();}if(done){restoring=false;configNotice(hasSaved?"配置导入完成；请核对电机地址，在首页点击“连接”恢复已保存的设备；无成功记录的设备需先手动连接一次。":"配置导入完成；请核对电机地址，各设备手动连接成功一次后即可使用首页“连接”。",false);}}
     }
     private class DevicePanel {
     private final UUID SERVICE = UUID.fromString("c0de0001-1212-efde-1523-785feabcd123");
@@ -667,7 +667,7 @@ public class MainActivity extends Activity {
     private void connectLan(String ip){
         if(closed||!foreground||!pageReady||configBusy||networkBusy()||ready||lanConnecting)return;
         try{LanTransport.validateIp(ip);}catch(IllegalArgumentException e){error(e.getMessage());return;}
-        for(DevicePanel p:panels)if(p!=this&&(p.ready||p.lanConnecting)&&ip.equals(p.networkIp)){error("设备已由通道 "+p.slot+" 连接");return;}
+        for(DevicePanel p:panels)if(p!=this&&(p.ready||p.lanConnecting)&&ip.equals(p.networkIp)){error("分析仪已由设备 "+p.slot+" 连接");return;}
         disconnectDevice();networkIp=ip;connectionMode="wifi";getPreferences(MODE_PRIVATE).edit().putString("network_ip_"+slot,ip).putString("connection_mode_"+slot,"wifi").apply();
         lanConnecting=true;state("connecting","正在连接局域网设备…");networkState();
         LanTransport next=new LanTransport(new LanTransport.Listener(){
@@ -878,7 +878,7 @@ public class MainActivity extends Activity {
                 if(detail&&!detailKey.isEmpty()){
                     JSONObject c=new JSONObject(detailKey);
                     detailPort=c.optInt("canPort",1);detailFeedback=c.getInt("feedbackId");
-                    emit("detailSupport",obj("supported",true,"maxHz",1000,"channel","通道 "+slot+" · "+deviceName));
+                    emit("detailSupport",obj("supported",true,"maxHz",1000,"channel","设备 "+slot+" · "+deviceName));
                 }
                 telemetry.configure(0,0,new int[0][]);
             }else if(detail){
@@ -886,7 +886,7 @@ public class MainActivity extends Activity {
                 boolean supported=detailSupported&&(target<0||!"imu".equals(snapshot.getJSONObject(target).optString("family"))||imuSupported);
                 if(supported)telemetry.configure(selected==this&&target>=0?2:3,0,selected==this&&target>=0?new int[][]{rows[target]}:new int[0][],selected==this&&target>=0&&detailMaxHz>0?Math.max(1,Math.min(detailMaxHz,snapshot.getJSONObject(target).optInt("sampleHz",100))):0);
                 else telemetry.configure(3,0,new int[0][]);
-                if(selected==this)emit("detailSupport",obj("supported",supported,"maxHz",supported?detailMaxHz:0,"channel","通道 "+slot+" · "+deviceName));
+                if(selected==this)emit("detailSupport",obj("supported",supported,"maxHz",supported?detailMaxHz:0,"channel","设备 "+slot+" · "+deviceName));
             }else telemetry.configure(selected==this&&monitorVisible?0:1,0,rows);
         }catch(JSONException ignored){}
     }}
@@ -1124,7 +1124,7 @@ public class MainActivity extends Activity {
         if(!pageReady||configBusy){error("配置处理中，请稍后连接");return;}
         if(reconnectGate.pending()||reconnectGate.prompting()){error("请先完成首页的连接操作");return;}
         if(manualPermissionWaiting||manualEnableWaiting){error("请先完成当前的蓝牙权限操作");return;}
-        if(permissionPanel!=null&&permissionPanel!=this){error("请先完成其他通道的蓝牙权限操作");return;}
+        if(permissionPanel!=null&&permissionPanel!=this){error("请先完成其他设备的蓝牙权限操作");return;}
         if (adapter == null) { error("这台手机不支持蓝牙"); return; }
         if (!permissions()) {
             permissionPanel = this;
@@ -1187,7 +1187,7 @@ public class MainActivity extends Activity {
         if(ready||gatt!=null||lanConnecting){if(batch)reconnectResults.put(slot,"已连接或正在连接，已跳过");return;}
         if(!connectionPermission()){if(batch){reconnectFailed++;reconnectResults.put(slot,"蓝牙连接权限已失效");}else error("需要附近设备权限，请先扫描授权");return;}
         int owner=ReconnectHistory.claimingSlot(reconnectChannels(),address,slot);
-        if(owner!=0){String message="该设备已在通道 "+owner+" 连接，请切换到该通道操作";if(batch)reconnectResults.put(slot,message);else error(message);return;}
+        if(owner!=0){String message="该分析仪已在设备 "+owner+" 连接，请切换到设备 "+owner+" 操作";if(batch)reconnectResults.put(slot,message);else error(message);return;}
         boolean preserveRetry=bleRetrying;
         disconnectDevice();
         bleDevice=device;bleBatch=batch;if(!preserveRetry)bleTransientRetries=0;bleRetrying=false;

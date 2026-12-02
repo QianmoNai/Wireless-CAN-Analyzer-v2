@@ -21,7 +21,7 @@ function motor(raw){
 }
 function motorRateKey(m){return m.profile+':'+m.id+':'+m.feedbackId+(m.canPort===2?':CAN2':'')}
 function channel(raw){
- obj(raw,'通道');const c={slot:integer(raw.slot,1,4,'通道编号'),name:string(raw.name,64,'设备名称'),address:string(raw.address,17,'设备地址')};
+ obj(raw,'设备');const c={slot:integer(raw.slot,1,4,'设备编号'),name:string(raw.name,64,'设备名称'),address:string(raw.address,17,'设备地址')};
  if(c.address&&!/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(c.address))fail('设备地址格式错误');c.address=c.address.toUpperCase();
  if(raw.lastSuccessfulDevice!==undefined){
   const saved=obj(raw.lastSuccessfulDevice,'上次成功连接的设备');
@@ -30,19 +30,19 @@ function channel(raw){
   c.lastSuccessfulDevice={address:address.toUpperCase(),name:string(saved.name,64,'上次成功设备名称')};
  }
  obj(raw.historyLimits,'保存上限');c.historyLimits={rx:integer(raw.historyLimits.rx,0,10000,'RX 保存上限'),tx:integer(raw.historyLimits.tx,0,10000,'TX 保存上限')};
- if(!Array.isArray(raw.motors)||raw.motors.length>32)fail('每通道最多 32 个电机');c.motors=[];
+ if(!Array.isArray(raw.motors)||raw.motors.length>32)fail('每个设备最多 32 个电机');c.motors=[];
  for(const item of raw.motors){const m=motor(item),family=Motors.profiles[m.profile].family;
   for(const a of c.motors){if(a.canPort!==m.canPort)continue;const af=Motors.profiles[a.profile].family;
-   if(a.feedbackId===m.feedbackId&&(af!=='dm'||family!=='dm'||(a.id&15)===(m.id&15)))fail('通道 '+c.slot+' 的电机返回地址冲突');
-   if(af===family&&a.id===m.id&&(Motors.profiles[a.profile].feedbackBase===Motors.profiles[m.profile].feedbackBase))fail('通道 '+c.slot+' 的电机 ID 重复');
+   if(a.feedbackId===m.feedbackId&&(af!=='dm'||family!=='dm'||(a.id&15)===(m.id&15)))fail('设备 '+c.slot+' 的电机返回地址冲突');
+   if(af===family&&a.id===m.id&&(Motors.profiles[a.profile].feedbackBase===Motors.profiles[m.profile].feedbackBase))fail('设备 '+c.slot+' 的电机 ID 重复');
   }c.motors.push(m);
  }
  if(raw.detailRates!==undefined){obj(raw.detailRates,'反馈上报频率');c.detailRates={};for(const m of c.motors){const key=motorRateKey(m);if(Object.prototype.hasOwnProperty.call(raw.detailRates,key))c.detailRates[key]=integer(raw.detailRates[key],1,1000,'反馈上报频率');}}
  return c;
 }
 function backup(raw){obj(raw,'配置文件');if(raw.format!=='can-scope-config')fail('这不是 CAN Scope 配置文件');if(raw.version!==1)fail('不支持此配置版本，请更新 App');
- if(!Array.isArray(raw.channels)||raw.channels.length<1||raw.channels.length>4)fail('配置须包含 1–4 个通道');
- const channels=raw.channels.map(channel);if(new Set(channels.map(c=>c.slot)).size!==channels.length)fail('通道编号重复');channels.sort((a,b)=>a.slot-b.slot);
+ if(!Array.isArray(raw.channels)||raw.channels.length<1||raw.channels.length>4)fail('配置须包含 1–4 个设备');
+ const channels=raw.channels.map(channel);if(new Set(channels.map(c=>c.slot)).size!==channels.length)fail('设备编号重复');channels.sort((a,b)=>a.slot-b.slot);
  return {format:'can-scope-config',version:1,channels};
 }
 function parse(text){if(typeof text!=='string'||text.length>1048576)fail('配置文件超过 1 MB');return backup(JSON.parse(text.replace(/^\uFEFF/,'')))}
@@ -53,6 +53,6 @@ function install(raw,revision){try{const c=channel(raw);if(typeof revision!=='st
  // One atomic localStorage replacement: no half-written roster/limits pair.
  localStorage.setItem(KEY,JSON.stringify({revision,watchedMotors:c.motors,historyLimits:c.historyLimits,detailRates:c.detailRates||{}}));return {ok:true,reload:true};
  }catch(e){return {ok:false,error:e.message}}}
-function exportChannel(slot,name,address,lastSuccessfulDevice){if(typeof watchBusy==='function'&&watchBusy())fail('请等待通道 '+slot+' 的操作完成再导出');return channel({slot,name,address,lastSuccessfulDevice,historyLimits:{rx:rxSaveLimit,tx:txSaveLimit},motors:watchedMotors.map(m=>m.config),detailRates:readField('detailRates')||{}})}
+function exportChannel(slot,name,address,lastSuccessfulDevice){if(typeof watchBusy==='function'&&watchBusy())fail('请等待设备 '+slot+' 的操作完成再导出');return channel({slot,name,address,lastSuccessfulDevice,historyLimits:{rx:rxSaveLimit,tx:txSaveLimit},motors:watchedMotors.map(m=>m.config),detailRates:readField('detailRates')||{}})}
 const api={motorRateKey,backup,parse,channel,readField,writeField,install,exportChannel};root.ConfigIO=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window==='undefined'?globalThis:window);

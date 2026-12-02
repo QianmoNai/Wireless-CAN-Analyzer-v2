@@ -221,8 +221,8 @@ def run(app, window, output):
     def channel_deletion():
         actions = window.findChild(QToolBar).actions()
         labels = [action.text() for action in actions]
-        index = labels.index('重连当前通道')
-        if labels[index + 1] != '删除当前通道':
+        index = labels.index('重连当前设备')
+        if labels[index + 1] != '删除当前设备':
             failure('delete channel action missing beside reconnect')
             return
         window.add_channel_action.trigger()
