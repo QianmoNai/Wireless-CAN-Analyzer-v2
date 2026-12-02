@@ -28,10 +28,10 @@
 
 | 脚本 | 用途 |
 | --- | --- |
-| `wifi-provision.py` | 交互式 BLE 安全配网，见 [WIFI_PROVISION.md](../docs/WIFI_PROVISION.md) |
+| `wifi-provision.py` | 交互式 BLE 安全配网（历史工具，当前 C5 固件已关闭 BLE 配对），见 [WIFI_PROVISION.md](../docs/WIFI_PROVISION.md) |
 | `serial-settings.py` | 通过原生 USB 查询或保存设备设置 |
-| `ble-pair-usb.py`、`ble-pair-windows.py`、`android_pairing.py` | BLE 配对辅助 |
-| `usb-pairing-display.py` | 在本机临时窗口显示 BLE 配对码 |
+| `ble-pair-usb.py`、`ble-pair-windows.py`、`android_pairing.py` | BLE 配对辅助（历史工具，当前固件不再配对） |
+| `usb-pairing-display.py` | 在本机临时窗口显示 BLE 配对码（历史工具，当前固件不再开启配对窗口） |
 | `dual-can-pair.py` | 两台 USB 连接的分析仪互相配对 |
 
 ## 渲染与素材生成

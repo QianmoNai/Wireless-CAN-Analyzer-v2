@@ -80,28 +80,13 @@ U2=CAN1→CN6（2=CANH、1=CANL），U3=CAN2→CN5（2=CANH、1=CANL）。用户
 
 每次长按切换一档，松开后可再次长按。v2mini 2.0.11 在设备 A/B 模式下支持编号直连。短按 K2 预选编号，短按 K1 保存。LED-S 闪几次就是几号。两台分别选为 A、B，保存相同编号后自动连接，重启后恢复。详细步骤见[双机编号直连](DUAL_CAN.md#v2mini-编号直连)。
 
-### 双键确认 BLE 配对（候选固件）
+### BLE 连接与安全
 
-1. 在 CAN-Scope 通过 BLE 连接目标 v2mini。新主机未完成安全配对时，设备的 WS2812 会蓝色快闪，最多等待 60 秒。已认证绑定的主机正常重连。
-2. 保持 BLE 连接，用数据线连接同一台设备的原生 USB 口，再运行 Windows 配对助手。把下面的端口和 BLE 地址替换为实际值。USB 管理口用于核对设备并读取临时配对码。
+当前固件（2.0.17 源码）关闭了 BLE 配对：设备不绑定、不要求配对码，K1/K2 也不参与连接确认。在 CAN-Scope 扫描并连接后即可使用全部功能，包括 Wi-Fi 配网和远程设置。USB 直连和局域网 Wi-Fi 同样无需本地按键确认。
 
-   ```powershell
-   desktop\.venv\Scripts\python.exe -B scripts\ble-pair-windows.py --port COM7 --address 02:00:00:00:00:02
-   ```
+当前 C5 固件（2.0.17 源码）关闭了 BLE 配对：不绑定、不要求配对码，配网特征不加密，能连上蓝牙的主机即可读取网络状态并写入 Wi-Fi 配置。局域网 TLS 1.2 只做传输加密，客户端不校验设备证书、设备也不验证令牌。请只在可信的物理和网络环境中使用。
 
-3. 助手提示后，同时短按 K1 和 K2，再松开两键。短按只授权当前连接，灯光随后恢复。Windows 使用临时六位码完成安全配对，配对码只在本机内存中处理。完成后在 CAN-Scope 点「Wi-Fi 配置 → 读取状态」验证。快闪超时后可断开并重新连接再试。
-
-USB 直连和局域网 Wi‑Fi 使用同一套本地确认。USB 的 HELLO 或 Wi‑Fi/TLS 的设备令牌验证通过后，设备才开始 WS2812 快闪；CAN-Scope 显示提示时同时短按 K1 和 K2，再松开两键。确认前不会接受 CAN、UART、配网或远程设置写入。Wi‑Fi OTA 在镜像头校验后等待确认，已有 OTA 数据格式不变。
-
-### 原有配对流程
-
-首次 BLE 配对由物理 USB 或已认证主机开启授权窗口。通过独立 USB 桌面配对码窗口或已有认证 BLE/TLS 主机“读取当前配对码”（`0x1f` op2，USB 状态查询亦可）取码，手机在系统蓝牙框输入。未认证 BLE 不能读取；不用固定 PIN、Just Works 或无屏数字比较。窗口关闭/超时/配对完成即失效，不落盘、不打印。**只有手机而无 USB/已有认证主机时，首次配对仍无法完成**；按键不能显示六位码。Android 尚无 USB OTG 设置支持。
-
-USB 首次取码：关闭主应用/其他 USB 占用程序，运行以下窗口（`--port` 替换为实际原生 USB 路径）。该工具只发物理 USB 管理查询，不切 USB 模式、不发 HELLO、不配对、不打印或保存临时码；关闭/过期后清除显示。主应用的常规 USB 数据连接要求 USB 模式，不适用于同时保持 BLE 首次配对。
-
-```bash
-"$HOME/Documents/Project/BLE-CAN-Scope/desktop/.venv/bin/python" scripts/usb-pairing-display.py --port /dev/ttyACM0
-```
+旧版文档中的“双键确认 BLE 配对”、`0x1f` 授权窗口和 USB 配对码窗口（`scripts/ble-pair-windows.py`、`scripts/usb-pairing-display.py`）属于停用的设计，当前固件不会开启配对窗口。
 
 ## CAN 与 UART 范围
 
@@ -109,7 +94,7 @@ USB 首次取码：关闭主应用/其他 USB 占用程序，运行以下窗口�
 
 UART 始终使用 H1：TX GPIO11、RX GPIO12，通过 UART1 外设 GPIO matrix 路由。保持单流 v1、type20 完成语义及双设备无线 UART 行为，不增加端口选择协议。
 
-Android / Desktop 的“设备设置 → 远程设置”可读取/保存通信模式、CAN/UART 选择和波特率，复用原 `0x19` / type22。切换通信方式可能断线；首次配置可用现有 USB 引导流程和 USB 配对码查询，见 [USB](USB.md)。旧固件不回复时界面不报告成功。
+Android / Desktop 的“设备设置 → 远程设置”可读取/保存通信模式、CAN/UART 选择和波特率，复用原 `0x19` / type22。切换通信方式可能断线；首次配置可用现有 USB 引导流程，见 [USB](USB.md)。旧固件不回复时界面不报告成功。
 
 ## 构建与验证
 

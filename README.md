@@ -38,33 +38,37 @@ v2mini 没有屏幕或背光，配有 K1/K2 按键；通过客户端远程设置
 
 ## 界面预览
 
-### 桌面端：多通道监控与实时曲线
+### 桌面端：多设备标签页与实时曲线
 
-![CAN Scope Linux 桌面端：通道、设备状态与温度卡片，使用模拟数据](docs/assets/desktop/preview-overview.png)
+![CAN Scope Linux 桌面端：设备标签页、连接卡片与电机配置，使用模拟数据](docs/assets/desktop/preview-overview.png)
 
 <details>
-<summary>查看电机曲线与 CAN 报文界面</summary>
+<summary>查看电机曲线、CAN 报文与应用设置界面</summary>
 
 ![电机详情与实时曲线，使用模拟数据](docs/assets/desktop/preview-detail.png)
 
 ![CAN 报文监视与单次发送，使用模拟数据](docs/assets/desktop/preview-live.png)
 
+![应用设置：外观主题与帧记录上限](docs/assets/desktop/preview-app-settings.png)
+
 </details>
 
-### Android：设备总览与独立详情
+### Android：设备总览与自定义外观
 
 <table>
   <tr>
-    <td align="center" width="50%"><strong>多通道设备总览</strong></td>
-    <td align="center" width="50%"><strong>参数与实时曲线</strong></td>
+    <td align="center" width="33%"><strong>多设备总览</strong></td>
+    <td align="center" width="33%"><strong>应用设置</strong></td>
+    <td align="center" width="33%"><strong>深色 · 自定义主题</strong></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/assets/app-overview.png" width="280" alt="Android App WebView 总览，使用模拟数据"></td>
-    <td align="center"><img src="docs/assets/app-detail.png" width="280" alt="Android App WebView 详情页曲线区域，使用模拟数据"></td>
+    <td align="center"><img src="docs/assets/android/overview.png" width="240" alt="Android App 设备总览，使用模拟数据"></td>
+    <td align="center"><img src="docs/assets/android/app-settings.png" width="240" alt="Android App 应用设置页：界面模式、主题色、深色背景、圆角与文字对比度"></td>
+    <td align="center"><img src="docs/assets/android/theme-dark.png" width="240" alt="Android App 深色模式，紫色主题色、主题色调背景与圆润圆角"></td>
   </tr>
 </table>
 
-<sub>桌面图为 Linux 程序实际渲染，Android 图为 App WebView 浏览器渲染，均使用模拟数据。旧版屏幕资料只适用于历史硬件与 S3 兼容目标。</sub>
+<sub>桌面图由 `python desktop/main.py --smoke` 在 Linux 实际渲染，Android 图为 App WebView 页面在浏览器中渲染，均使用模拟数据。旧版屏幕资料只适用于历史硬件与 S3 兼容目标。</sub>
 
 <a id="features"></a>
 
@@ -72,12 +76,13 @@ v2mini 没有屏幕或背光，配有 K1/K2 按键；通过客户端远程设置
 
 | 能力 | 你可以做什么 |
 | --- | --- |
-| **多通道监控** | Android 管理多个设备；桌面端提供最多四个独立通道，每个通道保存自己的连接、设备和记录配置 |
+| **多设备监控** | Android 首页汇总多台分析仪；桌面端最多四个设备标签页，可随时添加或删除，每台设备保存自己的连接、电机和记录配置 |
 | **CAN 报文分析** | 按 CAN1/CAN2 查看 RX / TX、CAN ID 和通道筛选、发送失败原因、FD 标志及设备端帧率；桌面端支持经典 CAN 与 CAN FD 单次发送 |
 | **电机与 IMU 解码** | 查看大疆、达妙电机反馈与温度，解析达妙 IMU 的加速度、角速度、姿态角和四元数 |
 | **实时曲线** | 独立设备详情、全屏曲线与采样设置；达妙电机可按设备开启 1～1000 Hz 反馈查询，默认 100 Hz |
 | **UART 字节收发** | HEX / UTF-8 显示与发送、换行追加、暂停和清空；支持八档波特率，默认 115200 / 8N1 |
-| **配置与记录** | 通道及设备配置导入 / 导出、成功连接记录与重连；桌面端可导出当前保留的 CAN 记录为 CSV |
+| **配置与记录** | 设备及电机配置导入 / 导出、成功连接记录与重连；桌面端可导出当前保留的 CAN 记录为 CSV |
+| **应用设置与外观** | 独立的「应用设置」页集中外观和帧记录上限；浅色 / 深色 / 跟随系统，8 种预设主题色或任意自定义颜色，深色背景（纯黑 / 深灰 / 主题色调）、圆角、文字对比度，一键恢复默认。所有设备共用同一套外观，下拉选项和确认弹窗也跟随主题 |
 | **板上指示** | CAN1/CAN2/UART GPIO 活动灯（GPIO2/7/6）、GPIO5 设置灯、WS2812 连接状态、3 kHz 无源蜂鸣器；无屏幕，支持 K1/K2 |
 | **远程设置** | 通过现有连接查询或保存通信模式、CAN / UART 选择和串口波特率；原生 USB 支持无需按键切入 USB 模式 |
 
@@ -85,12 +90,12 @@ v2mini 没有屏幕或背光，配有 K1/K2 按键；通过客户端远程设置
 
 | 方式 | Android | Windows / Linux | 适合场景 |
 | --- | :---: | :---: | --- |
-| **Bluetooth LE** | ✓ | ✓ | 近距离无线调试，按通道连接设备 |
-| **Wi-Fi 局域网** | ✓ | ✓ | 设备与上位机处于同一局域网，通过认证蓝牙取得信任信息后使用 TLS 连接 |
+| **Bluetooth LE** | ✓ | ✓ | 近距离无线调试，扫描后直接连接，无需配对码 |
+| **Wi-Fi 局域网** | ✓ | ✓ | 先通过蓝牙配网，之后设备与上位机在同一局域网内经 TLS 1.2 加密传输 |
 | **原生 USB** | — | ✓ | 电脑直连，无需配网；同一个接口承载 CAN 或 UART |
 | **ESP-NOW 双机** | 无需 App | 无需上位机 | 两台设备组成 A / B 无线桥，转发两端 CAN 或 UART 数据 |
 
-每台设备同时只使用一种数据通信模式，并在 CAN / UART 中选择一种数据类型。双机模式下，两端须选择相同数据类型；CAN 转发连接的是两条独立总线。
+客户端里的「设备 1～N」指上位机连接的每台分析仪；「CAN1 / CAN2 通道」指一台分析仪上的两路物理 CAN 口。每台设备同时只使用一种数据通信模式，并在 CAN / UART 中选择一种数据类型。双机模式下，两端须选择相同数据类型；CAN 转发连接的是两条独立总线。
 
 ### 已接入的协议
 
@@ -118,7 +123,7 @@ ESP32-C5 v2mini 固件与桌面端现支持 Wi-Fi OTA。2.0.4 及更早的单应
 
 设备设置和连接卡片显示设备报告的芯片、硬件配置、固件版本和 CAN 通道能力。v2mini 硬件配置标记为 **v2.1**，这是构建目标信息，不是实测板卡探测。CAN1=CN6（GPIO3/4）、CAN2=CN5（GPIO9/10）；C5 固件同时创建两路控制器，每路可独立选择经典 CAN 或 CAN FD。`CONFIG_CAN_LOCAL_PORT` 仅保留旧单路入口的默认端口选择，不会关闭 v2 的另一路。
 
-BLE GATT / LE Secure Connections 沿用 v1，不使用经典蓝牙。C5 的 STA/扫描支持 2.4 / 5 GHz；扫描列表显示频段和信道，不提供锁频或锁信道设置，同一 SSID 由设备自动选择。电脑/手机与设备在同一个可互访的局域网即可，不要求同一频段。ESP-NOW 双机仍固定 2.4 GHz。
+BLE 使用低功耗 GATT，不使用经典蓝牙；当前固件不要求 BLE 配对或配对码，连接后即可使用。Wi-Fi 局域网使用 TLS 1.2 加密传输。C5 的 STA/扫描支持 2.4 / 5 GHz；扫描列表显示频段和信道，不提供锁频或锁信道设置，同一 SSID 由设备自动选择。电脑/手机与设备在同一个可互访的局域网即可，不要求同一频段。ESP-NOW 双机仍固定 2.4 GHz。
 
 向后兼容的可选 type28 身份事件不改 BLE v1、CUSB/session、type20、控制优先级与发送确认规则；旧固件缺少身份信息时显示未知，仍按原能力位使用。详见 [协议扩展](docs/PROTOCOL.md#device-identity-v2)。历史 v1 的吞吐、手机、S3、Windows 验证记录不代表 C5 已实测，待验证边界见 [v2 客户端验收说明](docs/V2_HOSTS.md)。
 
@@ -157,10 +162,11 @@ cd Wireless-CAN-Analyzer-v2
 
 | 我想… | 下一步 |
 | --- | --- |
-| 通过蓝牙连接 | 设备选蓝牙模式，客户端扫描并连接；一台设备同时只连接一个上位机 |
-| 通过局域网连接 | 先通过认证 BLE 配置 2.4 / 5 GHz Wi-Fi（C5） 并保存信任信息，再切换设备和客户端模式；见 [Wi-Fi 指南](docs/WIFI.md) |
+| 通过蓝牙连接 | 设备选蓝牙模式，客户端扫描并连接，无需配对码；一台设备同时只连接一个上位机 |
+| 通过局域网连接 | 先用蓝牙连接，在「设备设置 → Wi-Fi 配置」配置 2.4 / 5 GHz Wi-Fi（C5），再切换设备和客户端模式；见 [Wi-Fi 指南](docs/WIFI.md) |
 | 用 USB 连接电脑 | 设备选 USB 直连，插入连接 GPIO13 / 14 的原生 USB 口，桌面端扫描串口；见 [USB 指南](docs/USB.md) |
 | 收发单片机串口数据 | 设备选 UART，与外部单片机交叉接线并共地；见 [UART 指南](docs/UART.md) |
+| 调整界面外观 | 打开「应用设置」选择界面模式、主题色、深色背景、圆角和对比度；改动同步到所有设备 |
 | 不用上位机做双机转发 | 两台 v2mini（2.0.11 起）分别选 A / B，K2 短按选号，K1 短按保存，同号自动连接。见[编号直连](docs/DUAL_CAN.md#v2mini-编号直连) |
 
 <a id="hardware"></a>

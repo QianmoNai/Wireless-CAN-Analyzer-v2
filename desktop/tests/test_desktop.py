@@ -735,9 +735,14 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
             c.submit('scan',[])
             await asyncio.sleep(.01)
             c.submit('disconnect',[])
-            await asyncio.sleep(.03)
+            # Wait for the idle state instead of a fixed 30 ms: Windows timer
+            # granularity (~15.6 ms) made the fixed sleep too short on CI.
+            idle = lambda: any(k=='state' and v['value']=='idle' for k,v in self.events)
+            for _ in range(100):
+                if idle():break
+                await asyncio.sleep(.01)
         self.assertFalse(c.ready)
-        self.assertTrue(any(k=='state' and v['value']=='idle' for k,v in self.events))
+        self.assertTrue(idle())
 
     async def test_wifi_connection_setup_retries_only_transient_failures(self):
         c = self.channel
