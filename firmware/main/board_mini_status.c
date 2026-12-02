@@ -134,13 +134,18 @@ static void status_task(void *arg) {
             pairing ? (now/250)%2==0 : wifi_state==1 ? (now/500)%2==0 : wifi_state==4 ? (now/125)%2==0 : false;
         unsigned display=atomic_load(&group_display);
         uint32_t elapsed=now-atomic_load(&group_display_at);
-        if(display && !(overlay && feedback==BOARD_FEEDBACK_ERROR)) {
+        bool previewing=atomic_load(&group_preview);
+        if(display && previewing && !(overlay && feedback==BOARD_FEEDBACK_ERROR)) {
             // Each pulse is 200 ms on and 200 ms off. The one-second dark
             // pause makes the count unambiguous before the sequence repeats.
             const uint32_t pulse_ms=200, pause_ms=1000;
             uint32_t active_ms=display*pulse_ms*2;
             uint32_t phase=elapsed%(active_ms+pause_ms);
             settings_on=phase<active_ms && (phase%(pulse_ms*2)<pulse_ms);
+        } else if(display && !previewing && !overlay) {
+            // A confirmed group stays solid until the numbered link forwards
+            // data, then LED-S turns off. Key feedback may still overlay it.
+            settings_on=atomic_load(&group_searching);
         }
         if(settings_enabled)gpio_set_level(BOARD_LED_SETTINGS,settings_on);
         // Base color identifies the selected transport. Pairing, setup feedback,
@@ -159,7 +164,7 @@ static void status_task(void *arg) {
         if(alarmed && now-alarm_at<1000)blink_ms=125;
         if(atomic_load(&group_searching) && !overlay)blink_ms=500;
         bool visible=!blink_ms || ((now/blink_ms)&1)==0;
-        if(atomic_load(&group_preview) && (mode_color==1 || mode_color==4) &&
+        if(previewing && (mode_color==1 || mode_color==4) &&
            !(overlay && feedback==BOARD_FEEDBACK_ERROR))
             visible=display && settings_on;
         // Start the approval signal on a bright phase and give it priority

@@ -276,15 +276,17 @@ static bool store_group(uint8_t value) {
   nvs_close(h);
   return ok;
 }
-static void mini_key(unsigned expected_role, bool k1) {
+static void mini_key(unsigned expected_role, unsigned action) {
   if (role != expected_role || role != atomic_load(&requested_role) ||
       (usb_pair_token && pair.active && !pair_saved)) return;
-  if (!k1) {
+  if (action == DUAL_MINI_UP || action == DUAL_MINI_DOWN) {
     unsigned previous = selecting_group ? selected_group : group;
-    selected_group = previous % 9 + 1;
+    selected_group = action == DUAL_MINI_UP ? previous % 9 + 1
+                     : previous <= 1        ? 9
+                                            : previous - 1;
     selecting_group = true;
-  } else if (selecting_group) {
-    if (selected_group != group) {
+  } else if (action == DUAL_MINI_CONFIRM) {
+    if (selecting_group && selected_group != group) {
       if (!store_group(selected_group)) {
         board_status_led_feedback(BOARD_FEEDBACK_ERROR);
         return;
@@ -299,7 +301,10 @@ static void mini_key(unsigned expected_role, bool k1) {
       board_status_led_group_link(true, false);
     }
     selecting_group = false;
-  }
+  } else
+    return;
+  // Preview blinks the number; a confirmed group keeps LED-S solid until the
+  // numbered link is forwarding, then turns it off.
   board_status_led_group(selecting_group ? selected_group : group, selecting_group);
   board_status_led_beep();
 }
@@ -560,7 +565,7 @@ static void tick(uint32_t now) {
   button_event_t input;
   for (unsigned i = 0; i < 4 && xQueueReceive(buttons, &input, 0) == pdTRUE;
        i++) {
-    if (input.mini_role) mini_key(input.mini_role, input.button == DUAL_BUTTON_MIDDLE);
+    if (input.mini_role) mini_key(input.mini_role, (unsigned)input.button);
     else if (!group) button(input.button, now);
   }
   if (group && bound && !session.online && (int32_t)(now - offline_since) >= 3500) {
@@ -819,13 +824,13 @@ static void enqueue_button(int value, unsigned mini_role) {
   if (buttons && xQueueSend(buttons, &event, 0) == pdTRUE) wake_worker();
 }
 void dual_link_button(int value) { enqueue_button(value, 0); }
-void dual_link_mini_key(unsigned expected_role, bool k1) {
+void dual_link_mini_key(unsigned expected_role, unsigned action) {
   if ((expected_role == DUAL_A || expected_role == DUAL_B) &&
       expected_role == atomic_load(&requested_role)) {
     if (worker) {
       xSemaphoreTake(lock, portMAX_DELAY);
       if (running && role == expected_role)
-        mini_key(expected_role, k1);
+        mini_key(expected_role, action);
       xSemaphoreGive(lock);
       wake_worker();
     }
