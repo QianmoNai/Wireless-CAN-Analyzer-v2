@@ -104,10 +104,25 @@ def run(app, window, output):
         """
         def checked(value):
             checks['appSettings'] = json.loads(value or '{}')
-            QTimer.singleShot(600, settings)
+            QTimer.singleShot(600, picker)
         js(source, checked)
-    def settings():
+    def picker():
         capture('-app-settings')
+        # The native Qt <select> popup ignores the app theme; select_sheet.js shows a themed popover instead.
+        js("""showTab('motor');window.scrollTo(0,0);const s=$('connectionMode');
+        s.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0}));true""",
+           lambda _: QTimer.singleShot(400, picker_checked))
+    def picker_checked():
+        capture('-select')
+        code = """const panel=document.querySelector('.select-sheet-popover .select-sheet-panel');
+        const result={open:SelectSheet.isOpen(),popover:!!panel,options:document.querySelectorAll('.select-sheet-option').length,
+          expected:$('connectionMode').options.length,selected:(document.querySelector('.select-sheet-option[aria-selected=true]')||{}).textContent||''};
+        document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));result.closed=!SelectSheet.isOpen();JSON.stringify(result)"""
+        def done(value):
+            checks['selectSheet'] = json.loads(value or '{}')
+            QTimer.singleShot(300, settings)
+        js(code, done)
+    def settings():
         js("showTab('settings');document.getElementById('view-settings').scrollIntoView();JSON.stringify({identity:$('deviceIdentity').textContent,port:$('deviceCanPort').textContent,compatibility:$('deviceCompatibility').textContent,authenticationHints:/配对|快闪|双键/.test($('view-settings').textContent),pairingControls:document.querySelectorAll('[onclick^=blePairing]').length})", settings_checked)
     def settings_checked(value):
         checks['identity']=json.loads(value or '{}')
@@ -245,7 +260,7 @@ def run(app, window, output):
         ok=ok and checks.get('overview',{}).get('version')==__version__ and ('Desktop '+__version__+' ·') in checks.get('overview',{}).get('versionLabel','')
         settings = checks.get('appSettings', {})
         ok=ok and all(settings.get(key) for key in ('visible', 'localControls', 'deviceControls'))
-        ok=ok and checks.get('native_fullscreen') and checks.get('fullscreen_state_restored') and checks.get('channelDeletion') and checks.get('deleteDialogLabels') == ['删除', '取消']
+        ok=ok and checks.get('native_fullscreen') and checks.get('fullscreen_state_restored') and checks.get('channelDeletion') and checks.get('deleteDialogLabels') == ['删除', '取消'] and checks.get('selectSheet',{}).get('popover') and checks.get('selectSheet',{}).get('closed') and checks.get('selectSheet',{}).get('options')==checks.get('selectSheet',{}).get('expected')
         ok=ok and checks.get('live',{}).get('dropRates','').startswith('近期监控丢弃')
         ok=ok and checks.get('detail',{}).get('ready') and checks.get('detail',{}).get('portIsolated')
         uart=checks.get('uart',{})
