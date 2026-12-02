@@ -82,7 +82,7 @@ Wi-Fi 新增：凭据分片/事务超时/重放和擦除测试、Java 本地 TLS
 
 ### STM32H723 CAN 模拟设备实机台架
 
-`scripts/test-can-hardware.py` 是显式启用的硬件测试，不进入普通测试或 CI。先退出占用分析仪的上位机，确认 CAN 总线只接本项目的 STM32H723 电机/IMU 模拟固件。分析仪需通过原生 USB 接电脑；BLE 地址、Wi-Fi 信任信息从指定桌面通道的本机缓存读取，不写入报告。
+`scripts/test-can-hardware.py` 是显式启用的硬件测试，不进入普通测试或 CI。先退出占用分析仪的上位机，确认 CAN 总线只接本项目的 STM32H723 电机/IMU 模拟固件。分析仪需通过原生 USB 接电脑；BLE 地址、Wi-Fi 地址从指定桌面设备的本机缓存读取，不写入报告。
 
 ```bash
 desktop/.venv/bin/python scripts/test-can-hardware.py --fixture stm32h723 \
