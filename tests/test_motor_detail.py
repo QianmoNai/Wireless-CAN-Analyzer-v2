@@ -10,12 +10,12 @@ with sync_playwright() as p:
  ctx.route('https://**/*',lambda route:route.fulfill(path=str(ASSETS/route.request.url.rsplit('/',1)[-1])))
  ctx.add_init_script('window.actions=[];window.CanAndroid={dashboard(){},showDetail(k){actions.push(["detail",k])},leaveDetail(){actions.push(["leave"])},home(){actions.push(["home"])},setPolling(...a){actions.push(["poll",...a])}}')
  page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.goto('https://app.local/index.html')
- page.evaluate("onNative('state',{value:'ready',name:'底盘-CAN'});commitWatch({profile:'c620',id:1,name:'左轮'});commitWatch({profile:'c620',id:2,name:'右轮'});commitWatch({profile:'dm4310',id:3,name:'关节',master:0,mode:'mit',limits:{p:12.5,v:30,t:10}});commitWatch({profile:'dm4310',id:4,master:0,mode:'mit',limits:{p:12.5,v:30,t:10}});dashboardOpen(JSON.stringify(watchedMotors[0].config));onNative('detailSupport',{supported:true,channel:'通道 1 · 底盘-CAN'});onNative('telemetryMode',{mode:2})")
+ page.evaluate("onNative('state',{value:'ready',name:'底盘-CAN'});commitWatch({profile:'c620',id:1,name:'左轮'});commitWatch({profile:'c620',id:2,name:'右轮'});commitWatch({profile:'dm4310',id:3,name:'关节',master:0,mode:'mit',limits:{p:12.5,v:30,t:10}});commitWatch({profile:'dm4310',id:4,master:0,mode:'mit',limits:{p:12.5,v:30,t:10}});dashboardOpen(JSON.stringify(watchedMotors[0].config));onNative('detailSupport',{supported:true,channel:'设备 1 · 底盘-CAN'});onNative('telemetryMode',{mode:2})")
  assert page.locator('#view-detail').is_visible() and not page.locator('.tabs').is_visible() and not page.locator('#view-motor').is_visible()
- assert page.locator('#detailSource').inner_text()=='通道 1 · 底盘-CAN'
+ assert page.locator('#detailSource').inner_text()=='设备 1 · 底盘-CAN'
  assert not page.locator('#detailQueryPanel').is_visible()
  assert page.locator('#detailSampleSave').is_disabled()
- page.evaluate("onNative('detailSupport',{supported:true,maxHz:1000,channel:'通道 1 · 底盘-CAN'})")
+ page.evaluate("onNative('detailSupport',{supported:true,maxHz:1000,channel:'设备 1 · 底盘-CAN'})")
  assert not page.locator('#detailSampleSave').is_disabled()
  assert page.locator('#detailSampleHz').input_value()=='100'
  page.fill('#detailSampleHz','1000');page.locator('#detailSampleSave').click()

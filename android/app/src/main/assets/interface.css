@@ -1487,3 +1487,114 @@ html[data-theme="dark"][data-contrast="high"] {
   --accent-ink: var(--accent-ink-dark-hc);
 }
 .accent-custom.active > span { font-family: var(--ios-mono); font-size: 10.5px; letter-spacing: -0.02em; }
+
+/* Themed option picker replacing the native <select> popup (select_sheet.js).
+ * Phones get a bottom sheet; desktop/wide pointer layouts get a popover under the field. */
+.select-sheet { position: fixed; inset: 0; z-index: 60; }
+.select-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--ios-sheet-backdrop);
+  opacity: 0;
+  transition: opacity 0.18s;
+}
+.select-sheet.open .select-sheet-backdrop { opacity: 1; }
+.select-sheet-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: min(70vh, 560px);
+  padding: 8px 8px max(12px, env(safe-area-inset-bottom));
+  background: var(--ios-surface);
+  color: var(--ios-ink);
+  border-radius: var(--ios-radius-xl) var(--ios-radius-xl) 0 0;
+  box-shadow: var(--ios-shadow-sheet);
+  transform: translateY(100%);
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.select-sheet.open .select-sheet-panel { transform: none; }
+.select-sheet-handle {
+  flex: none;
+  width: 36px;
+  height: 5px;
+  margin: 2px auto 8px;
+  border-radius: var(--ios-radius-pill);
+  background: var(--ios-separator-strong);
+}
+.select-sheet-title {
+  flex: none;
+  padding: 2px 12px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ios-muted);
+  text-align: center;
+}
+.select-sheet-list { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.select-sheet-group {
+  padding: 14px 12px 6px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--ios-tertiary);
+}
+.select-sheet-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 10px 44px 10px 14px;
+  border-radius: var(--ios-radius-md);
+  font-size: 16px;
+  line-height: 1.35;
+  cursor: pointer;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.select-sheet-option.grouped { padding-left: 22px; }
+.select-sheet-option:hover, .select-sheet-option:focus-visible { background: var(--ios-fill-secondary); }
+.select-sheet-option:active { background: var(--ios-fill); }
+.select-sheet-option[aria-selected="true"] {
+  color: var(--accent-ink);
+  font-weight: 650;
+  background: var(--accent-tint);
+}
+.select-sheet-option[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  width: 6px;
+  height: 11px;
+  margin-top: -8px;
+  border: solid currentColor;
+  border-width: 0 2.2px 2.2px 0;
+  transform: rotate(45deg);
+}
+.select-sheet-option[aria-disabled="true"] { color: var(--ios-tertiary); cursor: default; background: none; }
+
+.select-sheet-popover .select-sheet-backdrop { background: transparent; }
+.select-sheet-popover .select-sheet-panel {
+  right: auto;
+  bottom: auto;
+  max-width: min(480px, calc(100vw - 16px));
+  padding: 6px;
+  background: var(--ios-surface-elevated);
+  border: 0.5px solid var(--ios-separator);
+  border-radius: var(--ios-radius-lg);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
+  transform: translateY(-4px);
+  opacity: 0;
+  transition: opacity 0.12s, transform 0.12s;
+}
+.select-sheet-popover.open .select-sheet-panel { transform: none; opacity: 1; }
+.select-sheet-popover .select-sheet-option { min-height: 34px; padding: 7px 36px 7px 10px; font-size: 13px; border-radius: var(--ios-radius-sm); }
+.select-sheet-popover .select-sheet-option.grouped { padding-left: 18px; }
+.select-sheet-popover .select-sheet-option[aria-selected="true"]::after { right: 13px; width: 5px; height: 9px; margin-top: -6px; border-width: 0 2px 2px 0; }
+.select-sheet-popover .select-sheet-group { padding: 8px 10px 4px; font-size: 11px; }
+select[aria-expanded="true"] { border-color: var(--ios-blue); box-shadow: 0 0 0 3px var(--ios-blue-tint); }
+@media (prefers-reduced-motion: reduce) {
+  .select-sheet-panel, .select-sheet-backdrop { transition: none; }
+}

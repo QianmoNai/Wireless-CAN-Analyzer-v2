@@ -316,7 +316,7 @@ def main():
             commitWatch({profile:'c620',id:1,name:'左轮'});
             commitWatch({profile:'c620',id:2,name:'右轮'});
             commitWatch({profile:'dm4310',id:3,name:'关节',master:0,mode:'mit',limits:{p:12.5,v:30,t:10}});
-            onNative('detailSupport',{supported:true,maxHz:1000,channel:'通道 1 · 底盘-CAN'});
+            onNative('detailSupport',{supported:true,maxHz:1000,channel:'设备 1 · 底盘-CAN'});
             window.devicePollingSupported=true;
         }""")
         live_isolation_and_preservation(page)

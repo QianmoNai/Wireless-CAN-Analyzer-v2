@@ -38,7 +38,7 @@ with sync_playwright() as p:
  assert mixed_checked['data']['channels'][0]['lastSuccessfulDevice']==channels[0]['lastSuccessfulDevice']
  assert 'lastSuccessfulDevice' not in mixed_checked['data']['channels'][1]
  home.locator('.config-box summary').click();home.locator('#exportConfig').click();home.locator('#importConfig').click();assert home.evaluate('actions')==['export','import']
- home.evaluate("configStatus('文件检查通过：2 个通道、4 台电机',false)")
+ home.evaluate("configStatus('文件检查通过：2 个设备、4 台电机',false)")
  home.locator('.config-box').screenshot(path=str(ROOT/'android/dist/preview-config-backup.png'))
  # A fresh origin gets exactly the saved settings; import is one localStorage commit.
  target=ctx.new_page();target.goto('https://channel-3.local/index.html')

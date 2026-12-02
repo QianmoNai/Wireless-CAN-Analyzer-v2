@@ -22,14 +22,14 @@ with sync_playwright() as p:
  # Batch reconnect is one native action, stays on the dashboard, and locks duplicate clicks.
  home.locator('#connectAll').click();assert home.evaluate('actions[actions.length-1]')==['connectAll']
  assert home.locator('#connectAll').is_disabled() and home.locator('#reconnectNotice').is_visible()
- home.evaluate("reconnectStatus({busy:false,message:'通道 1 已连接；通道 2 连接超时'})")
- assert not home.locator('#connectAll').is_disabled() and '通道 2' in home.locator('#reconnectNotice').inner_text()
+ home.evaluate("reconnectStatus({busy:false,message:'设备 1 已连接；设备 2 连接超时'})")
+ assert not home.locator('#connectAll').is_disabled() and '设备 2' in home.locator('#reconnectNotice').inner_text()
  home.evaluate("configStatus('导入中',true)");assert home.locator('#connectAll').is_disabled()
  home.evaluate("configStatus('',false)");assert not home.locator('#connectAll').is_disabled()
  assert home.evaluate("document.querySelector('#connectAll').getBoundingClientRect().right<=document.querySelector('#addChannel').getBoundingClientRect().left")
 
  assert home.locator('.motor').count()==4
- assert home.locator('.source').first.inner_text()=='通道 1 · 底盘-CAN'
+ assert home.locator('.source').first.inner_text()=='设备 1 · 底盘-CAN'
  assert home.locator('.status.live').count()==4
  assert home.locator('.motor-temperature strong').all_text_contents()==['35 °C']*4
  assert home.locator('.values,.query-toggle,.query-hz,.state').count()==0

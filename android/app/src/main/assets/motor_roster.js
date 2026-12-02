@@ -29,7 +29,7 @@ function watchBusy(){return !!window.deviceSettingsBusy}
 function readWatchHex(text,label){if(!/^(?:0x)?[0-9a-fA-F]{1,3}$/i.test(text.trim()))throw Error(label+'应为 000–7FF 的十六进制数');return Motors.number(parseInt(text.trim().replace(/^0x/i,''),16),label,0,0x7ff,true)}
 function commitWatch(raw,existing=null){
  if(watchBusy())throw Error('请等待设备设置保存完成后编辑');
- if(!existing&&watchedMotors.length>=32)throw Error('每个通道最多添加 32 个电机');
+ if(!existing&&watchedMotors.length>=32)throw Error('每个设备最多添加 32 个电机');
  const c=validateWatch(raw);
  const conflict=watchedMotors.find(m=>m!==existing&&watchConflict(c,m.config));
  if(conflict)throw Error('与「'+(conflict.config.name||Motors.profiles[conflict.config.profile].name)+'」的反馈地址重复或无法区分；请检查返回帧 ID 和电机 ID');

@@ -63,13 +63,13 @@ button,.tab{transition:background-color .16s,color .16s,opacity .16s}.detail-plo
 <div id="detailStreamFrames"></div>
 <div class="detail-stream-pages"><button class="secondary" id="detailStreamNewer" onclick="pageDetailStream(-1)">较新</button><span class="mini" id="detailStreamPage"></span><button class="secondary" id="detailStreamOlder" onclick="pageDetailStream(1)">较早</button></div>
 <div class="detail-stream-limit"><label for="detailStreamLimit">RX 保存上限</label><input class="query-hz" id="detailStreamLimit" type="number" min="0" max="10000" step="1"><button class="secondary" onclick="saveDetailStreamLimit()">保存</button></div>
-<p class="hint" id="detailStreamLimitNote" role="status">沿用本通道 RX 上限，0 表示不保留；暂停仅冻结列表显示。</p>
+<p class="hint" id="detailStreamLimitNote" role="status">沿用本设备 RX 上限，0 表示不保留；暂停仅冻结列表显示。</p>
 </div>
 <div class="panel" id="detailQueryPanel" hidden><label class="query-row">持续查询反馈<input id="detailQuery" class="query-toggle" type="checkbox" onchange="detailQueryToggle(this.checked)"></label><label class="query-frequency">查询频率 · Hz<input id="detailHz" class="query-hz" type="number" min="1" max="1000" step="1" onchange="detailQueryRate(Number(this.value))"></label><p class="hint" id="detailQueryNote"></p></div>
 <p class="footer-note">曲线按 ESP32 接收时间排列，绘图与采样频率独立。最多保存最近 60 秒、60000 点；缩放时保留每段的峰谷。反馈中断留空，蓝牙可能丢帧。</p>
 </section>
 <section class="view" id="view-motor">
-<div class="panel motor-panel" id="rosterPanel"><div class="section-row"><h3>电机与 IMU 配置</h3><span class="chip" id="rosterCount">0 / 32</span></div><p class="hint">添加或编辑本通道的电机和 IMU；连接状态、曲线和 CAN 数据流请从首页电机卡片查看。</p><button class="primary wide" id="rosterAdd" onclick="openWatchEditor()">＋ 添加电机 / IMU</button><div id="rosterResult" class="hint" role="status"></div><button class="secondary" id="rosterUndo" onclick="undoWatchRemove()" hidden>撤销移除</button>
+<div class="panel motor-panel" id="rosterPanel"><div class="section-row"><h3>电机与 IMU 配置</h3><span class="chip" id="rosterCount">0 / 32</span></div><p class="hint">添加或编辑本设备的电机和 IMU；连接状态、曲线和 CAN 数据流请从首页电机卡片查看。</p><button class="primary wide" id="rosterAdd" onclick="openWatchEditor()">＋ 添加电机 / IMU</button><div id="rosterResult" class="hint" role="status"></div><button class="secondary" id="rosterUndo" onclick="undoWatchRemove()" hidden>撤销移除</button>
 <div id="watchEditor" hidden class="motor-limits"><div class="section-row"><h3 id="watchEditorTitle">添加电机</h3><button class="secondary" onclick="closeWatchEditor()">取消</button></div>
 <div class="form-grid"><div class="field"><label for="watchBrand">品牌</label><select id="watchBrand" onchange="watchBrandChanged()"><option value="dji">大疆 DJI</option><option value="dm">达妙 DAMIAO</option></select></div><div class="field"><label for="watchProfile">设备型号 / 预设</label><select id="watchProfile" onchange="watchEditorProfileChanged()"></select></div></div>
 <div class="field"><label for="watchCanPort">物理 CAN 通道</label><select id="watchCanPort" onchange="previewWatchAddress()"><option value="1">CAN1</option><option value="2">CAN2</option></select></div>
@@ -123,7 +123,7 @@ button,.tab{transition:background-color .16s,color .16s,opacity .16s}.detail-plo
   </div>
   <div class="panel">
     <h3>帧记录保存上限</h3>
-    <p class="hint">当前通道分别保留最近的 RX 和 TX 记录，TX 包含发送失败。填 0 可关闭该方向的记录。退出应用后清空记录，下次打开沿用此上限。</p>
+    <p class="hint">当前设备分别保留最近的 RX 和 TX 记录，TX 包含发送失败。填 0 可关闭该方向的记录。退出应用后清空记录，下次打开沿用此上限。</p>
     <div class="form-grid">
       <div class="field"><label for="rxLimit">RX 上限 · 0–10000</label><input id="rxLimit" type="number" min="0" max="10000" step="1" value="300"></div>
       <div class="field"><label for="txLimit">TX 上限 · 0–10000</label><input id="txLimit" type="number" min="0" max="10000" step="1" value="300"></div>
@@ -142,5 +142,5 @@ button,.tab{transition:background-color .16s,color .16s,opacity .16s}.detail-plo
 </section>
 <div class="modal" id="deviceModal" hidden onclick="if(event.target===this)closeDevices()"><div class="sheet"><div class="handle"></div><div class="section-row"><h2>附近的设备</h2><button class="icon-button" onclick="closeDevices()" aria-label="关闭">✕</button></div><p class="sub" id="scanHint">寻找带有 CAN Scope 服务的 ESP32…</p><div id="deviceList"></div><div id="lanManual" hidden><div class="field"><label for="lanIp">设备 IP 地址</label><input id="lanIp" inputmode="decimal" placeholder="例如 192.168.1.100"></div><button class="secondary wide" onclick="connectManualLan()">通过 IP 连接</button></div><button class="secondary wide" onclick="scan()">重新扫描</button></div></div><div class="toast" id="toast" hidden role="status"></div>
 <script src="motors.js"></script><script src="config_io.js"></script>
-<script src="history.js"></script><script src="monitor.js"></script><script src="motor_roster.js"></script><script src="device_settings.js"></script><script src="network_settings.js"></script><script src="motor_detail.js"></script><script src="uart.js"></script><script src="uart_waveform.js"></script></body></html>
+<script src="history.js"></script><script src="select_sheet.js"></script><script src="monitor.js"></script><script src="motor_roster.js"></script><script src="device_settings.js"></script><script src="network_settings.js"></script><script src="motor_detail.js"></script><script src="uart.js"></script><script src="uart_waveform.js"></script></body></html>
 

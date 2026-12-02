@@ -1022,7 +1022,7 @@ function renderDeviceRates(){
   setFrameText(rxCountEl,'—');
   setFrameText(txCountEl,'—');
   setFrameText(rateEl,'等待速率数据');
-  setFrameText(rateHintEl,state===0?'连接后读取 ESP32 实际收发速率。':state===1?'进入通道监控后读取收发速率。':state===2?'设备速率统计超时，等待新数据。':'等待设备时间统计；需配套 1.16.3 或更新固件，不再按蓝牙到达间隔估算。');
+  setFrameText(rateHintEl,state===0?'连接后读取 ESP32 实际收发速率。':state===1?'进入设备页后读取收发速率。':state===2?'设备速率统计超时，等待新数据。':'等待设备时间统计；需配套 1.16.3 或更新固件，不再按蓝牙到达间隔估算。');
   return;
  }
  if(!rxCountEl){rxCountEl=$('rxCount');txCountEl=$('txCount');rateEl=$('rate');rateHintEl=$('rateHint');}

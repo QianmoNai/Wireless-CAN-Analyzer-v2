@@ -157,8 +157,8 @@ function refreshDetail(){
  $('detailSampleHz').disabled=watchBusy();
  setFrameText($('detailRateNote'),portDetail()?'本机按 CAN'+detailMotor.config.canPort+' 筛选 · 采样上限 '+detailAppliedHz+' Hz':!detailMaxHz?'当前固件固定 20 Hz，更新 ESP32 后支持可调频率。':!detailReady?'等待订阅确认…':'上报上限 '+detailAppliedHz+' Hz · '+(detailSampleCountHz===null?'等待设备统计':'设备采样 '+detailSampleCountHz.toFixed(1)+' Hz')+' · 逐帧记录，按主机刷新绘图');
  const m=detailMotor,fresh=connected&&m.time&&Date.now()-m.time<2000;
- setFrameText($('detailState'),!connected?'通道未连接':!m.time?'等待设备反馈':fresh?'反馈在线 · '+m.feedback.state:'反馈超时 · 保留最后一次读数');const stateClass='detail-status'+(fresh?' fresh':m.time&&connected?' stale':'');if($('detailState').className!==stateClass)$('detailState').className=stateClass;
- setFrameText($('detailNotice'),!connected?'返回首页连接该通道后查看反馈。':detailSupported===false?'请更新该通道的 ESP32 固件以启用单电机订阅。':!detailReady?'正在订阅设备…':Motors.profiles[m.config.profile].family==='imu'?'仅接收主动上报；各类数据独立更新，超过 2 秒未更新显示 —。上报上限按四类数据分配；CAN 数据流显示采样后的帧。':Motors.profiles[m.config.profile].rawAngle?'GM3510 仅上报角度与转矩原始值，无速度和温度字段。':detailMotor.config.profile==='c610'?'C610 不提供温度反馈。':Motors.profiles[m.config.profile].family==='dm'?'温度曲线：绿色为电机，蓝色为 MOS。':'角度为转子单圈角度；电流显示协议原始值 raw。');
+ setFrameText($('detailState'),!connected?'设备未连接':!m.time?'等待设备反馈':fresh?'反馈在线 · '+m.feedback.state:'反馈超时 · 保留最后一次读数');const stateClass='detail-status'+(fresh?' fresh':m.time&&connected?' stale':'');if($('detailState').className!==stateClass)$('detailState').className=stateClass;
+ setFrameText($('detailNotice'),!connected?'返回首页连接该设备后查看反馈。':detailSupported===false?'请更新该设备的 ESP32 固件以启用单电机订阅。':!detailReady?'正在订阅设备…':Motors.profiles[m.config.profile].family==='imu'?'仅接收主动上报；各类数据独立更新，超过 2 秒未更新显示 —。上报上限按四类数据分配；CAN 数据流显示采样后的帧。':Motors.profiles[m.config.profile].rawAngle?'GM3510 仅上报角度与转矩原始值，无速度和温度字段。':detailMotor.config.profile==='c610'?'C610 不提供温度反馈。':Motors.profiles[m.config.profile].family==='dm'?'温度曲线：绿色为电机，蓝色为 MOS。':'角度为转子单圈角度；电流显示协议原始值 raw。');
  const dm=Motors.profiles[m.config.profile].family==='dm';if(dm){$('detailQuery').checked=m.queryPending?!!m.queryTarget:!!m.polling;$('detailQuery').disabled=m.config.canPort===2||!connected||watchBusy()||!window.devicePollingSupported||!!m.queryPending;$('detailHz').disabled=watchBusy()||!!m.queryPending;if(document.activeElement!==$('detailHz'))$('detailHz').value=m.config.pollHz;setFrameText($('detailQueryNote'),m.config.canPort===2?'当前固件的持续查询只支持 CAN1':m.queryMessage||'查询默认关闭；开启后 ESP32 按设定频率问询此电机。修改频率会停止查询。');}
  for(const s of detailSeries)setFrameText(s.number||(s.number=s.card.querySelector('.detail-number')),detailSeriesValue(s));
  refreshDetailChart();
@@ -219,7 +219,7 @@ function showDetailTab(tab){
 function resetDetailStream(){
  detailFrameHistory.resize(rxSaveLimit);detailFrameHistory.clear();detailStreamFrozen=null;detailStreamPage=0;detailStreamDirty=true;
  $('detailStreamPause').textContent='暂停列表';$('detailStreamLimit').value=rxSaveLimit;
- $('detailStreamLimitNote').textContent='沿用本通道 RX 上限，0 表示不保留；暂停仅冻结列表显示。';renderDetailStream();
+ $('detailStreamLimitNote').textContent='沿用本设备 RX 上限，0 表示不保留；暂停仅冻结列表显示。';renderDetailStream();
 }
 function recordDetailFrame(id,data,stamp){
  detailFrameHistory.resize(rxSaveLimit);detailFrameHistory.push({id,data,stamp});
@@ -241,20 +241,20 @@ function saveDetailStreamLimit(){
  rxSaveLimit=n;$('rxLimit').value=n;trimHistory();renderFrames();updateHistoryNote();
  detailFrameHistory.resize(n);
  if(detailStreamFrozen!==null&&detailStreamFrozen.length>n)detailStreamFrozen.length=n;
- $('detailStreamLimitNote').textContent='已保存：本通道 RX 上限 '+n+'；TX 上限不变。';renderDetailStream();
+ $('detailStreamLimitNote').textContent='已保存：本设备 RX 上限 '+n+'；TX 上限不变。';renderDetailStream();
 }
 function renderDetailStream(){
  detailStreamPaintAt=performance.now();
  detailStreamDirty=false;const list=detailStreamFrozen===null?detailRxFrames:detailStreamFrozen;
  const pages=Math.max(1,Math.ceil(list.length/detailStreamPageSize));detailStreamPage=Math.max(0,Math.min(detailStreamPage,pages-1));
  $('detailStreamId').textContent=detailMotor?watchHex(detailMotor.config.feedbackId):'';
- $('detailStreamState').textContent=detailStreamFrozen!==null?'列表已暂停':!connected?'通道未连接':!detailReady?'等待订阅':'采样更新中';
+ $('detailStreamState').textContent=detailStreamFrozen!==null?'列表已暂停':!connected?'设备未连接':!detailReady?'等待订阅':'采样更新中';
  $('detailStreamPage').textContent=(detailStreamPage+1)+' / '+pages+' 页';
  $('detailStreamNewer').disabled=detailStreamPage===0;$('detailStreamOlder').disabled=detailStreamPage>=pages-1;
  const root=$('detailStreamFrames');
  if(!list.length){
   if(!detailStreamEmpty){detailStreamEmpty=document.createElement('div');detailStreamEmpty.className='empty';}
-  setFrameText(detailStreamEmpty,rxSaveLimit===0?'RX 上限为 0，不保留报文；可在下方修改。':!connected?'通道未连接，暂无报文。':'等待设备的反馈报文…');
+  setFrameText(detailStreamEmpty,rxSaveLimit===0?'RX 上限为 0，不保留报文；可在下方修改。':!connected?'设备未连接，暂无报文。':'等待设备的反馈报文…');
   if(root.firstChild!==detailStreamEmpty)root.replaceChildren(detailStreamEmpty);
   return;
  }
