@@ -12,8 +12,8 @@ void dual_link_set_owner(TaskHandle_t owner);
 // Physical UART output notification; the B test loopback queue does not use it.
 void dual_link_set_uart_owner(TaskHandle_t owner);
 void dual_link_button(int button);
-// K2 previews the next group, K1 saves or displays the current one.
-void dual_link_mini_key(unsigned expected_role, bool k1);
+// action is DUAL_MINI_DOWN, DUAL_MINI_UP or DUAL_MINI_CONFIRM (dual_view.h).
+void dual_link_mini_key(unsigned expected_role, unsigned action);
 void dual_link_view(dual_view_t *out);
 // Physical USB management only. Never dispatch this from BLE or LAN commands.
 // No session keys are exported. Confirm binds target MAC, fresh host token and SAS.

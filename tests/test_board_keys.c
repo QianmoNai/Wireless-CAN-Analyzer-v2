@@ -7,7 +7,7 @@ static jmp_buf done;
 static uint32_t now;
 static unsigned actions[8],action_count,clears,feedback_count,last_feedback;
 static unsigned mode_beeps;
-static int dual_buttons[8],dual_button_count;
+static unsigned dual_buttons[8],dual_button_count;
 static bool dual_mode;
 
 static bool save_ok=true,clear_ok=true;
@@ -20,10 +20,10 @@ int gpio_get_level(int pin){
  bool boot_hold=now<50;
  bool mute_hold=now>=9100&&now<10600;
  bool short_chord=now>=10700&&now<(pin==0?10860:10920);
- // Dual mode still uses individual short presses to select and save a group.
+ // Dual mode: GPIO0 (K1) previews down, GPIO1 (K2) up, a short chord confirms.
  dual_mode=now>=11000&&now<12500;
  bool short_dual=pin==0 ? (now>=11100 && now<11300) : (now>=11400 && now<11600);
- bool ignored_chord=now>=11900&&now<(pin==0?12050:12150);
+ bool confirm_chord=now>=11900&&now<(pin==0?12050:12150);
  bool bounced_overlap=pin==0?(now>=12300&&now<12400):(now>=12350&&now<12360);
  bool second_short_chord=now>=12500&&now<(pin==0?12650:12750);
  bool third_short_chord=now>=12800&&now<(pin==0?12950:13050);
@@ -31,7 +31,7 @@ int gpio_get_level(int pin){
  bool staggered_long=pin==0?(now>=13100&&now<14300):(now>=13900&&now<14150);
  // K1 releases exactly 1000 ms after its debounced press, without KEY_LONG.
  bool boundary_release=pin==0?(now>=14600&&now<15630):(now>=15300&&now<15720);
- return !(down||boot_hold||mute_hold||short_chord||short_dual||ignored_chord||
+ return !(down||boot_hold||mute_hold||short_chord||short_dual||confirm_chord||
           bounced_overlap||second_short_chord||third_short_chord||staggered_long||boundary_release);
 }
 esp_err_t gpio_config(const gpio_config_t *cfg){
@@ -46,8 +46,8 @@ bool device_settings_local(unsigned action){actions[action_count++]=action;retur
 bool network_factory_clear_local(void){clears++;return clear_ok;}
 bool network_dual_mode(void){return dual_mode;}
 unsigned network_get_mode(void){return DUAL_A;}
-void dual_link_mini_key(unsigned role,bool k1){
- assert(role==DUAL_A && dual_button_count<8);dual_buttons[dual_button_count++]=k1;
+void dual_link_mini_key(unsigned role,unsigned action){
+ assert(role==DUAL_A && dual_button_count<8);dual_buttons[dual_button_count++]=action;
 }
 void board_status_led_feedback(unsigned code){feedback_count++;last_feedback=code;}
 void board_status_led_beep(void){
@@ -64,6 +64,8 @@ int main(void){
  save_ok=false;dispatch(ACTION_MODE);dispatch(ACTION_DATA);
  assert(mode_beeps==2&&feedback_count==3&&last_feedback==BOARD_FEEDBACK_ERROR);
  clear_ok=false;dispatch(ACTION_CLEAR);assert(last_feedback==BOARD_FEEDBACK_ERROR);
- assert(dual_button_count==2 && dual_buttons[0] && !dual_buttons[1]);
- puts("Key task: short chords leave settings unchanged, dual numbering and long actions including mute PASS");
+ // The bounced overlap neither confirms nor leaks a K1 decrement.
+ assert(dual_button_count==3 && dual_buttons[0]==DUAL_MINI_DOWN &&
+        dual_buttons[1]==DUAL_MINI_UP && dual_buttons[2]==DUAL_MINI_CONFIRM);
+ puts("Key task: short chords leave settings unchanged, dual K1 down/K2 up/chord confirm and long actions including mute PASS");
 }

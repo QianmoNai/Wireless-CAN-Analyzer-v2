@@ -15,7 +15,7 @@
   void dual_##n##_stop(void);                                                  \
   void dual_##n##_request_mode(unsigned mode);                                 \
   void dual_##n##_button(int b);                                               \
-  void dual_##n##_mini_key(unsigned role, bool k1);                               \
+  void dual_##n##_mini_key(unsigned role, unsigned action);                     \
   void dual_##n##_view(dual_view_t *v);                                        \
   bool dual_##n##_connected(void);                                             \
   void dual_##n##_can_rx(const uint8_t p[20]);                                 \
@@ -30,9 +30,11 @@
 DECLARE(a) DECLARE(b) static int current;
 #if CONFIG_IDF_TARGET_ESP32C5
 static unsigned shown_group[2];
+static bool shown_preview[2],searching[2];
 static bool missing_namespace[2];
-void board_status_led_group(unsigned group,bool preview) {(void)preview;shown_group[current]=group;}
-void board_status_led_group_link(bool enabled,bool connected) {(void)enabled;(void)connected;}
+void board_status_led_group(unsigned group,bool preview) {shown_group[current]=group;shown_preview[current]=preview;}
+// LED-S stays solid while a confirmed group is searching and turns off once linked.
+void board_status_led_group_link(bool enabled,bool connected) {searching[current]=enabled&&!connected;}
 void board_status_led_feedback(unsigned code) {(void)code;}
 void board_status_led_beep(void) {}
 #endif
@@ -347,10 +349,10 @@ static bool take(int node, uint8_t out[20]) {
   current = node;
   return node ? dual_b_can_take(out) : dual_a_can_take(out);
 }
-static void mini_press(int node, bool k1) {
+static void mini_press(int node, unsigned action) {
   current=node;
-  if(node)dual_b_mini_key(DUAL_B,k1);
-  else dual_a_mini_key(DUAL_A,k1);
+  if(node)dual_b_mini_key(DUAL_B,action);
+  else dual_a_mini_key(DUAL_A,action);
   ticks(10);
 }
 static void test_numbered_groups(void) {
@@ -359,18 +361,18 @@ static void test_numbered_groups(void) {
   memcpy(manual,storage,sizeof(manual));
   for(unsigned id=1;id<=9;id++) {
     uint8_t out[20];
-    mini_press(0,false);
+    mini_press(0,DUAL_MINI_UP);
     assert(saved_groups[0]==id-1 && dual_a_connected()); // Preview only.
     input(0,0x310+id,0,1);ticks(50);
     assert(take(1,out) && dual_u32(out+4)==0x310+id);
     if(id==3) {
-      fail_nvs[0]=true; mini_press(0,true); fail_nvs[0]=false;
+      fail_nvs[0]=true; mini_press(0,DUAL_MINI_CONFIRM); fail_nvs[0]=false;
       assert(saved_groups[0]==2 && dual_a_connected());
     }
-    mini_press(0,true);
+    mini_press(0,DUAL_MINI_CONFIRM);
     ticks(5000);
     assert(saved_groups[0]==id && !dual_a_connected() && !dual_b_connected());
-    mini_press(1,false); mini_press(1,true);
+    mini_press(1,DUAL_MINI_UP); mini_press(1,DUAL_MINI_CONFIRM);
     ticks(3000);
     assert(saved_groups[1]==id && dual_a_connected() && dual_b_connected());
     input(0,0x120+id,0,8);input(1,0x240+id,0,8);ticks(50);
@@ -387,7 +389,7 @@ static void test_numbered_groups(void) {
   assert(!dual_a_connected() && !dual_b_connected());
   current=1;dual_b_stop();ticks(5);start(1);ticks(5000);
   assert(dual_a_connected() && dual_b_connected());
-  for(int node=0;node<2;node++){mini_press(node,false);mini_press(node,true);}
+  for(int node=0;node<2;node++){mini_press(node,DUAL_MINI_UP);mini_press(node,DUAL_MINI_CONFIRM);}
   ticks(2000);
   assert(saved_groups[0]==1 && saved_groups[1]==1 && dual_a_connected() && dual_b_connected());
   assert(!memcmp(manual,storage,sizeof(manual)));
@@ -411,18 +413,36 @@ int main(int argc, char **argv) {
   assert(shown_group[0]==initial && shown_group[1]==initial);
   ticks(3000);
   assert(dual_a_connected() && dual_b_connected());
+  assert(!searching[0] && !searching[1] && !shown_preview[0]);
   for(unsigned i=0;i<9;i++) {
     unsigned next=(initial+i)%9+1;
     for(int node=0;node<2;node++) {
-      mini_press(node,false);
-      assert(shown_group[node]==next);
+      mini_press(node,DUAL_MINI_UP);
+      assert(shown_group[node]==next && shown_preview[node]);
     }
   }
-  for(int node=0;node<2;node++){mini_press(node,false);mini_press(node,true);}
+  // K1 steps down and wraps from 1 to 9; a preview alone never saves.
+  for(unsigned i=0;i<9;i++) {
+    unsigned previous=(initial+16-i)%9+1;
+    for(int node=0;node<2;node++) {
+      mini_press(node,DUAL_MINI_DOWN);
+      assert(shown_group[node]==previous && saved_groups[node]==(boot_group?7:0));
+    }
+  }
+  assert(shown_group[0]==initial && dual_a_connected());
+  // Confirming the unchanged number keeps the link and LED-S stays off.
+  mini_press(0,DUAL_MINI_CONFIRM);
+  assert(!shown_preview[0] && !searching[0] && saved_groups[0]==(boot_group?7:0));
+  mini_press(1,DUAL_MINI_UP);mini_press(1,DUAL_MINI_CONFIRM);
+  mini_press(0,DUAL_MINI_UP);mini_press(0,DUAL_MINI_UP);
+  mini_press(0,DUAL_MINI_DOWN);mini_press(0,DUAL_MINI_CONFIRM);
+  unsigned target=initial%9+1;
+  // The confirmed number is saved and LED-S stays solid while it searches.
+  assert(saved_groups[0]==target && saved_groups[1]==target && searching[0] && searching[1]);
+  assert(!shown_preview[0] && !shown_preview[1] && shown_group[0]==target);
   ticks(3000);
-  assert(saved_groups[0]==initial%9+1 && saved_groups[1]==saved_groups[0]);
-  assert(dual_a_connected() && dual_b_connected());
-  puts("v2mini: boot group, full preview cycle, save and reconnect PASS");
+  assert(dual_a_connected() && dual_b_connected() && !searching[0] && !searching[1]);
+  puts("v2mini: boot group, K2 up/K1 down preview, chord confirm, LED-S solid until linked PASS");
   return 0;
 #endif
   if(boot_group) {

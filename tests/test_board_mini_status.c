@@ -69,23 +69,27 @@ void vTaskDelay(unsigned ms){
  case 27:assert(!levels[5] && color==0);now=67800;break;
  case 28:assert(!levels[5]);now=67800;break;
  case 29:assert(!levels[5]);now=68510;break;
- case 30:assert(levels[5] && color==0x080c00);board_status_led_group(2,false);board_status_led_group_link(true,true);now=68720;break;
- case 31:
+ case 30:assert(levels[5] && color==0x080c00);board_status_led_group(2,false);now=68720;break;
+ // A confirmed group keeps LED-S solid while searching, including where the
+ // old count would have been dark, then turns it off once linked.
+ case 31:assert(levels[5]);now=69500;break;
+ case 32:assert(levels[5]);board_status_led_group_link(true,true);now=69510;break;
+ case 33:
   assert(!levels[5]);mode=0;board_status_led_pairing_confirmation(true);
   board_status_led_feedback(BOARD_FEEDBACK_ERROR);now=UINT32_MAX-50;break;
- case 32:assert(color==8&&!buzzer);now=73;break;
- case 33:assert(color==8&&!buzzer);now=74;break;
- case 34:assert(color==0&&!buzzer);now=199;break;
- case 35:assert(color==8&&!buzzer);now=324;break;
- case 36:assert(color==0&&!buzzer);board_status_led_pairing_confirmation(false);now=325;break;
- case 37:assert(color==8&&!buzzer);mode=4;now=68799;break;
- case 38:assert(color==0x000c00&&!buzzer);board_status_led_sound(true);mode=0;timeout=true;now=68800;break;
- case 39:assert(!levels[5]&&!buzzer&&!rgb_ready&&color==8);board_status_led_update(true,0,0,now);now=68900;break;
- case 40:assert(!levels[5]&&!rgb_ready&&color==8);longjmp(done,1);
+ case 34:assert(color==8&&!buzzer);now=73;break;
+ case 35:assert(color==8&&!buzzer);now=74;break;
+ case 36:assert(color==0&&!buzzer);now=199;break;
+ case 37:assert(color==8&&!buzzer);now=324;break;
+ case 38:assert(color==0&&!buzzer);board_status_led_pairing_confirmation(false);now=325;break;
+ case 39:assert(color==8&&!buzzer);mode=4;now=68799;break;
+ case 40:assert(color==0x000c00&&!buzzer);board_status_led_sound(true);mode=0;timeout=true;now=68800;break;
+ case 41:assert(!levels[5]&&!buzzer&&!rgb_ready&&color==8);board_status_led_update(true,0,0,now);now=68900;break;
+ case 42:assert(!levels[5]&&!rgb_ready&&color==8);longjmp(done,1);
  }
 }
 int main(void){
   assert(BOARD_LED_CAN1==2 && BOARD_LED_CAN2==7 && BOARD_LED_UART==6 && BOARD_LED_SETTINGS==5);
   board_status_led_init();board_status_led_beep();assert(task_fn);if(!setjmp(done))task_fn(NULL);
-  puts("v2mini status: transport indicators, GPIO5 settings, pairing confirmation, strap-safe startup, GRB/reset timing, alarm coalescing, RMT timeout PASS");
+  puts("v2mini status: transport indicators, GPIO5 settings, dual group solid-until-linked, pairing confirmation, strap-safe startup, GRB/reset timing, alarm coalescing, RMT timeout PASS");
 }
