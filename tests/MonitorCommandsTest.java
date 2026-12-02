@@ -29,7 +29,7 @@ public final class MonitorCommandsTest {
         byte[] remote=new byte[20];remote[0]=1;remote[1]=0x19;remote[16]=1;
         if(!MonitorCommands.allowed(remote))throw new AssertionError("Remote query denied");
         for(int i=2;i<16;i++){byte[] bad=remote.clone();bad[i]=(byte)255;if(MonitorCommands.allowed(bad))throw new AssertionError("Query reserved "+i);}
-        remote[2]=1;remote[3]=7;remote[4]=4;remote[5]=1;
+        remote[2]=1;remote[3]=6;remote[5]=1;
         java.nio.ByteBuffer b=java.nio.ByteBuffer.wrap(remote).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         for(int rate:new int[]{9600,19200,38400,57600,115200,230400,460800,921600}){
             b.putInt(8,rate);if(!MonitorCommands.allowed(remote))throw new AssertionError("Remote baud denied");
@@ -39,8 +39,10 @@ public final class MonitorCommandsTest {
         for(int i:new int[]{2,3,4,5,6,7,12,13,14,15}){byte[] bad=remote.clone();bad[i]=(byte)255;if(MonitorCommands.allowed(bad))throw new AssertionError("Remote bounds "+i);}
         for(int mask=1;mask<=7;mask++){
             remote[3]=(byte)mask;remote[4]=(byte)((mask&1)!=0?4:0);remote[5]=(byte)((mask&2)!=0?1:0);b.putInt(8,(mask&4)!=0?115200:0);
-            if(!MonitorCommands.allowed(remote))throw new AssertionError("Mask denied "+mask);
+            // Only CAN/UART and UART baud are remote settings; network mode stays local.
+            if(MonitorCommands.allowed(remote)!=((mask&1)==0))throw new AssertionError("Mask "+mask);
         }
+        remote[3]=6;remote[4]=0;remote[5]=1;b.putInt(8,115200);
         b.putInt(16,0);if(MonitorCommands.allowed(remote))throw new AssertionError("Zero remote token");
         byte[] pair=new byte[20];pair[0]=1;pair[1]=0x1f;pair[2]=1;pair[16]=1;
         if(!MonitorCommands.allowed(pair))throw new AssertionError("Pair window denied");

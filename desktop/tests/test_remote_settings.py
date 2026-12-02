@@ -13,11 +13,11 @@ def command(op=0, mask=0, network=0, data=0, baud=0, token=1):
 
 
 class RemoteSettingsTests(unittest.TestCase):
-    def test_query_and_all_masks(self):
+    def test_query_mode_and_baud_masks(self):
         samples = [command()]
-        samples += [command(1, mask, 4 if mask & 1 else 0,
-                            1 if mask & 2 else 0, 115200 if mask & 4 else 0)
-                    for mask in range(1, 8)]
+        samples += [command(1, mask, 0, 1 if mask & 2 else 0,
+                            115200 if mask & 4 else 0)
+                    for mask in (2, 4, 6)]
         samples += [command(1, 4, baud=baud) for baud in
                     (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)]
         for p in samples:
@@ -29,6 +29,10 @@ class RemoteSettingsTests(unittest.TestCase):
                    command(1, 4, baud=123456), command(network=4),
                    command(1, 2, network=4), command(1, 1, data=1),
                    command(1, 1, baud=115200)]
+        # Hosts never change the network mode, whatever value is requested.
+        samples += [command(1, mask, network, 1 if mask & 2 else 0,
+                            115200 if mask & 4 else 0)
+                    for mask in (1, 3, 5, 7) for network in range(5)]
         for index in (6, 7, 12, 13, 14, 15):
             p = bytearray(command());p[index] = 1;samples.append(bytes(p))
         for p in samples:
