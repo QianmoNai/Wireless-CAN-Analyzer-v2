@@ -64,4 +64,4 @@
 
 ## 图片资源
 
-`assets/` 存放文档引用的图片：根目录 README 用的横幅与 App 截图，`assets/desktop/` 为桌面端截图，`assets/local-panel/` 为带屏版本面板的预览图、动画和页面计时 CSV（由 `scripts/render-panel-*.py` 生成）。
+`assets/` 存放文档引用的图片：根目录 README 用的横幅，`assets/android/` 为 Android App 截图，`assets/desktop/` 为桌面端截图（由 `python desktop/main.py --smoke` 生成），`assets/ui-polish/` 为界面美化与主题功能的前后对比图，`assets/local-panel/` 为带屏版本面板的预览图、动画和页面计时 CSV（由 `scripts/render-panel-*.py` 生成）。
