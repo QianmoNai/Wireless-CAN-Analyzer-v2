@@ -39,7 +39,7 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           . "$IDF_PATH/export.sh" > /dev/null
-          firmware/idf.sh build
+          bash firmware/idf.sh build
       - name: Size report
         shell: bash
         env:
@@ -47,7 +47,7 @@ jobs:
           CAN_IDF_BUILD_DIR: ${{ runner.temp }}/firmware-${{ matrix.target }}
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
-          firmware/idf.sh size | tee size.txt
+          bash firmware/idf.sh size | tee size.txt
           {
             echo "### Firmware size: ${{ matrix.target }}"
             echo '```'
