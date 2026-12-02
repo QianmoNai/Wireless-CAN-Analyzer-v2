@@ -11,6 +11,7 @@ import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.Color;
 import android.location.LocationManager;
@@ -308,7 +309,7 @@ public class MainActivity extends Activity {
                 for(int i=0;i<p.snapshot.length();i++){JSONObject candidate=p.snapshot.optJSONObject(i);if(candidate!=null&&key.equals(candidate.optString("key"))){motor=candidate;break;}}
                 if(motor==null)return;
                 int epoch=connectionEpoch;
-                new AlertDialog.Builder(MainActivity.this).setTitle("删除电机？")
+                showThemed(dialogBuilder().setTitle("删除电机？")
                     .setMessage("设备 "+slot+" · "+motor.optString("name")+"\n电机 ID "+motor.optString("id")+" · 反馈 "+motor.optString("feedbackId")+"\n\n删除此电机的监控配置并停止持续查询。不会发送电机停机或失能指令。")
                     .setNegativeButton("取消",null).setPositiveButton("删除",(dialog,which)->{
                         if(configBusy||epoch!=connectionEpoch||!panels.contains(p)){Toast.makeText(MainActivity.this,"设备配置已变化，请重试",Toast.LENGTH_SHORT).show();return;}
@@ -317,7 +318,7 @@ public class MainActivity extends Activity {
                             try{message=new JSONArray("["+result+"]").getString(0);}catch(JSONException ignored){}
                             Toast.makeText(MainActivity.this,message,Toast.LENGTH_SHORT).show();
                         });
-                    }).show();break;
+                    }),true);break;
             }
         });}
         @JavascriptInterface public void editMotor(int slot,String key){runOnUiThread(()->{
@@ -332,6 +333,39 @@ public class MainActivity extends Activity {
         selected=panel;home.setVisibility(View.GONE);
         for(DevicePanel p:panels){p.web.setVisibility(p==panel?View.VISIBLE:View.GONE);p.configureTelemetry();}
         renderTabs();
+    }
+    // Native confirmation dialogs follow the app theme (light/dark, dark surface, accent, corner radius)
+    // instead of the system's white Material dialog.
+    private AlertDialog.Builder dialogBuilder() {
+        return new AlertDialog.Builder(this, darkTheme() ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert);
+    }
+    private AlertDialog showThemed(AlertDialog.Builder builder, boolean destructive) {
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(d -> styleDialog(dialog, destructive));
+        dialog.show();
+        return dialog;
+    }
+    private void styleDialog(AlertDialog dialog, boolean destructive) {
+        boolean dark = darkTheme();
+        String radius = ThemeColors.appearanceValue(themeAppearance, "radius");
+        int corner = "compact".equals(radius) ? 12 : "round".equals(radius) ? 28 : 20;
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(dark ? 0xFF000000 | ThemeColors.darkRaised(themeAppearance, themeAccent) : Color.WHITE);
+        background.setCornerRadius(dp(corner));
+        Window window = dialog.getWindow();
+        if (window != null) window.setBackgroundDrawable(new InsetDrawable(background, dp(24), dp(16), dp(24), dp(16)));
+        int ink = dark ? Color.WHITE : Color.rgb(28, 28, 30);
+        int muted = dark ? Color.rgb(174, 174, 178) : Color.rgb(80, 80, 91);
+        int titleId = getResources().getIdentifier("alertTitle", "id", "android");
+        View title = titleId != 0 ? dialog.findViewById(titleId) : null;
+        if (title instanceof TextView) ((TextView) title).setTextColor(ink);
+        View message = dialog.findViewById(android.R.id.message);
+        if (message instanceof TextView) ((TextView) message).setTextColor(muted);
+        int danger = dark ? Color.rgb(255, 69, 58) : Color.rgb(215, 0, 21);
+        Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (positive != null) { positive.setTextColor(destructive ? danger : accentColor()); positive.setAllCaps(false); }
+        Button negative = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        if (negative != null) { negative.setTextColor(accentColor()); negative.setAllCaps(false); }
     }
     private int dp(int value) {
         return Math.round(getResources().getDisplayMetrics().density * value);
@@ -371,14 +405,14 @@ public class MainActivity extends Activity {
             tab.setOnClickListener(v->select(p));
             tab.setOnLongClickListener(v->{
                 if(configBusy){Toast.makeText(this,"请等待配置操作结束",Toast.LENGTH_SHORT).show();return true;}
-                new AlertDialog.Builder(this).setTitle("关闭设备 "+p.slot).setMessage("断开该设备并清除本次监控记录？其他设备继续连接。")
+                showThemed(dialogBuilder().setTitle("关闭设备 "+p.slot).setMessage("断开该设备并清除本次监控记录？其他设备继续连接。")
                     .setPositiveButton("关闭",(d,w)->{
                         if(permissionPanel==p)permissionPanel=null;
                         if(manualResumePanel==p)manualResumePanel=null;
                         finishReconnectAttempt(p,false,"设备已移除");p.clearReconnectHistory();
                         p.shutdown();content.removeView(p.web);panels.remove(p);
                         if(panels.isEmpty())createChannel(1);saveChannels();showHome();
-                    }).setNegativeButton("取消",null).show();return true;
+                    }).setNegativeButton("取消",null),true);return true;
             });
             tabs.addView(tab,new LinearLayout.LayoutParams(-2,-2));
         }
@@ -570,7 +604,7 @@ public class MainActivity extends Activity {
                 StringBuilder lines=new StringBuilder();for(int i=0;i<channels.length();i++){JSONObject c=channels.getJSONObject(i);int n=c.getJSONArray("motors").length();motors+=n;ReconnectHistory saved=importedHistory(c);lines.append("设备 ").append(c.getInt("slot")).append(" · ").append(c.getString("name")).append("：").append(n).append(" 台电机\n");if(saved==null)lines.append("  无重连目标，需手动连接一次\n");else lines.append("  重连目标：").append(saved.name()).append(" · ").append(saved.address()).append("\n");}
                 String message="将恢复 "+channels.length()+" 个设备、"+motors+" 台电机：\n\n"+lines+"\n将替换当前全部设备和电机列表，并清除本次报文记录。不会连接设备、发送控制指令或修改 ESP32 内部名称。建议先导出当前配置。";
                 configNotice("文件检查通过，请确认导入摘要",true);
-                new AlertDialog.Builder(this).setTitle("确认恢复配置").setMessage(message).setNegativeButton("取消",(d,w)->configNotice("已取消，当前配置未改变",false)).setOnCancelListener(d->configNotice("已取消，当前配置未改变",false)).setPositiveButton("替换并导入",(d,w)->commitImport(backup)).show();
+                showThemed(dialogBuilder().setTitle("确认恢复配置").setMessage(message).setNegativeButton("取消",(d,w)->configNotice("已取消，当前配置未改变",false)).setOnCancelListener(d->configNotice("已取消，当前配置未改变",false)).setPositiveButton("替换并导入",(d,w)->commitImport(backup)),true);
             }catch(Exception e){configNotice("配置检查失败，当前配置未改变："+e.getMessage(),false);}
         });
     }

@@ -234,6 +234,7 @@ def run(app, window, output):
             if isinstance(dialog, QMessageBox):
                 buttons = {button.text(): button for button in dialog.buttons()}
                 checks['deleteDialogLabels'] = sorted(buttons)
+                dialog.grab().save(str(output.with_name(output.stem+'-delete-dialog.png')))
                 if '删除' in buttons:
                     buttons['删除'].click()
                 else:
