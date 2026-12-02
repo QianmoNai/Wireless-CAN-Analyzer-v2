@@ -11,9 +11,12 @@ if(IDF_TARGET STREQUAL "esp32c5")
     list(APPEND board_requires esp_driver_rmt app_update)
 else()
     list(APPEND board_sources "board_status_led.c")
+    # Kconfig values are not yet known while ESP-IDF expands component
+    # requirements, so a CONFIG-dependent REQUIRES is silently dropped on a
+    # fresh build. Always require the panel drivers; unused code is not linked.
+    list(APPEND board_requires esp_lcd esp_driver_spi)
     if(CONFIG_CAN_LOCAL_PANEL)
         list(APPEND board_sources "board_ui.c" "board_ui_model.c" "board_ui_animation.c" "board_ui_render.c" "board_ui_font.c" "board_ui_data.c")
-        list(APPEND board_requires esp_lcd esp_driver_spi)
     endif()
 endif()
 idf_component_register(SRCS ${board_sources} INCLUDE_DIRS "." PRIV_REQUIRES esp_app_format REQUIRES ${board_requires})
