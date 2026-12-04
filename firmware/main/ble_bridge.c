@@ -764,7 +764,7 @@ void ble_bridge_publish(const bridge_packet_t *packet)
 {
     portENTER_CRITICAL(&home_lock);
     bridge_packet_t sample;bool have_sample=false;
-    if(packet->bytes[1]==1)home_observe(&home_status,packet,esp_timer_get_time()/1000);
+    if(packet->bytes[1]==1||packet->bytes[1]==2)home_observe(&home_status,packet,esp_timer_get_time()/1000);
     if(packet->bytes[1]==1&&home_status.sample_hz)have_sample=home_detail(&home_status,&sample,esp_timer_get_time()/1000);
     bool suppress=home_redundant(packet);
     portEXIT_CRITICAL(&home_lock);

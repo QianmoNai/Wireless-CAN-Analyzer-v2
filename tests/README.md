@@ -172,3 +172,14 @@ Android 实机报告还保留最多 128 个原生连接状态及相对 JS 观察
 主机 runner 新增 `test_device_info.c` 的 C5 CAN1/CAN2、S3、ESP32 矩阵，实际 owner 测试核对 type28 周期身份；Android 纯 Java 队列验证它属于管理事件。`node tests/test_device_info.cjs` 在手机和桌面尺寸验证身份、端口/接线、版本兼容提示、旧固件/异常字段、过期/断线和双频扫描。桌面 `test_device_info.py` 验证三种传输、四种订阅与 UART 下的控制通道投递。Qt `--smoke desktop/dist/v2-smoke.png` 用 C5/CAN2 模拟身份生成六张截图；不访问物理硬件。完整边界见 [v2 三端说明](../docs/V2_HOSTS.md)。
 
 2.0.4 双键回归：`test_key_debounce.c` 覆盖启动按住/抖动/阈值/回绕，`test_board_keys.c` 跑实际 GPIO 轮询与动作分派，`test_device_settings.c` 验证本地持久化和失败保留，`test_local_clear.py` 注入清配置/清绑定失败。`test_board_mini_status.c` 覆盖最终 GPIO2/7/6/5 灯映射、GPIO7 启动后输出、配对超时、配网/设置/清除反馈及静音；`test_usb_pairing_display.py` 使用假 USB 验证 Qt 临时码窗口生命周期，不访问任何硬件。
+
+## 电机协议定向回归（不连接硬件）
+
+```bash
+node tests/test_motor_catalog.js
+node tests/test_motor_receive.js
+cc -std=c11 -Wall -Wextra -Werror -Ifirmware/main -Itests/stubs tests/test_dm_protocol.c firmware/main/home_status.c -o /tmp/test_dm_protocol
+node tests/test_dm_protocol.js /tmp/test_dm_protocol
+```
+
+`test_dm_protocol.js` 用相同事件序列对比生产 JS 分类器和 C 首页接收逻辑，包含审查复现、读/写/保存、CTRL_MODE 值域、通道/地址/操作/RID隔离、重复回包、超时与有界缓存。`test_motor_receive.js` 在惰性 DOM/传输桩中执行真实列表、详情及原始帧分发函数，验证参数不刷新物理读数/在线时间/曲线；无需 Playwright。这些均为合成输入，不能代替浏览器端到端或真实电机验证。

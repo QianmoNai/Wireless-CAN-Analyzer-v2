@@ -8,15 +8,16 @@ static void rx(home_status_t*s,unsigned id,unsigned flags,unsigned dlc,unsigned 
 int main(void){home_status_t s={0};bridge_packet_t p;
  assert(!s.quiet);assert(!commit(&s,2,1,1));assert(row(&s,0,0,1,0x201,1));assert(row(&s,1,1,2,0,1));assert(row(&s,2,1,3,0,1));assert(commit(&s,3,1,1));assert(s.quiet&&ack.bytes[1]==10&&wire_u32(ack.bytes+16)==1);
  home_snapshot(&s,&p,0);assert(wire_u32(p.bytes+4)==0&&wire_u32(p.bytes+8)==0);
- rx(&s,0x201,1,8,1,0);rx(&s,0x201,2,8,1,0);rx(&s,0x201,0,6,1,0);rx(&s,0,0,7,2,0);home_snapshot(&s,&p,0);assert(wire_u32(p.bytes+8)==0);
- rx(&s,0x201,0,7,0,100);rx(&s,0,0,8,0x12,200);home_snapshot(&s,&p,1000);assert(wire_u32(p.bytes+4)==3&&wire_u32(p.bytes+8)==3);
+ rx(&s,0x201,1,8,1,0);rx(&s,0x201,2,8,1,0);rx(&s,0x201,0,6,1,0);rx(&s,0x201,0,7,1,0);rx(&s,0,0,7,2,0);home_snapshot(&s,&p,0);assert(wire_u32(p.bytes+8)==0);
+ rx(&s,0x201,0,8,0,100);rx(&s,0,0,8,0x12,200);home_snapshot(&s,&p,1000);assert(wire_u32(p.bytes+4)==3&&wire_u32(p.bytes+8)==3);
  home_snapshot(&s,&p,2100);assert(wire_u32(p.bytes+4)==2);home_snapshot(&s,&p,2200);assert(wire_u32(p.bytes+4)==0&&wire_u32(p.bytes+8)==3);
  assert(commit(&s,3,0,1)&&!s.quiet);assert(commit(&s,3,1,1));home_snapshot(&s,&p,1500);assert(wire_u32(p.bytes+4)==3);
  // Staging does not modify the active table. A new revision cannot inherit partial old entries.
  assert(row(&s,0,1,3,0,2));assert(!commit(&s,3,1,2));assert(s.revision==1);assert(commit(&s,1,1,2));home_snapshot(&s,&p,2200);assert(wire_u32(p.bytes+8)==0);
  rx(&s,0,0,8,3,2300);home_snapshot(&s,&p,2300);assert(wire_u32(p.bytes+4)==1);
  assert(!row(&s,32,0,1,0,3));assert(!row(&s,0,3,1,0,3));assert(!row(&s,0,1,0,0,3));assert(!row(&s,0,0,9,0,3));assert(!row(&s,0,1,1,0x800,3));
- assert(commit(&s,0,1,3));home_snapshot(&s,&p,2400);assert(!wire_u32(p.bytes+4)&&p.bytes[3]==0);
+ s.dm_parameters.entries[0]=(dm_parameter_request_t){.slave=3,.port=1,.op=0x33,.rid=10,.at=2300,.used=true};
+ assert(commit(&s,0,1,3));assert(!s.dm_parameters.entries[0].used);home_snapshot(&s,&p,2400);assert(!wire_u32(p.bytes+4)&&p.bytes[3]==0);
  for(unsigned i=0;i<32;i++)assert(row(&s,i,1,i+1,i+1,4));assert(commit(&s,32,1,4));rx(&s,32,0,8,0,2500);home_snapshot(&s,&p,2500);assert(wire_u32(p.bytes+4)==0x80000000u);
  // Detail selection, coalescing, no duplicate samples, stale revision and silent mode.
  assert(row(&s,0,0,1,0x201,5));assert(row(&s,1,1,2,0,5));

@@ -22,16 +22,16 @@ int main(void){
  row(&s,0,0,1,0x201,1);row(&s,1,1,2,0x100,1);row(&s,2,2,0x123,0x11,1);row(&s,3,0,3,0x203,1);commit(&s,4,1,1);
  assert(home_temperature_snapshot(&s,&p,0,0)&&p.bytes[1]==16&&p.bytes[2]==0&&p.bytes[3]==4&&fresh(&p)==0&&wire_u32(p.bytes+16)==1);
  // DJI byte6 and DM byte7 differ from DM MOS byte6; zero and 255 are valid.
- rx=feedback(0x201,7,0,0,77);home_observe(&s,&rx,100);
+ rx=feedback(0x201,8,0,0,77);home_observe(&s,&rx,100);
  rx=feedback(0x100,8,0x12,61,255);home_observe(&s,&rx,200);
  rx=feedback(0x11,8,1,30,40);home_observe(&s,&rx,200);
  assert(home_temperature_snapshot(&s,&p,0,200)&&fresh(&p)==3&&p.bytes[6]==0&&p.bytes[7]==255&&p.bytes[8]==0&&p.bytes[9]==0);
- // Invalid flags/short frames, DM low-nibble mismatch and mode register replies
+ // Invalid flags/short frames, DM low-nibble mismatch and parameter replies
  // must not refresh either the online timestamp or cached motor temperature.
  rx=feedback(0x201,8,0,99,98);rx.bytes[2]=1;home_observe(&s,&rx,300);rx.bytes[2]=2;home_observe(&s,&rx,300);
  rx.bytes[2]=0;rx.bytes[3]=6;home_observe(&s,&rx,300);
  rx=feedback(0x100,8,3,99,98);home_observe(&s,&rx,300);rx.bytes[8]=2;rx.bytes[3]=7;home_observe(&s,&rx,300);
- rx=feedback(0x100,8,2,99,98);rx.bytes[10]=0x33;rx.bytes[11]=0x0a;home_observe(&s,&rx,300);
+ rx=feedback(0x100,8,2,99,98);rx.bytes[10]=0x33;rx.bytes[11]=0x15;home_observe(&s,&rx,300);
  assert(home_temperature_snapshot(&s,&p,0,2099)&&fresh(&p)==3&&p.bytes[6]==0&&p.bytes[7]==255);
  assert(home_temperature_snapshot(&s,&p,0,2100)&&fresh(&p)==2&&p.bytes[6]==0);
  assert(home_temperature_snapshot(&s,&p,0,2200)&&fresh(&p)==0&&p.bytes[7]==0);

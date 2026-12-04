@@ -121,11 +121,11 @@ function processPacket(hex,age=0,txChannel,batchNow){
  const a=rxPacketScratch,kind=a[1];
  if((kind===19||kind===20||kind===21)&&window.uartPacket&&uartPacket(a))return;
  if((kind===5||kind===7||kind===22||kind===25||kind===28)&&window.devicePacket)devicePacket(a);
+ if((kind===1||kind===2)&&window.watchedPacket)watchedPacket(a,age);
  if(kind===1&&typeof portDetail==='function'&&portDetail()){
   if(connected&&detailReady)appendDetailSample(detailMotor,a,age,true);
   return;
  }
- if(kind===1&&window.watchedPacket)watchedPacket(a,age);
  if(kind===4){const now=batchNow||Date.now();gotStatus=true;lastStatus=now-(age>0?age:0);cleanFailureCount=u32(a,12);renderFailureCount();firmwareDrops=u32(a,16);sampleDropCount(dropWindows.device,firmwareDrops,age);setFrameText(busStatusEl||(busStatusEl=$('busStatus')),BUS_STATUS_LABELS[a[2]]||'未知状态');renderDropCounts();return}
  if(kind===0x22){receiveChannelLoad(a,age);return}
  if(kind===14){receiveDeviceRates(a,age);return}

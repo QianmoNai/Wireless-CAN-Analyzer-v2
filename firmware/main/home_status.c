@@ -19,15 +19,20 @@ bool home_command(home_status_t *s,const bridge_packet_t *p,bridge_packet_t *ack
   if(a->id==old->id&&a->feedback==old->feedback&&a->family==old->family){a->seen=old->seen;a->last=old->last;a->temperature=old->temperature;break;}
  }
  memcpy(s->motors,s->staged,sizeof(s->motors));s->count=b[3];s->revision=revision;s->mode=b[2];s->quiet=b[2]!=0;s->target=wire_u32(b+4);s->dirty=false;s->next_sample=0;s->sample_hz=wire_u32(b+8);s->received=s->sampled=0;s->rate_seen=false;s->sample_time=s->sample_due=0;s->stats_start=-1;memset(s->imu_due,0,sizeof(s->imu_due));
+ memset(&s->dm_parameters,0,sizeof(s->dm_parameters));
  *ack=(bridge_packet_t){.bytes={1,10,b[2],b[3]}};wire_put_u32(ack->bytes+8,s->mode==2?(s->sample_hz?s->sample_hz:20):0);wire_put_u32(ack->bytes+16,revision);return true;
 }
 void home_observe(home_status_t *s,const bridge_packet_t *p,int64_t now) {
- if(p->bytes[1]!=1||(p->bytes[2]&3)||p->bytes[3]<7||p->bytes[3]>8)return;
+ if((p->bytes[1]!=1&&p->bytes[1]!=2)||(p->bytes[2]&3)||p->bytes[3]>8)return;
  uint32_t id=wire_u32(p->bytes+4);
+ unsigned port=1+((p->bytes[2]>>5)&1);
+ dm_observe_parameter(&s->dm_parameters,port,id,p->bytes+8,p->bytes[3],now);
+ if(p->bytes[1]!=1||p->bytes[3]!=8)return;
  for(unsigned i=0;i<s->count;i++){
   home_motor_t *m=&s->motors[i];
-  bool mode_reply=m->family==1&&((p->bytes[8]|p->bytes[9]<<8)==m->id)&&(p->bytes[10]==0x33||p->bytes[10]==0x55)&&p->bytes[11]==0x0a;
-  if(m->feedback==id&&!mode_reply&&(!m->family||(m->family==2?(p->bytes[3]==8&&p->bytes[8]>=1&&p->bytes[8]<=4):(p->bytes[3]==8&&(p->bytes[8]&15)==(m->id&15))))){m->seen=true;m->last=now;if(m->family!=2)m->temperature=p->bytes[m->family==1?15:14];if(s->mode==2&&i==s->target){s->received++;
+  bool feedback=m->family==1?dm_classify(&s->dm_parameters,port,m->id,m->feedback,id,p->bytes+8,p->bytes[3],now)==DM_STATUS:
+   m->feedback==id&&(!m->family||(p->bytes[8]>=1&&p->bytes[8]<=4));
+  if(feedback){m->seen=true;m->last=now;if(m->family!=2)m->temperature=p->bytes[m->family==1?15:14];if(s->mode==2&&i==s->target){s->received++;
    if(s->sample_hz){
     uint32_t stamp=wire_u32(p->bytes+16);
     if(s->rate_seen)s->sample_time+=(uint32_t)(stamp-s->rate_stamp)*UINT64_C(1000);else s->rate_seen=true;

@@ -1,5 +1,5 @@
 package dev.qianmo.canview;
-/** Transport allowlist for the monitor-only app. */
+/** Transport allowlist for monitoring, feedback queries and manual raw CAN/FD sends. */
 final class MonitorCommands {
     static String manualRejection(byte[] data) {
         if(data==null||data.length!=20||data[0]!=1)return "CAN_COMMAND_INVALID";

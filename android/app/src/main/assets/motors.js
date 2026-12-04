@@ -27,8 +27,51 @@ function number(value,name,min,max,integer=false){if(value===null||value===undef
 function hexId(text,max=0x7ff){if(!/^(?:0x)?[0-9a-fA-F]{1,3}$/.test(String(text).trim()))throw Error('CAN ID 应为十六进制数');return number(parseInt(String(text).replace(/^0x/i,''),16),'CAN ID',1,max,true)}
 function dmId(id,mode){if(!modes[mode])throw Error('未知达妙模式');number(id,'电机 CAN ID',1,0x7fe,true);const target=id+modes[mode].offset;if(target>0x7fe)throw Error('电机 ID 加模式偏移必须小于 0x7FF（保留参数地址）');return target}
 function limits(l){return{p:number(l.p,'P_MAX',0.000001,1e6),v:number(l.v,'V_MAX',0.000001,1e6),t:number(l.t,'T_MAX',0.000001,1e6)}}
-function djiFeedback(profile,motorId,id,data,feedbackId){const p=profiles[profile];if(!p||p.family!=='dji'||id!==(feedbackId===undefined?p.feedbackBase+motorId:feedbackId)||data.length<7)return null;const signed=(a,b)=>{const n=(a<<8)|b;return n>=32768?n-65536:n};if(p.rawAngle){const angle=(data[0]<<8)|data[1],effort=signed(data[2],data[3]);return{values:{position:angle,speed:null,effort,temperature:null},angle:angle+' raw',speed:'—',effort:effort+' raw',temperature:'—',state:'收到反馈'}}return{values:{position:((data[0]<<8)|data[1])*360/8192,speed:signed(data[2],data[3]),effort:signed(data[4],data[5]),temperature:profile==='c610'?null:data[6]},angle:(((data[0]<<8)|data[1])*360/8192).toFixed(1)+'°',speed:signed(data[2],data[3])+' rpm',effort:signed(data[4],data[5])+' raw',temperature:profile==='c610'?'—':data[6]+' °C',state:'收到反馈'}}
-function dmFeedback(motorId,masterId,id,data,l){if(id!==masterId||data.length<8)return null;if((data[0]|data[1]<<8)===motorId&&[0x33,0x55].includes(data[2])&&data[3]===0x0a)return{mode:(data[4]|data[5]<<8|data[6]<<16|data[7]<<24)>>>0};if((data[0]&15)!==(motorId&15))return null;const range=limits(l),map=(x,max,bits)=>x*2*max/((2**bits)-1)-max;const states={0:'失能',1:'使能',8:'过压',9:'欠压',10:'过流',11:'MOS 过温',12:'线圈过温',13:'通信丢失',14:'过载'};return{values:{position:map(data[1]<<8|data[2],range.p,16),speed:map(data[3]<<4|data[4]>>4,range.v,12),effort:map((data[4]&15)<<8|data[5],range.t,12),mosTemperature:data[6],temperature:data[7]},angle:map(data[1]<<8|data[2],range.p,16).toFixed(3)+' rad',speed:map(data[3]<<4|data[4]>>4,range.v,12).toFixed(3)+' rad/s',effort:map((data[4]&15)<<8|data[5],range.t,12).toFixed(3)+' N·m',temperature:data[6]+' / '+data[7]+' °C',state:states[data[0]>>4]||'未知状态'}}
+function djiFeedback(profile,motorId,id,data,feedbackId){
+ const p=profiles[profile];
+ if(!p||p.family!=='dji'||id!==(feedbackId===undefined?p.feedbackBase+motorId:feedbackId)||data.length!==8)return null;
+ const signed=(a,b)=>{const n=(a<<8)|b;return n>=32768?n-65536:n};
+ const rawPosition=(data[0]<<8)|data[1];
+ if(p.rawAngle){const effort=signed(data[2],data[3]);return{values:{position:rawPosition,speed:null,effort,temperature:null},rawPosition,angle:rawPosition+' raw',speed:'—',effort:effort+' raw',temperature:'—',state:'收到反馈'}}
+ const valid=rawPosition<=8191;
+ return{values:{position:valid?rawPosition*360/8192:null,speed:signed(data[2],data[3]),effort:signed(data[4],data[5]),temperature:profile==='c610'?null:data[6]},rawPosition,anomaly:valid?null:'angle_out_of_range',angle:valid?(rawPosition*360/8192).toFixed(1)+'°':rawPosition+' raw（角度越界）',speed:signed(data[2],data[3])+' rpm',effort:signed(data[4],data[5])+' raw',temperature:profile==='c610'?'—':data[6]+' °C',state:valid?'收到反馈':'反馈异常：角度 raw 超出 0–8191'};
+}
+// Keep these rules aligned with firmware/main/dm_protocol.h. The bounded
+// observation window is an application policy, not a motor response guarantee.
+const DM_PARAM_WINDOW_MS=1000,DM_PARAM_CAPACITY=16;
+function dmParameterHeader(data){return data.length>=4&&([0x33,0x55].includes(data[2])||(data[2]===0xaa&&data[3]<=1))}
+function dmParameterTracker(){return{entries:[]}}
+function observeDmParameter(tracker,port,id,data,now){
+ if(id!==0x7ff||!dmParameterHeader(data)||!((data[2]===0x33&&(data.length===4||data.length===8))||(data[2]!==0x33&&data.length===8)))return;
+ const slave=data[0]|data[1]<<8;if(slave<1||slave>0x7fe)return;
+ const op=data[2],rid=data[3];
+ tracker.entries=tracker.entries.filter(e=>now>=e.at&&now-e.at<=DM_PARAM_WINDOW_MS&&!(e.port===port&&e.slave===slave&&e.op===op&&e.rid===rid));
+ tracker.entries.push({port,slave,op,rid,at:now});
+ if(tracker.entries.length>DM_PARAM_CAPACITY)tracker.entries.shift();
+}
+function dmClassify(motorId,masterId,id,data,context={}){
+ if(id!==masterId||data.length!==8)return 'ignore';
+ if((data[0]|data[1]<<8)===motorId&&dmParameterHeader(data)){
+  const {tracker,port=1,now=0}=context;
+  const correlated=!!tracker&&tracker.entries.some(e=>e.port===port&&e.slave===motorId&&e.op===data[2]&&e.rid===data[3]&&now>=e.at&&now-e.at<=DM_PARAM_WINDOW_MS);
+  const mode=data[3]===0x0a&&(data[2]===0x33||data[2]===0x55);
+  const value=(data[4]|data[5]<<8|data[6]<<16|data[7]<<24)>>>0;
+  if(correlated)return mode&&(value<1||value>4)?'invalid_parameter':'parameter';
+  // Invalid CTRL_MODE without a request is a possible ordinary status frame.
+  // Other parameter-shaped frames remain ambiguous; never invent telemetry.
+  if(!mode||(value>=1&&value<=4))return 'ambiguous';
+ }
+ return (data[0]&15)===(motorId&15)?'status':'ignore';
+}
+function dmFeedback(motorId,masterId,id,data,l,context){
+ const kind=dmClassify(motorId,masterId,id,data,context);
+ if(kind==='ignore')return null;
+ if(kind!=='status'){
+  const result={kind,op:data[2],rid:data[3]};
+  if(kind==='parameter'&&data[3]===0x0a&&(data[2]===0x33||data[2]===0x55))result.mode=data[4];
+  return result;
+ }
+ const range=limits(l),map=(x,max,bits)=>x*2*max/((2**bits)-1)-max;const states={0:'失能',1:'使能',8:'过压',9:'欠压',10:'过流',11:'MOS 过温',12:'线圈过温',13:'通信丢失',14:'过载'};return{values:{position:map(data[1]<<8|data[2],range.p,16),speed:map(data[3]<<4|data[4]>>4,range.v,12),effort:map((data[4]&15)<<8|data[5],range.t,12),mosTemperature:data[6],temperature:data[7]},angle:map(data[1]<<8|data[2],range.p,16).toFixed(3)+' rad',speed:map(data[3]<<4|data[4]>>4,range.v,12).toFixed(3)+' rad/s',effort:map((data[4]&15)<<8|data[5],range.t,12).toFixed(3)+' N·m',temperature:data[6]+' / '+data[7]+' °C',state:states[data[0]>>4]||'未知状态'}}
 // DM-IMU-L1 V1.2 data-frame table. Quaternion W includes bit 2 of byte 2.
 function imuFeedback(feedbackId,id,data){
  if(id!==feedbackId||data.length!==8||!data.every(v=>Number.isInteger(v)&&v>=0&&v<=255)||data[0]<1||data[0]>4)return null;
@@ -46,5 +89,5 @@ function imuSeries(){return [
  ['角速度 X','gyroX','rad/s'],['角速度 Y','gyroY','rad/s'],['角速度 Z','gyroZ','rad/s'],
  ['四元数 W','qw',''],['四元数 X','qx',''],['四元数 Y','qy',''],['四元数 Z','qz',''],['温度','temperature','°C']
  ].map(([label,key,unit])=>({label,key,unit,imu:true}))}
-const api={imuFeedback,imuSeries,profiles,modes,number,hexId,djiFeedback,dmFeedback,dmId};root.Motors=api;if(typeof module!=='undefined')module.exports=api;
+const api={dmClassify,dmParameterTracker,observeDmParameter,imuFeedback,imuSeries,profiles,modes,number,hexId,djiFeedback,dmFeedback,dmId};root.Motors=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window==='undefined'?globalThis:window);

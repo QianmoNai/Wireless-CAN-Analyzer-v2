@@ -112,15 +112,17 @@ function closeMotorDetail(notify=true,target='motor'){closeDetailChartFullscreen
 function detailHome(){closeMotorDetail(false);if(window.CanAndroid&&typeof CanAndroid.home==='function')CanAndroid.home();else showTab('motor')}
 function detailRetarget(m){if(m!==detailMotor)return;closeDetailChartFullscreen();detailReady=false;clearDetail();resetDetailStream();if(window.CanAndroid&&typeof CanAndroid.showDetail==='function')CanAndroid.showDetail(JSON.stringify(m.config))}
 window.motorDetailSupport=d=>{detailSupported=!!d.supported;detailMaxHz=d.maxHz||0;detailChannel=d.channel||'';if(detailMotor)$('detailSource').textContent=detailChannel;refreshDetail()};
-window.motorDetailMode=d=>{if(detailMotor){const local=portDetail()&&d.mode===0;if(d.mode!==2&&!local)closeDetailChartFullscreen();portSampleDue.clear();detailReady=local||d.mode===2&&!portDetail();detailAppliedHz=local?detailRateFor(detailMotor):d.hz||20;resetDetailRates();$('detailSampleResult').textContent=detailReady?'已应用上报上限 '+detailAppliedHz+' Hz':'';clearDetail();resetDetailStream();detailMotor.feedback=null;detailMotor.time=0;refreshDetail()}};
+window.motorDetailMode=d=>{dmParameters.entries=[];if(detailMotor){const local=portDetail()&&d.mode===0;if(d.mode!==2&&!local)closeDetailChartFullscreen();portSampleDue.clear();detailReady=local||d.mode===2&&!portDetail();detailAppliedHz=local?detailRateFor(detailMotor):d.hz||20;resetDetailRates();$('detailSampleResult').textContent=detailReady?'已应用上报上限 '+detailAppliedHz+' Hz':'';clearDetail();resetDetailStream();detailMotor.feedback=null;detailMotor.time=0;refreshDetail()}};
 function appendDetailSample(m,a,age,fromPort=false){
  if(!a||(a[2]&3)||a[3]>8||1+((a[2]>>5)&1)!==m.config.canPort)return;
  if(fromPort){
   if(a[1]!==1||u32(a,4)!==m.config.feedbackId)return;
  }else if(a[1]!==11||portDetail())return;
  const c=m.config,p=Motors.profiles[c.profile],data=Array.from(a.slice(8,8+a[3]));let f;
- try{f=p.family==='imu'?Motors.imuFeedback(c.feedbackId,c.feedbackId,data):p.family==='dji'?Motors.djiFeedback(c.profile,c.id,c.feedbackId,data,c.feedbackId):Motors.dmFeedback(c.id,c.feedbackId,c.feedbackId,data,c.limits)}catch(e){return}
- if(!f||!f.values)return;
+ try{f=p.family==='imu'?Motors.imuFeedback(c.feedbackId,c.feedbackId,data):p.family==='dji'?Motors.djiFeedback(c.profile,c.id,c.feedbackId,data,c.feedbackId):Motors.dmFeedback(c.id,c.feedbackId,c.feedbackId,data,c.limits,dmPacketContext(a,age))}catch(e){return}
+ if(!f)return;
+ if(!f.values){if(f.mode!==undefined)m.mode=f.mode;m.protocolNotice=motorParameterNotice(f);requestDetailPaint();return}
+ m.protocolNotice='';
  const stamp=u32(a,16);
  if(fromPort){
   const group=p.family==='imu'?a[8]:0;
@@ -158,7 +160,7 @@ function refreshDetail(){
  setFrameText($('detailRateNote'),portDetail()?'本机按 CAN'+detailMotor.config.canPort+' 筛选 · 采样上限 '+detailAppliedHz+' Hz':!detailMaxHz?'当前固件固定 20 Hz，更新 ESP32 后支持可调频率。':!detailReady?'等待订阅确认…':'上报上限 '+detailAppliedHz+' Hz · '+(detailSampleCountHz===null?'等待设备统计':'设备采样 '+detailSampleCountHz.toFixed(1)+' Hz')+' · 逐帧记录，按主机刷新绘图');
  const m=detailMotor,fresh=connected&&m.time&&Date.now()-m.time<2000;
  setFrameText($('detailState'),!connected?'设备未连接':!m.time?'等待设备反馈':fresh?'反馈在线 · '+m.feedback.state:'反馈超时 · 保留最后一次读数');const stateClass='detail-status'+(fresh?' fresh':m.time&&connected?' stale':'');if($('detailState').className!==stateClass)$('detailState').className=stateClass;
- setFrameText($('detailNotice'),!connected?'返回首页连接该设备后查看反馈。':detailSupported===false?'请更新该设备的 ESP32 固件以启用单电机订阅。':!detailReady?'正在订阅设备…':Motors.profiles[m.config.profile].family==='imu'?'仅接收主动上报；各类数据独立更新，超过 2 秒未更新显示 —。上报上限按四类数据分配；CAN 数据流显示采样后的帧。':Motors.profiles[m.config.profile].rawAngle?'GM3510 仅上报角度与转矩原始值，无速度和温度字段。':detailMotor.config.profile==='c610'?'C610 不提供温度反馈。':Motors.profiles[m.config.profile].family==='dm'?'温度曲线：绿色为电机，蓝色为 MOS。':'角度为转子单圈角度；电流显示协议原始值 raw。');
+ setFrameText($('detailNotice'),!connected?'返回首页连接该设备后查看反馈。':detailSupported===false?'请更新该设备的 ESP32 固件以启用单电机订阅。':!detailReady?'正在订阅设备…':m.protocolNotice?m.protocolNotice:Motors.profiles[m.config.profile].family==='imu'?'仅接收主动上报；各类数据独立更新，超过 2 秒未更新显示 —。上报上限按四类数据分配；CAN 数据流显示采样后的帧。':Motors.profiles[m.config.profile].rawAngle?'GM3510 仅上报角度与转矩原始值，无速度和温度字段。':detailMotor.config.profile==='c610'?'C610 不提供温度反馈。':Motors.profiles[m.config.profile].family==='dm'?'温度曲线：绿色为电机，蓝色为 MOS。':'角度为转子单圈角度；电流显示协议原始值 raw。');
  const dm=Motors.profiles[m.config.profile].family==='dm';if(dm){$('detailQuery').checked=m.queryPending?!!m.queryTarget:!!m.polling;$('detailQuery').disabled=m.config.canPort===2||!connected||watchBusy()||!window.devicePollingSupported||!!m.queryPending;$('detailHz').disabled=watchBusy()||!!m.queryPending;if(document.activeElement!==$('detailHz'))$('detailHz').value=m.config.pollHz;setFrameText($('detailQueryNote'),m.config.canPort===2?'当前固件的持续查询只支持 CAN1':m.queryMessage||'查询默认关闭；开启后 ESP32 按设定频率问询此电机。修改频率会停止查询。');}
  for(const s of detailSeries)setFrameText(s.number||(s.number=s.card.querySelector('.detail-number')),detailSeriesValue(s));
  refreshDetailChart();

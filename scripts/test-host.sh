@@ -126,6 +126,9 @@ python3 tests/test_transport_drop_ownership.py
 python3 tests/test_wifi_tls_check.py
 node tests/test_imu.js
 node tests/test_motor_catalog.js
+node tests/test_motor_receive.js
+cc -std=c11 -Wall -Wextra -Werror -Ifirmware/main -Itests/stubs tests/test_dm_protocol.c firmware/main/home_status.c -o "$test_build_dir/test_dm_protocol"
+node tests/test_dm_protocol.js "$test_build_dir/test_dm_protocol"
 node tests/test_history.js
 node tests/test_can_monitor.cjs
 node tests/test_motor_curve.cjs

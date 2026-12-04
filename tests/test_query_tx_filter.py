@@ -155,6 +155,18 @@ int main(void){
 #else
     assert(sizeof(notify_item_t)==sizeof(bridge_packet_t)+sizeof(uint32_t));
 #endif
+    // Successful parameter TX must reach the classifier even when quiet-mode
+    // publication is suppressed; failed TX must not establish a transaction.
+    reset(2);home_status.count=1;home_status.motors[0]=(home_motor_t){.family=1,.id=1,.feedback=17};
+    bridge_packet_t request={.bytes={1,3,0,4}},reply={.bytes={1,1,0,8}};
+    wire_put_u32(request.bytes+4,0x7ff);request.bytes[8]=1;request.bytes[10]=0x33;request.bytes[11]=10;
+    wire_put_u32(reply.bytes+4,17);reply.bytes[8]=1;reply.bytes[10]=0x33;reply.bytes[11]=10;reply.bytes[14]=40;reply.bytes[15]=41;
+    ble_bridge_publish(&request);ble_bridge_publish(&reply);
+    assert(home_status.received==1&&home_status.motors[0].temperature==41);
+    request.bytes[1]=2;ble_bridge_publish(&request);reply.bytes[14]=72;reply.bytes[15]=65;ble_bridge_publish(&reply);
+    assert(home_status.received==1&&home_status.motors[0].temperature==41);
+    reply.bytes[11]=21;ble_bridge_publish(&reply);
+    assert(home_status.received==1&&home_status.motors[0].temperature==41);
     puts("PASS: real BLE publisher/filter, tokenless query TX raw routing, mode0-only telemetry, preserved token-bearing control/management ACK routing and raw saturation isolation.");
 }
 '''

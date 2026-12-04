@@ -28,7 +28,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [PROTOCOL.md](PROTOCOL.md) | 数据包、订阅与设置字段 |
-| [MOTOR_PROTOCOLS.md](MOTOR_PROTOCOLS.md) | 电机控制面板与协议扩展 |
+| [MOTOR_PROTOCOLS.md](MOTOR_PROTOCOLS.md) | 电机反馈监控、查询与发送边界 |
 | [MOTOR_CATALOG.md](MOTOR_CATALOG.md) | 电机型号目录 |
 | [DM_IMU_L1.md](DM_IMU_L1.md) | 达妙 DM-IMU-L1 CAN 监控 |
 

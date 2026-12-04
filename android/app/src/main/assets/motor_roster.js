@@ -68,7 +68,7 @@ function populateWatchProfiles(selected){
 function watchBrandChanged(){populateWatchProfiles();watchEditorProfileChanged()}
 function watchEditorProfileChanged(){
  const p=Motors.profiles[$('watchProfile').value],dm=p.family==='dm',imu=p.family==='imu';
- $('watchProfileHint').textContent=imu?'接收 DM-IMU-L1 的主动 CAN 上报，显示姿态、加速度、角速度和四元数。请先用达妙上位机设置 CAN 主动模式，并填写模块实际 CAN_ID / MST_ID。':dm?(p.limits?'经典 CAN 反馈。已填入 '+p.name+' 的 SDK 预设量程，请核对实际 P_MAX / V_MAX / T_MAX；不同固件或参数设置可能不同。持续查询在详情页开启。':'适用于达妙经典 CAN 反馈协议。请按电机实际配置填写下方三项量程，避免参数解码不正确。'):p.rawAngle?'GM3510 旧款协议：仅显示机械角度与输出转矩 raw；不提供速度、温度。反馈 ID 为 0x204 + 编号，编号范围 1–3。':'按电机本体型号选择，电调名称用于区分配套设备。接收匹配的反馈帧即可更新状态，无需开启达妙持续查询。';
+ $('watchProfileHint').textContent=imu?'接收 DM-IMU-L1 的主动 CAN 上报，显示姿态、加速度、角速度和四元数。请先用达妙上位机设置 CAN 主动模式，并填写模块实际 CAN_ID / MST_ID。':dm?(p.limits?'经典 CAN 反馈。已填入 '+p.name+' 的 motor-sdk 预设量程（来源见型号目录），请核对实际 P_MAX / V_MAX / T_MAX；DM4340 48V、DM6006、DM8006 在两个官方 SDK 中存在量程冲突，须人工核验。持续查询在详情页开启。':'适用于达妙经典 CAN 反馈协议。请按电机实际配置填写下方三项量程，避免参数解码不正确。'):p.rawAngle?'GM3510 旧款协议：仅显示机械角度与输出转矩 raw；不提供速度、温度。反馈 ID 为 0x204 + 编号，编号范围 1–3。':'按电机本体型号选择，电调名称用于区分配套设备。接收匹配的反馈帧即可更新状态，无需开启达妙持续查询。';
  $('watchDmFields').hidden=!dm;$('watchIdLabel').textContent=imu?'IMU CAN_ID · HEX':dm?'电机 ID · HEX':'电机编号 · 十进制';
  $('watchId').value='1';$('watchId').inputMode=p.family==='dji'?'numeric':'text';$('watchFeedback').value=dm||imu?'000':(p.feedbackBase+1).toString(16);watchFeedbackAuto=true;
  for(const k of ['p','v','t'])$('watch'+k.toUpperCase()).value=p.limits?p.limits[k]:'';
@@ -111,18 +111,26 @@ function refreshWatchedMotors(){
  watchedDirty=false;
  if(window.requestDetailPaint)requestDetailPaint();
 }
+const dmParameters=Motors.dmParameterTracker();
+function dmPacketContext(a,age=0){return{tracker:dmParameters,port:1+((a[2]>>5)&1),now:Date.now()-Math.max(0,Number(age)||0)}}
+function motorParameterNotice(f){return f.kind==='ambiguous'?'疑似参数应答：未关联请求，未更新物理反馈':f.kind==='invalid_parameter'?'参数应答异常：CTRL_MODE 不在 1–4，未更新物理反馈':'收到参数应答，未更新物理反馈'}
 function watchedPacket(a,age=0){
+ if(connected&&(a[1]===1||a[1]===2)&&!(a[2]&3)&&a[3]<=8&&u32(a,4)===0x7ff){
+  const ctx=dmPacketContext(a,age);
+  Motors.observeDmParameter(dmParameters,ctx.port,u32(a,4),Array.from(a.slice(8,8+a[3])),ctx.now);
+ }
  if(!watchedMotors.length||document.body.classList.contains('motor-detail')||!connected||a[1]!==1||(a[2]&3)||a[3]>8)return;
  const id=u32(a,4),len=a[3],data=new Array(len);
  for(let i=0;i<len;i++)data[i]=a[8+i];
  const port=1+((a[2]>>5)&1);
  for(const m of watchedMotors){try{const c=m.config;if(c.canPort!==port)continue;const p=Motors.profiles[c.profile];
-  const f=p.family==='imu'?Motors.imuFeedback(c.feedbackId,id,data):p.family==='dji'?Motors.djiFeedback(c.profile,c.id,id,data,c.feedbackId):Motors.dmFeedback(c.id,c.master,id,data,c.limits);
-  if(!f)continue;if(f.mode!==undefined){m.mode=f.mode;watchedDirty=true;continue}
+  const f=p.family==='imu'?Motors.imuFeedback(c.feedbackId,id,data):p.family==='dji'?Motors.djiFeedback(c.profile,c.id,id,data,c.feedbackId):Motors.dmFeedback(c.id,c.master,id,data,c.limits,dmPacketContext(a,age));
+  if(!f)continue;if(!f.values){if(f.mode!==undefined)m.mode=f.mode;m.protocolNotice=motorParameterNotice(f);watchedDirty=true;continue}
+  m.protocolNotice='';
   m.feedback=f;m.time=Date.now()-Math.max(0,age);watchedDirty=true;
  }catch(e){/* An invalid packet must not interrupt other motors or raw CAN monitoring. */}}
 }
-function resetWatchedFeedback(){homeQuiet=false;summaryAt=0;for(const m of watchedMotors){m.feedback=null;m.time=0;m.homeTemperature=null;m.temperatureAt=0;m.mode=null;m.polling=false;m.queryPending=false;m.queryTarget=false;m.queryMessage="查询已关闭"}refreshWatchedMotors()}
+function resetWatchedFeedback(){dmParameters.entries=[];homeQuiet=false;summaryAt=0;for(const m of watchedMotors){m.protocolNotice='';m.feedback=null;m.time=0;m.homeTemperature=null;m.temperatureAt=0;m.mode=null;m.polling=false;m.queryPending=false;m.queryTarget=false;m.queryMessage="查询已关闭"}refreshWatchedMotors()}
 populateWatchProfiles('c620');
 (function(){try{const saved=ConfigIO.readField('watchedMotors');if(Array.isArray(saved))for(const raw of saved.slice(0,32)){try{const c=validateWatch(raw);if(!watchedMotors.some(m=>watchConflict(c,m.config)))watchedMotors.push({config:c,feedback:null,time:0,mode:null})}catch(e){}}}catch(e){}renderWatchedMotors()})();
 // Batch DOM work independently of bus packet rate; stale status updates even without packets.
@@ -140,7 +148,7 @@ function dashboardSnapshot(){const now=Date.now(),portFeedback=usesPortFeedback(
  const {config,...metadata}=m.dashboardMetadata;
  return {...metadata,canPort:m.config.canPort,portFeedback,connectionStatus:homeQuiet?(summaryAt?m.summaryState||'waiting':'waiting'):(m.time?(now-m.time<2000?'online':'offline'):'waiting'),statusAge:homeQuiet?(summaryAt?now-summaryAt:3000):0,temperature:temperatureSupported&&Number.isFinite(temperature)?temperature:null,temperatureAge:temperatureAt?now-temperatureAt:3000};
  })}
-window.motorTelemetryMode=function(data){homeQuiet=!!data.quiet&&!usesPortFeedback();summaryAt=0;for(const m of watchedMotors){m.summaryState='waiting';m.homeTemperature=null;m.temperatureAt=0;if(!homeQuiet){m.feedback=null;m.time=0;m.mode=null}}refreshWatchedMotors();publishDashboard()};
+window.motorTelemetryMode=function(data){dmParameters.entries=[];homeQuiet=!!data.quiet&&!usesPortFeedback();summaryAt=0;for(const m of watchedMotors){m.summaryState='waiting';m.homeTemperature=null;m.temperatureAt=0;if(!homeQuiet){m.feedback=null;m.time=0;m.mode=null}}refreshWatchedMotors();publishDashboard()};
 window.motorOnlineSummary=function(data){if(!connected||!homeQuiet||data.count!==watchedMotors.length)return;summaryAt=Date.now()-Math.max(0,Number(data.age)||0);watchedMotors.forEach((m,i)=>{m.summaryState=(data.online>>>i)&1?'online':(data.seen>>>i)&1?'offline':'waiting'});scheduleDashboard()};
 window.motorTemperatures=function(data){
  if(!connected||!homeQuiet||data.count!==watchedMotors.length||!Number.isInteger(data.start)||data.start<0||!Array.isArray(data.temperatures)||data.start+data.temperatures.length>watchedMotors.length)return;
