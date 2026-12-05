@@ -1,5 +1,7 @@
 # BLE transport stress and test diagnostics
 
+> **Language.** This note is in English. [Overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 Run as the desktop user with the independent UART fixture wired as in
 [UART.md](UART.md). Close other owners of both serial ports first.
 

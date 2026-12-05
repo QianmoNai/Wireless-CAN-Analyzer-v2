@@ -1,5 +1,7 @@
 # 性能调整与测量
 
+> **Language.** This log is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 ## 2026-11-06 发布后恢复：实际查询频率与生命周期
 
 用户再次指令继续优化。手机ADB、两台原生USB和J-Link重新在线核对，未烧录/复位分析仪或STM32。Android1.21.10 A端Wi-Fi在开启查询等待时切到系统首页，超过租约界限后STM32查询接收计数不再增加；返回前台保持断开、查询关闭且不自动恢复，三项设备丢弃增量和CAN健康项零，恢复USB/周期模拟成功。报告`android-1.21.10-query-background-wifi.json`；与先前BLE检查相同，原生ACK可能早于系统处理Home，不能称为人为延迟ACK验证。

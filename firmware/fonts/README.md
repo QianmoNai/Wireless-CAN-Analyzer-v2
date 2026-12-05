@@ -1,5 +1,7 @@
 # CAN Scope Panel 16
 
+> **Language.** This note is in Chinese. [English overview](../../README.md) · [中文总览](../../README.zh-CN.md). The license file beside this note is SIL OFL 1.1.
+
 `main/board_ui_font_data.h` 是固定界面文案所用的 16×16 单色字形子集，派生自 Adobe 思源黑体简体中文 Regular。派生字库名为 CAN Scope Panel 16；字形数据遵循相邻的 SIL Open Font License 1.1，其他固件代码保留项目原有许可。
 
 仅重新生成字形时需要 Pillow 和原始 `SourceHanSansCN-Regular.otf`；正常主机测试和固件构建直接使用已提交的 C 字形数据，无字体或网络依赖：

@@ -1,5 +1,7 @@
 # Wi-Fi UART 分层诊断（P0）与设备 TCP_NODELAY（P1）
 
+> **Language.** This note is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 仅固件与 Linux 桌面。TCP/TLS 认证、原有 20 B 帧、BLE v1、CUSB/session、type20 物理发送完成、不重传、控制优先和池/reserve 均保持。数据批次仍为 16 帧，发射功率请求仍为 32 quarter-dBm；不改变省电、核分配、优先级、FIFO 阈值或 DMA。
 
 ## 使用

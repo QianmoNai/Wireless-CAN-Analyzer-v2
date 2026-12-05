@@ -1,5 +1,7 @@
 # v2mini 指示与蜂鸣器
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 四颗 LED 均为 GPIO → 1kΩ → LED 阳极，阴极接 GND，高电平亮。
 
 | 功能 | GPIO | 网络 | 触发 |

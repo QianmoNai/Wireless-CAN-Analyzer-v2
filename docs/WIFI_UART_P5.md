@@ -1,5 +1,7 @@
 # Wi-Fi UART P5 单因素对照
 
+> **Language.** This note is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 当前源码默认关闭设备端 `CAN_WIFI_TCP_NODELAY`，C源未定义选项的回退也为0。P0完整保留；客户端asyncio原有NODELAY不改。旧构建缓存的ON需显式关闭，或使用新的独立构建目录。
 
 `CAN_WIFI_TLS_BATCH` 是最大一次TLS批次的20 B帧数，只允许16、32、64，默认16。收集器每次取帧都先检查control再检查raw；无帧立即返回，不增加凑满批次的等待或新超时。上限不等于每次实际批次，未新增实际批次直方图。

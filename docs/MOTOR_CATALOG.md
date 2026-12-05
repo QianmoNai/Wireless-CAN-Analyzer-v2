@@ -1,5 +1,7 @@
 # 电机型号目录（经典 CAN 反馈监控）
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 保留 M3508/C620、M2006/C610、GM6020、DM4310、自定义达妙及 DM-IMU-L1。新增大疆 GM3510 和下列达妙 SDK 预设，均用于经典 CAN 状态监控，不增加运动控制功能。
 
 | 新增达妙型号/版本 | P_MAX（rad） | V_MAX（rad/s） | T_MAX（N·m） |

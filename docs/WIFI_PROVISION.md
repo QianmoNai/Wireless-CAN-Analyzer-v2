@@ -1,5 +1,7 @@
 # 终端 Wi-Fi 配网
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md). Current C5 provisioning uses the client Wi-Fi page; this terminal flow is the older bench tool.
+
 > **历史工具，不适用于当前 C5 固件。** 本脚本依赖 BLE 安全配对、六位配对码以及证书指纹 / 令牌，这些在当前固件（2.0.17 源码）中均已关闭。C5 请在桌面端或 App 的“设备设置 → Wi-Fi 配置”中配网，见 [Wi-Fi](WIFI.md)。
 
 脚本为 `scripts/wifi-provision.py`，仅由用户本人用普通桌面用户运行。**本脚本会配对所选设备并修改设备的 Wi-Fi 设置。** 固定目标 STA ID 为 `90da7273722c`，写入桌面端通道 1 的 `connection-1.json`。

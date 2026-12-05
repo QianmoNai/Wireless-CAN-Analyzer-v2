@@ -1,5 +1,7 @@
 # Release 交付要求
 
+> **Language.** This checklist is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 每次发布完整套件，必须提供可安装或可运行的附件：
 
 1. Android：已签名、可直接安装的 APK，沿用现有签名以支持升级。

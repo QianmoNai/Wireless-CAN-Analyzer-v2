@@ -1,4 +1,6 @@
-> **历史 / S3 兼容文档**：v2mini 没有屏幕，K1/K2 为独立按键、TCA9534 或背光。当前 C5 接线见 [ESP32_C5.md](ESP32_C5.md)，以下面板功能不适用于 v2mini。
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+>
+> **历史 / S3 兼容文档**：v2mini 没有屏幕、TCA9534 或背光，K1/K2 是独立按键。当前 C5 接线见 [ESP32_C5.md](ESP32_C5.md)，以下面板功能不适用于 v2mini。
 
 # 本机屏幕与按键 · 当前源码固件 1.23.1
 

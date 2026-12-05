@@ -1,5 +1,7 @@
 # 电机反馈监控与协议边界
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 桌面与 Android 共用 `android/app/src/main/assets/motors.js`。当前电机界面用于经典 CAN 反馈监控与达妙状态查询，不提供专用使能、位置/速度/力矩给定、回零、模式写入或完整参数管理界面。型号与量程见 [MOTOR_CATALOG.md](MOTOR_CATALOG.md)。
 
 ## 按入口区分能力

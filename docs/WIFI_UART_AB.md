@@ -1,5 +1,7 @@
 # Wi-Fi UART P0-only / P0＋P1 对照
 
+> **Language.** This note is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 当前源码默认关闭设备NODELAY，保留P0；恢复默认值的镜像仍须按用户要求先确认再烧录。下文保留A/B准备、实体测试与结论的阶段记录。不能将构建或离线测试记作实体负载结果。
 
 ## 唯一实验变量

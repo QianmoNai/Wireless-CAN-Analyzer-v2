@@ -1,5 +1,7 @@
 # STM32H723 双路 CAN 台架
 
+> **Language.** This note is in Chinese. [English overview](../../README.md) · [中文总览](../../README.zh-CN.md) · [Index](../../docs/README.md).
+
 本目录保存实物测试使用的模拟器源码，不包含 STM32CubeH7 库或任何构建产物。原始开发目录为 `../STM32_project/can_h723`；电机和 IMU 模型、原单路配置见 [SIMULATOR.md](SIMULATOR.md)。这是模拟设备，不代表真实电机已验证。
 
 | 控制器 | RX | TX | 配置 |

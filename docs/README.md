@@ -1,6 +1,78 @@
-# 文档索引
+# Documentation
 
-本目录按主题收录 CAN Scope v2 的说明文档。用户入门先看根目录 [README](../README.md)，桌面端和 Android 各自的使用说明在 [desktop/README.md](../desktop/README.md) 与 [android/README.md](../android/README.md)。
+[English overview](../README.md) · [中文总览](../README.zh-CN.md)
+
+GitHub shows [README.md](../README.md) by default. This directory keeps the existing Chinese topic guides. The English table is the map; open a file for the full text. Desktop and Android usage notes stay in [desktop/README.md](../desktop/README.md) and [android/README.md](../android/README.md).
+
+## English map
+
+### Hardware and firmware
+
+| Guide | What it covers |
+| --- | --- |
+| [ESP32_C5.md](ESP32_C5.md) | v2mini wiring, pins, keys, and how to build the C5 firmware |
+| [OTA.md](OTA.md) | First USB migration onto the C5 partition table, then Wi-Fi application OTA |
+| [STATUS_LED.md](STATUS_LED.md) | v2mini LEDs, WS2812, and buzzer |
+| [DUAL_CAN.md](DUAL_CAN.md) | Two-device ESP-NOW bridge for CAN or UART |
+| [LOCAL_PANEL.md](LOCAL_PANEL.md) | On-device screen used by the historical / S3 build. Not the v2mini board |
+
+### Links
+
+| Guide | What it covers |
+| --- | --- |
+| [WIFI.md](WIFI.md) | BLE provisioning and the TLS LAN session |
+| [WIFI_PROVISION.md](WIFI_PROVISION.md) | Linux terminal provisioner kept for the older bench. Not the general C5 entry |
+| [WIFI_HOTSPOT.md](WIFI_HOTSPOT.md) | Temporary host hotspot used by an old bench. Pairing steps do not apply to current C5 firmware |
+| [USB.md](USB.md) | Native USB. In-app remote settings change CAN/UART and baud only. `scripts/serial-settings.py` can also set the link mode |
+| [UART.md](UART.md) | External 3.3 V UART wiring and the byte view |
+| [V2_HOSTS.md](V2_HOSTS.md) | How firmware, Android, and desktop fit together, and what is still unverified on C5 |
+
+### Protocol
+
+| Guide | What it covers |
+| --- | --- |
+| [PROTOCOL.md](PROTOCOL.md) | 20-byte packets, subscriptions, and the settings command |
+| [MOTOR_PROTOCOLS.md](MOTOR_PROTOCOLS.md) | Feedback monitoring, polling, and what the UI will not command |
+| [MOTOR_CATALOG.md](MOTOR_CATALOG.md) | Motor models and decode ranges |
+| [DM_IMU_L1.md](DM_IMU_L1.md) | Damiao DM-IMU-L1 CAN monitoring |
+
+### Benches and stress tests
+
+Host commands: [tests/README.md](../tests/README.md). Script groups: [scripts/README.md](../scripts/README.md).
+
+| Guide | What it covers |
+| --- | --- |
+| [AUTONOMOUS_TESTING.md](AUTONOMOUS_TESTING.md) | CAN-mode bench that runs without a person at the keyboard |
+| [CAN_HIGH_LOAD.md](CAN_HIGH_LOAD.md) | High CAN load: how it was measured, and the limits |
+| [BLE-STRESS.md](BLE-STRESS.md) | BLE stress runs and diagnostics |
+| [SERIAL_STRESS.md](SERIAL_STRESS.md) | Repeatable USB / UART stress |
+| [VALIDATION.md](VALIDATION.md) | Checks recorded for the first source release |
+
+### Performance notes and Wi-Fi UART measurements
+
+| Guide | What it covers |
+| --- | --- |
+| [PERFORMANCE.md](PERFORMANCE.md) | Performance changes and the measurement log |
+| [WIFI_UART_DIAGNOSTICS.md](WIFI_UART_DIAGNOSTICS.md) | Layered Wi-Fi UART diagnostics (P0) and TCP_NODELAY (P1) |
+| [WIFI_UART_DIAG_MEASUREMENT.md](WIFI_UART_DIAG_MEASUREMENT.md) | P0+P1 remeasure on hardware |
+| [WIFI_UART_AB.md](WIFI_UART_AB.md) | P0-only versus P0+P1 |
+| [WIFI_UART_P5.md](WIFI_UART_P5.md) | P5 single-factor comparison |
+
+### Release and dependencies
+
+| Guide | What it covers |
+| --- | --- |
+| [RELEASING.md](RELEASING.md) | What a full suite release must attach |
+| [releases/](releases/) | Notes from past suite releases |
+| [DEPENDENCIES.md](DEPENDENCIES.md) | Where toolchains and protocol references come from |
+
+### Images
+
+`assets/` holds images used by the docs: the root banner, `assets/android/` phone screenshots, `assets/desktop/` desktop screenshots from `python desktop/main.py --smoke`, `assets/ui-polish/` before/after theme shots, and `assets/local-panel/` previews of the screened build from `scripts/render-panel-*.py`.
+
+## 中文索引
+
+本目录按主题收录 CAN Scope v2 的说明文档。用户入门先看 [英文总览](../README.md) 或 [中文总览](../README.zh-CN.md)。桌面端和 Android 的使用说明在 [desktop/README.md](../desktop/README.md) 与 [android/README.md](../android/README.md)。
 
 ## 硬件与固件
 
@@ -19,7 +91,7 @@
 | [WIFI.md](WIFI.md) | BLE / 局域网通信 |
 | [WIFI_PROVISION.md](WIFI_PROVISION.md) | Linux 终端 Wi-Fi 配网 |
 | [WIFI_HOTSPOT.md](WIFI_HOTSPOT.md) | 临时热点测试（Arch/Linux） |
-| [USB.md](USB.md) | USB 直连与远程设置 |
+| [USB.md](USB.md) | USB 直连。应用内远程设置只改 CAN/UART 与波特率；`scripts/serial-settings.py` 仍可设置通信模式 |
 | [UART.md](UART.md) | 外部单片机串口接线与数据收发 |
 | [V2_HOSTS.md](V2_HOSTS.md) | v2 三端（固件 / Android / 桌面）适配说明 |
 
