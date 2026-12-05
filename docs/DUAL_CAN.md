@@ -1,5 +1,7 @@
 # 双机 CAN 转发
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 A 端为绿色，B 端为黄色。两台分析仪通过 2.4 GHz 信道 6 上的 ESP-NOW 双向转发 CAN 或 UART，两个 CAN 端点各接一条独立总线。
 
 ```text

@@ -1,5 +1,7 @@
 # CAN Scope Desktop 2.0.5
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Doc index](../docs/README.md).
+
 
 适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。桌面端为 2.0.5，配套 C5 固件 2.0.17，Android 为 2.0.4；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
 
@@ -49,7 +51,7 @@
 
 CAN 模式的数据传输与显示优化：首页使用在线/温度摘要，非活动标签页切为静默，详情只订阅当前设备；USB 与 Wi-Fi 按块解析，蓝牙在固件 1.24.3 上自动使用批量通知，旧固件保留原有通知。电机卡片显示实际反馈 ID 和过期状态，C610 等无温度字段的型号保持空值；IMU 仅绘制可见曲线，详情直接切入监控时避免中间订阅，并收起连接配置栏以扩大参数视口。Wi-Fi 连接阶段限次重试且可取消；详情报文列表复用行与字节元素，避免每次刷新重建 40 行；列表自动刷新最高 10 次/秒，接收记录不降采样，手动操作立即刷新；Linux 多网卡环境并行搜索并合并重复结果，再按设备回应选择连接接口，保持证书固定校验，不修改系统路由。采样控制与频率在桌面横排，退出曲线全屏恢复原窗口状态。原生通道标签与状态栏显示连接方式。实机与模拟测试的范围分别记录在验证报告中。
 
-1.2.4 配合固件 1.24.2 提供可自动调用的远程设置接口，查询/保存通信模式、CAN/UART 与八档串口波特率。无需实体按键进入 USB + UART：先关闭占用串口的桌面/监视器，在仓库根目录运行 `desktop/.venv/bin/python scripts/serial-settings.py --port /dev/ttyACM0 --mode usb --data uart --baud 115200`，再正常打开桌面连接。只查询时省略设置参数，不改变设备模式。桌面桥接 API `deviceSettings` 和显式 `prepare_usb` Python API 使用相同校验；现有 USB 连接保留 HELLO 兼容路径。详见 [USB 协议与自动测试](../docs/USB.md)。
+1.2.4 配合固件 1.24.2 提供可自动调用的远程设置接口，查询/保存通信模式、CAN/UART 与八档串口波特率。无需实体按键进入 USB + UART：先关闭占用串口的桌面/监视器，在仓库根目录运行 `desktop/.venv/bin/python scripts/serial-settings.py --port /dev/ttyACM0 --mode usb --data uart --baud 115200`，再正常打开桌面连接。只查询时省略设置参数，不改变设备模式。桌面桥接 API `deviceSettings` 和显式 `prepare_usb` Python API 使用相同校验；现有 USB 连接保留 HELLO 兼容路径。详见 [USB 协议与自动测试](../docs/USB.md)。当前应用内「远程设置」不再发送通信模式；`scripts/serial-settings.py` 仍可通过原生 USB 管理通道设置模式。
 
 1.2.3 在 Linux 默认使用软件渲染，绕开 NVIDIA/Wayland 下观察到的 Qt WebEngine 图形合成阻塞。CAN 列表复用固定行元素并缓存时间文本，隐藏时停止重绘；Linux 默认将每个渲染进程的 V8 老生代预算设为 256 MiB，促使连续接收时及时回收临时对象（并非整个应用的内存上限），不改变记录保留数量。串口接收区保留最近 64 KiB，每 250ms 按小文本块更新；隐藏或暂停时不重绘，仍继续接收。软件渲染和更及时的内存回收可能增加 CPU 使用量；排查时可设置 `CAN_SCOPE_HARDWARE_RENDERING=1` 恢复原硬件渲染策略。Windows 图形后端不变。
 
@@ -163,4 +165,4 @@ python desktop/main.py --smoke desktop/build/smoke.png
 
 Windows：解压 `CAN-Scope-Desktop-1.1.0-Windows-x64.zip`，运行目录中的 `CAN-Scope.exe`。Linux：解压 `CAN-Scope-Desktop-1.1.0-Linux-x64.tar.gz`，运行 `CAN-Scope/CAN-Scope`。完整目录一起保留，内含运行库，无需安装 Python。先退出旧版再启动新版；用户配置仍从原位置读取。SHA-256 校验文件与压缩包一起提供。
 
-当前 v2mini 无本地显示，支持 K1/K2，通过“设备设置 → 远程设置”读取或保存通信模式、CAN/UART 和波特率。UART 固定 H1（TX GPIO11 / RX GPIO12），GPIO0/1 为 K1/K2；详细针序和历史 v2 差异见 [硬件说明](../docs/ESP32_C5.md)。
+当前 v2mini 无本地显示，支持 K1/K2。长按 K1 约 1 秒切换通信模式，长按 K2 约 1 秒切换 CAN / UART。应用内“设备设置 → 远程设置”只读取或保存 CAN / UART 和 UART 波特率，不修改通信模式。需要在无按键时改通信模式时，用 [USB 管理命令](../docs/USB.md#无需实体按键的远程设置固件-1242)。UART 固定 H1（TX GPIO11 / RX GPIO12），GPIO0/1 为 K1/K2；详细针序和历史 v2 差异见 [硬件说明](../docs/ESP32_C5.md)。

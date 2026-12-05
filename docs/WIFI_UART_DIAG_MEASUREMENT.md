@@ -1,5 +1,7 @@
 # Wi-Fi UART P0＋P1 实体复测（2026-11-03）
 
+> **Language.** This note is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 用户授权后仅烧录 `wifi-uart-diag-9ab2277-app.bin` 到 app@0x10000，esptool 写后哈希校验通过。镜像 1,129,472 B，SHA-256 `31e2a917882fbece1cb59231b122c09fb953de6273b482195b59b8f116efc46a`。没有擦 NVS、修改其他分区或调整发射功率，源码仍请求 32 quarter-dBm。完成后保留该固件。
 
 ## 方法和比较边界

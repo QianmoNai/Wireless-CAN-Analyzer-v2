@@ -1,5 +1,7 @@
 # USB / UART 可重复压力测试
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 保留原验收：
 
 ```bash

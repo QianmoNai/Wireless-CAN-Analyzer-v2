@@ -1,5 +1,7 @@
 # ESP32-C5 v2mini 固件升级
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 ## 首次通过 USB 迁移
 
 2.0.4 使用单个 factory 分区。首次迁移需要给设备写入同一次 C5 构建生成的 bootloader、分区表、应用和 OTA 初始数据。迁移会重启设备，请先结束采集。NVS 保持在 0x9000，大小为 0x6000，烧录时保留该区域。

@@ -1,5 +1,7 @@
 # 无线CAN分析仪v2mini 硬件
 
+> **Language.** This note is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [C5 pin guide](../docs/ESP32_C5.md).
+
 最终 GPIO0/1 双键与 GPIO2/7/6/5 灯功能按用户最新 EDA 决定；其余接线依据为 **2026-11-13 20:35:17 +08:00 的 v2mini 复查（ticket 47739）**。
 
 完整 GPIO 表、H1 针序与双键、旧版差异、LED 语义和待确认项见 [ESP32-C5 v2mini 硬件说明](../docs/ESP32_C5.md)。`v2mini-schematic-netlist.json` 是旧审查导出的历史版本，不代表当前 EDA；固件定义以 [board_pins.h](../firmware/main/board_pins.h) 为准。旧 `v2-schematic-netlist.json` 同样仅为历史证据。本次不伪造新网表。

@@ -1,5 +1,7 @@
 # 达妙 DM-IMU-L1 CAN 监控（App / ESP32 固件 1.17.0）
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 ## 使用
 
 1. 安装 android/dist/CAN-Scope-debug.apk，并更新配套 ESP32-S3 固件。

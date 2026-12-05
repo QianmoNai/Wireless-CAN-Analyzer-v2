@@ -1,5 +1,7 @@
 # 依赖与协议来源
 
+> **Language.** This note is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 本仓库不打包工具链或第三方 SDK。外部依赖遵守各自许可证；本项目许可证不替代这些依赖的许可条款。
 
 - [ESP-IDF](https://github.com/espressif/esp-idf)：固件框架，包含 BLE、TWAI、ST7789 等驱动与组件。具体组件许可证见上游仓库。

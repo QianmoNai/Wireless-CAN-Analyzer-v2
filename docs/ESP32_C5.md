@@ -1,5 +1,7 @@
 # ESP32-C5 v2mini 硬件与构建
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 当前目标是 **无线CAN分析仪v2mini，软件 2.0.4**。接线以用户最新双键/LED EDA 分配为准，其余依据为 **2026-11-13 20:35:17 +08:00** 的复查结果；不沿用旧 v2 的 LCD/TCA9534 接线。
 
 ## 来源与一致性

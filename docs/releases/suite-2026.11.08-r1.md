@@ -1,5 +1,7 @@
 # CAN Scope 完整套件 · 2026.11.08-r1
 
+> **Language.** This release note is in Chinese. [English overview](../../README.md) · [Index](../README.md). It records a past suite and is not the current C5 source version.
+
 固件 **1.24.9** / Android **1.21.16（56）** / Desktop **1.2.24**，对应源码提交 `3cce4da`。
 
 ## 相对 suite-2026.11.08 的更新

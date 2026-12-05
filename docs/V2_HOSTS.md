@@ -1,5 +1,7 @@
 # v2 2.0.4 三端适配
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 固件、Android、Windows / Linux Desktop 统一为 **2.0.4**；Android versionCode=20004。目标硬件档案 v2.1 / ESP32-C5（无线CAN分析仪v2mini）。硬件版本由构建目标决定，没有读取硬件 EEPROM 或探测实物型号。
 
 ## v2mini 接线与无屏操作

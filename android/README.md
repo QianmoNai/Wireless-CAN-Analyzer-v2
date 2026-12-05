@@ -1,5 +1,7 @@
 # CAN Scope Android 2.0.4
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Doc index](../docs/README.md).
+
 适用于 Wireless-CAN-Analyzer-v2 / ESP32-C5，Android 8.0+。桌面名称为 **CAN Scope v2**，应用 ID 为 `dev.qianmo.canview.v2`，versionName=2.0.4，versionCode=20004。可与 v1（`dev.qianmo.canview`）同时安装，两者分别保存设备配置、连接记录和权限。首次安装独立 v2 会创建新的应用数据，可手动导入兼容的配置备份。
 
 ## 使用 v2
@@ -37,4 +39,4 @@ node tests/test_device_info.cjs
 
 `CAN_TEST_NO_KEY_FILES=1` 跳过生成临时私钥的 Java TLS keystore 集成，其他当前 TLS 故障注入和纯 Java 测试照常运行。截图/模拟数据不作为真实 Android 手机与 C5 端到端通信证明。
 
-当前 v2mini 无本地显示，支持 K1/K2，通过“设备设置 → 远程设置”读取或保存通信模式、CAN/UART 和波特率。UART 固定 H1（TX GPIO11 / RX GPIO12），GPIO0/1 为 K1/K2；详细针序和历史 v2 差异见 [硬件说明](../docs/ESP32_C5.md)。
+当前 v2mini 无本地显示，支持 K1/K2。长按 K1 约 1 秒切换通信模式，长按 K2 约 1 秒切换 CAN / UART。应用内“设备设置 → 远程设置”只读取或保存 CAN / UART 和 UART 波特率，不修改通信模式。UART 固定 H1（TX GPIO11 / RX GPIO12），GPIO0/1 为 K1/K2；详细针序和历史 v2 差异见 [硬件说明](../docs/ESP32_C5.md)。

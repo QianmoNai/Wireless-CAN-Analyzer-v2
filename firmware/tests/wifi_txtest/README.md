@@ -1,5 +1,7 @@
 # 独立 Wi-Fi TX 实验（v2 ESP32-C5）
 
+> **Language.** This note is in Chinese. [English overview](../../../README.md) · [中文总览](../../../README.zh-CN.md). This firmware is a transmit experiment, not the product image.
+
 默认目标为 ESP32-C5；`CAN_IDF_TARGET=esp32s3` 可构建继承的 S3 实验。它与主固件完全独立，使用专用缓存，不链接 CAN/BLE/CUSB 或用户设置代码。本次只构建，未烧录、扫描或连接设备。
 
 ```bash

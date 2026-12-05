@@ -1,5 +1,7 @@
 # CAN Scope 完整套件 · 2026.11.06
 
+> **Language.** This release note is in Chinese. [English overview](../../README.md) · [Index](../README.md). It records a past suite and is not the current C5 source version.
+
 固件 **1.24.7** / Android **1.21.10（50）** / Desktop **1.2.20（Windows、Linux x64）**。
 源码提交：`345a595d835b14023ed0a183e30b6d1fbbea1263`；包含STM32H723双CAN模拟器源码。
 

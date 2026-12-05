@@ -1,5 +1,7 @@
 # scripts
 
+> **Language.** This index is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Doc index](../docs/README.md).
+
 所有脚本都在仓库根目录执行，例如 `bash scripts/test-host.sh`。脚本之间通过同目录 import 共享代码（如 `usb_management.py`、`hardware_bench_lock.py`），所以保持平铺，不要单独移动某个文件。
 
 ## 主机测试入口（不接硬件，CI 运行）
@@ -29,7 +31,7 @@
 | 脚本 | 用途 |
 | --- | --- |
 | `wifi-provision.py` | 交互式 BLE 安全配网（历史工具，当前 C5 固件已关闭 BLE 配对），见 [WIFI_PROVISION.md](../docs/WIFI_PROVISION.md) |
-| `serial-settings.py` | 通过原生 USB 查询或保存设备设置 |
+| `serial-settings.py` | 通过原生 USB 管理通道查询或保存通信模式、CAN/UART 和波特率。应用内远程设置不含通信模式 |
 | `ble-pair-usb.py`、`ble-pair-windows.py`、`android_pairing.py` | BLE 配对辅助（历史工具，当前固件不再配对） |
 | `usb-pairing-display.py` | 在本机临时窗口显示 BLE 配对码（历史工具，当前固件不再开启配对窗口） |
 | `dual-can-pair.py` | 两台 USB 连接的分析仪互相配对 |

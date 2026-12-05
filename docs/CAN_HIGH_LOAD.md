@@ -1,5 +1,7 @@
 # CAN 高负载测试和使用边界
 
+> **Language.** This note is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 四种通信方式为 USB、Wi-Fi、BLE 和两台分析仪之间的 ESP-NOW。必须分别核对 CAN 源实际发送速率、接收的唯一序号、设备/App 丢弃和控制响应；界面显示的接收速率不能证明完整交付。
 
 ## 已测基线

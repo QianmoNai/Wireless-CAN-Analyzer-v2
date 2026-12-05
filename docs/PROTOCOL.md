@@ -1,5 +1,7 @@
 # CAN Scope BLE protocol v1
 
+> **Language.** This protocol note is in English, with some later sections in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 Default peripheral name: `ESP32-CAN` (persistently configurable in App 1.6 firmware). Only one central connects at a time.
 
 | GATT object | UUID | Properties |
@@ -16,6 +18,8 @@ The optional `c0de0006` characteristic carries one or more complete 20-byte v1 p
 ## Persistent remote settings (firmware 1.24.2)
 
 Command `0x19` queries or updates the shared configuration used by the screen, with updates persisted in the existing `local_panel` / `settings` NVS value. BLE commands, authenticated Wi-Fi transport and native USB share the validator and settings owner; existing CAN/UART commands and event types 19/20/21 keep their meanings. The owner also runs without a working LCD. A motor pulse in progress or settings initialization still in progress rejects a settings request with insufficient resources (`17`); a read-only query may be retried after startup.
+
+The firmware command still accepts a network-mode bit. The Android and desktop **Device settings → Remote settings** page, and the desktop `setting_command` allowlist, only admit masks `2` (CAN/UART), `4` (UART baud), and `6` (both). They reject a set whose mask includes bit0. On v2mini, link mode is changed with a long press of K1, or over the native USB management path (`scripts/serial-settings.py`) before a data session. A host query still returns the configured network mode in event 22 and does not change it.
 
 | Offset | Bytes | Command `0x19` |
 | --- | --- | --- |

@@ -1,5 +1,7 @@
 # 构建与测试
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](../docs/README.md).
+
 在仓库根目录执行。v2 主目标为 ESP32-C5，见 [C5 迁移与引脚假设](../docs/ESP32_C5.md)。主机测试不连接 BLE 设备，不发送实际 CAN 帧。
 
 不允许生成私钥文件时，运行 `CAN_TEST_NO_KEY_FILES=1 bash scripts/test-host.sh`，仅跳过 Java TLS keystore 集成用例。完整桌面单测中的 `test_desktop.TlsTests` 也会生成临时测试私钥，严格无密钥文件环境需排除该类。

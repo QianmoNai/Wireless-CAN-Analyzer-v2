@@ -1,14 +1,18 @@
 # USB 直连（v2 ESP32-C5 / 兼容 v1 CUSB）
 
-1. 在 Android 或桌面端“设备设置 → 远程设置”选择 `CAN` 或 `UART`。
-2. 通过同一远程设置选择 `USB直连`，设置自动保存。固件 1.24.1 起顺序为：蓝牙 → Wi-Fi → USB直连 → 双机A端 → 双机B端。
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md).
+
+当前 v2mini 没有屏幕。通信模式在设备上切换，或由下文的原生 USB 管理命令设置。Android / 桌面「设备设置 → 远程设置」只读取或保存 CAN / UART 和 UART 波特率，不修改通信模式。
+
+1. 把设备切到 USB 直连。v2mini 长按 K1 约 1 秒，按 BLE → Wi-Fi → USB → 设备 A → 设备 B 循环，直到 WS2812 为红色；或在尚未建立数据会话时使用下文的 `scripts/serial-settings.py --mode usb`。带屏的旧目标仍可在本机「通信模式」里选择 USB直连。固件 1.24.1 起的本机顺序为：蓝牙 → Wi-Fi → USB直连 → 双机A端 → 双机B端。
+2. 选择数据类型：长按 K2 约 1 秒，或在已经连上的客户端「设备设置 → 远程设置」里保存 `CAN` 或 `UART`，并按需选择八档 UART 波特率。
 3. 用可传数据的 USB 线连接 ESP32-C5 **原生 USB** 接口与电脑。
 4. Windows / Linux 上位机选择 `USB直连`，点击连接设备、扫描，选择对应 COM 端口或 `/dev/ttyACM*`。
 5. 握手完成后主机显示 `USB已连接` 和设备身份/IP（若已配置）。CAN 页面保留帧监视、电机曲线、查询和单次发送；UART 页面收发 HEX / UTF-8。
 
 USB 使用原生 USB Serial/JTAG，C5 D−/D+ 固定为 **GPIO13/GPIO14**；UART1 按 eprj2 使用 TX GPIO11/RX GPIO12，两者独立。USB 转 UART 芯片对应插座不能用于 CUSB。v1 S3 的 USB19/20、UART43/44 接线仅适用于旧目标。完整条件见 [C5 说明](ESP32_C5.md)。
 
-C5 默认无屏，可先用下文远程设置流程通过物理 USB 选择 USB + CAN/UART，再 HELLO。当前固件的 BLE 配网不需要配对码。以下历史 S3 实测不代表 C5 已通过硬件验收。
+C5 默认无屏，可先用下文的原生 USB 管理命令选择 USB 和 CAN/UART，再 HELLO。该命令不是应用内「远程设置」页面。当前固件的 BLE 配网不需要配对码。以下历史 S3 实测不代表 C5 已通过硬件验收。
 
 Windows 使用系统串口设备，Linux 使用 CDC ACM 串口；扫描会列出可用串口，握手可以排除不支持本协议的设备。端口被其他串口工具占用时先关闭工具。Linux 若提示权限不足，按发行版配置串口用户组或 udev 权限，例如 Ubuntu 的 dialout、Arch 的 uucp，并重新登录。不要以 root 身份运行整个图形程序。
 
@@ -18,9 +22,13 @@ USB 串口的 115200 参数用于打开端口，不决定 USB 链路速度；UAR
 
 应用控制台、应用日志及二级引导日志关闭；USB 应用数据流只使用以下协议。芯片 ROM 在复位早期可能输出启动字节，解析器会丢弃这些字节，不改写不可逆的 eFuse。
 
-## 无需实体按键的远程设置（固件 1.24.2）
+<a id="无需实体按键的远程设置固件-1242"></a>
 
-20 字节命令 `0x19` 可查询或持久化修改通信模式、CAN/UART 选择和 UART 波特率，复用设备的 `local_panel/settings` NVS。完整字段与校验见 [PROTOCOL.md](PROTOCOL.md#persistent-remote-settings-firmware-1242)。
+## 无需实体按键的 USB 管理命令（固件 1.24.2）
+
+这一节是原生 USB 上的管理命令，不是 Android / 桌面「设备设置 → 远程设置」。应用内页面和桌面 `setting_command` 白名单拒绝通信模式位（mask bit0），只接受 CAN/UART 与波特率。下面的脚本仍可通过 USB 管理通道设置通信模式。
+
+20 字节命令 `0x19` 在固件里可查询或持久化修改通信模式、CAN/UART 选择和 UART 波特率，复用设备的 `local_panel/settings` NVS。完整字段与校验见 [PROTOCOL.md](PROTOCOL.md#persistent-remote-settings-firmware-1242)。
 
 原生 USB 保留一个后台管理接口。设备处于蓝牙、Wi-Fi、双机或 USB 模式，且尚未 HELLO 时，都接受 CUSB 封装中的设置查询和设置命令。接口先检查 CRC、非零会话号、非零 token、全部字段与保留零字节，再更新网络模式、CAN/UART 数据模式和 UART 波特率。后台接口只管理设置，不发送 CAN/UART 数据。切换到 USB 后，再按原协议 HELLO 建立数据会话。已有数据会话仍隔离其他会话号。没有增加外接 UART AT 解析器，板级 UART 引脚始终承载用户字节流。
 

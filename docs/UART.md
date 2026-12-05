@@ -3,7 +3,9 @@
 
 # 无线串口 · v2mini 固件 2.0.4 / App 2.0.4
 
-> v2 = ESP32-C5，UART 按当前 EDA 接 GPIO11/12，H1.1/H1.2，尚未上板验证。屏幕关闭时，可通过 [USB 远程设置](USB.md) 选择 UART 和波特率。完整接线见 [C5 说明](ESP32_C5.md)。
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
+> v2 = ESP32-C5，UART 按当前 EDA 接 GPIO11/12，H1.1/H1.2，尚未上板验证。无屏时用 K2，或用已连接客户端的「远程设置」，选择 UART 和波特率。尚未建立 USB 数据会话时，也可用 [USB 管理命令](USB.md#无需实体按键的远程设置固件-1242) 同时选择通信模式、数据类型和波特率。应用内远程设置不改通信模式。完整接线见 [C5 说明](ESP32_C5.md)。
 
 本功能用于外部单片机 ↔ ESP32-C5 ↔ 蓝牙或局域网 Wi-Fi ↔ App 的双向字节传输。原 CAN 通信保留，在 Android 或桌面端“设备设置 → 远程设置”选择 CAN 或 UART，同一时刻只转发一种数据。Android 与桌面端共用串口页面。
 

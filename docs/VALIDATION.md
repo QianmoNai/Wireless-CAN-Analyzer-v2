@@ -1,5 +1,7 @@
 # 首次源码发布验证
 
+> **Language.** This note is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 发布组合：ESP32-S3 固件 1.19.0、Android App 1.18.1。
 
 在整理后的本仓库目录完成：

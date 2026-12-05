@@ -1,5 +1,7 @@
 # CAN 模式自主测试台架
 
+> **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
+
 2026-11-06曾按用户要求暂停，后续已获指令恢复。暂停时安装Android1.21.10、Desktop1.2.20，物理固件保持1.24.7；已完成查询开关140轮、手机四场景及导入后四场景、桌面三传输整包和两台同时达妙查询九组合。收尾快照为`pause-checkpoint.json`。恢复后已重新核对ADB、两台USB、J-Link及运行镜像；Android Wi-Fi后台租约专项补验通过，Desktop1.2.21实际查询频率显示完成78轮开关、三路整包操作和双通道63轮显示/全屏；无线压力及初始化仍出现转发丢弃，整体无丢弃门槛未通过，本机入口依据已通过的显示功能证据更新1.2.21，保留1.2.20；无线无丢弃资格仍未通过，详见性能记录。
 
 当前台架为两台原生 USB ESP32-S3、J-Link/STM32H723 独立双 CAN、ADB Android 手机和 Linux 桌面。测试只对虚拟电机/IMU及专用测试 ID 操作。原始报告保存于本机 `dist/can-go-20261106/autonomy-audit/`；构建、模拟与物理结果分别记录在 [性能记录](PERFORMANCE.md)。
