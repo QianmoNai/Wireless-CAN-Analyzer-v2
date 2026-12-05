@@ -98,7 +98,7 @@ def run(app, window, output):
           visible: !settingsView.hidden && $('view-settings').hidden,
           localControls: ['themeModeControl', 'accentControl', 'rxLimit', 'txLimit',
                           'desktopImport', 'desktopExport'].every(id => settingsView.contains($(id))),
-          deviceControls: ['remoteNetwork', 'wifiSave', 'busBitrate', 'bleNameInput']
+          deviceControls: ['remoteData', 'wifiSave', 'busBitrate', 'bleNameInput']
                           .every(id => $('view-settings').contains($(id)))
         });
         """

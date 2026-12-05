@@ -36,6 +36,7 @@ const {chromium}=require('playwright');
    assert((await page.locator('#deviceWiring').innerText()).includes('TX GPIO9 / RX GPIO10'));
    assert((await page.locator('#uartModeHint').innerText()).includes('TX=GPIO11，RX=GPIO12'));
    assert((await page.locator('#deviceWiring').innerText()).includes('K1 GPIO0 / K2 GPIO1'));
+   assert.equal(await page.locator('#remoteNetwork').count(),0);
    await page.evaluate(()=>{ $('remoteData').value='1';$('remoteBaud').value='230400';remoteDeviceSettings(true); });
    const command=await page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
    assert.deepEqual(command.slice(0,8),[1,0x19,1,6,0,1,0,0]);

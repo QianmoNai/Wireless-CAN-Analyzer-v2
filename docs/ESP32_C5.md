@@ -94,7 +94,7 @@ U2=CAN1→CN6（2=CANH、1=CANL），U3=CAN2→CN5（2=CANH、1=CANL）。用户
 
 UART 始终使用 H1：TX GPIO11、RX GPIO12，通过 UART1 外设 GPIO matrix 路由。保持单流 v1、type20 完成语义及双设备无线 UART 行为，不增加端口选择协议。
 
-Android / Desktop 的“设备设置 → 远程设置”可读取/保存通信模式、CAN/UART 选择和波特率，复用原 `0x19` / type22。切换通信方式可能断线；首次配置可用现有 USB 引导流程，见 [USB](USB.md)。旧固件不回复时界面不报告成功。
+Android / Desktop 的“设备设置 → 远程设置”只读取/保存 CAN/UART 选择和 UART 波特率，复用原 `0x19` / type22；通信模式不在此修改。首次配置可用现有 USB 引导流程，见 [USB](USB.md)。旧固件不回复时界面不报告成功。
 
 ## 构建与验证
 

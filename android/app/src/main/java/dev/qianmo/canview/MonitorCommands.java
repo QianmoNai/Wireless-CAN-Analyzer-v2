@@ -46,7 +46,8 @@ final class MonitorCommands {
             if(data[6]!=0||data[7]!=0||b.getInt(12)!=0||b.getInt(16)==0)return false;
             int action=data[2]&255,mask=data[3]&255,network=data[4]&255,kind=data[5]&255,baud=b.getInt(8);
             if(action==0)return mask==0&&network==0&&kind==0&&baud==0;
-            if(action!=1||mask==0||(mask&~7)!=0||((mask&1)!=0?network>4:network!=0)||((mask&2)!=0?kind>1:kind!=0))return false;
+            // Hosts only change CAN/UART (2) and UART baud (4); never the network mode (1).
+            if(action!=1||mask==0||(mask&~6)!=0||network!=0||((mask&2)!=0?kind>1:kind!=0))return false;
             if((mask&4)==0)return baud==0;
             for(int rate:new int[]{9600,19200,38400,57600,115200,230400,460800,921600})if(baud==rate)return true;
             return false;

@@ -170,8 +170,10 @@ def setting_command(value):
         if p[2] == 0 and not any(p[3:16]):
             return p
         mask = p[3]
-        if p[2] == 1 and 1 <= mask <= 7:
-            network = p[4] <= 4 if mask & 1 else p[4] == 0
+        # Hosts may only change CAN/UART selection (2) and UART baud (4);
+        # the network-mode bit (1) is left to the device itself.
+        if p[2] == 1 and mask in (2, 4, 6):
+            network = p[4] == 0
             data = p[5] <= 1 if mask & 2 else p[5] == 0
             baud = u32(p, 8) in (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600) if mask & 4 else u32(p, 8) == 0
             if network and data and baud:

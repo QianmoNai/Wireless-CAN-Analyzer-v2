@@ -18,8 +18,8 @@ function saveBitrate(){try{if(window.uartMode)throw Error('请先在远程设置
 function remoteDeviceSettings(save){try{
  const a=new Uint8Array(20);a[0]=1;a[1]=0x19;
  if(save){
-  const network=$('remoteNetwork').value,data=$('remoteData').value,baud=$('remoteBaud').value;
-  if(network!==''){a[3]|=1;a[4]=Number(network);}
+  // Hosts only offer CAN/UART selection and UART baud; network mode stays on the device.
+  const data=$('remoteData').value,baud=$('remoteBaud').value;
   if(data!==''){a[3]|=2;a[5]=Number(data);}
   if(baud!==''){a[3]|=4;put32(a,8,Number(baud));}
   if(!a[3])throw Error('请选择要修改的设置');a[2]=1;
@@ -29,8 +29,8 @@ function remoteDeviceSettings(save){try{
 function devicePacket(a){
  if(a[1]===22){
   if(!connected||!settingsRequest||settingsRequest.kind!=='remote'||u32(a,16)!==settingsRequest.seq||a[2]>2||a[3]>4||a[4]>1||a.slice(5,8).some(x=>x)||a.slice(12,16).some(x=>x)||![9600,19200,38400,57600,115200,230400,460800,921600].includes(u32(a,8)))return;
-  $('remoteNetwork').value=String(a[3]);$('remoteData').value=String(a[4]);$('remoteBaud').value=String(u32(a,8));
-  finishSettings(a[2]===2?'设备保存失败，显示的是原设置':a[2]===1?'已保存到设备；通信模式变化时请重新连接':'已读取设备设置');return;
+  $('remoteData').value=String(a[4]);$('remoteBaud').value=String(u32(a,8));
+  finishSettings(a[2]===2?'设备保存失败，显示的是原设置':a[2]===1?'已保存到设备':'已读取设备设置');return;
  }
  if(a[1]===28){receiveDeviceIdentity(a);return;}
  if(a[1]===5){
