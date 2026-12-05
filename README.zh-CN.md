@@ -1,10 +1,11 @@
 > **English:** [README.md](README.md) is the default project overview. This file is the Chinese overview（中文总览）. Topic guides stay in [docs/](docs/README.md).
 
-<p align="center">
-  <img src="docs/assets/hero.svg" alt="CAN Scope：ESP32-C5 CAN / UART 分析仪，支持 Android、Windows 和 Linux" width="100%">
-</p>
-
 <h1 align="center">Wireless CAN Analyzer</h1>
+
+<p align="center">
+  <img src="docs/assets/device/front.jpg" alt="无线 CAN 分析仪 v2 正面外壳、按键与红色指示灯" width="360"><br>
+  <sub>实机正面 · 拍摄于 2026 年 12 月 3 日。</sub>
+</p>
 
 <p align="center">
   <strong>CAN Scope · 在手机和电脑上，看懂你的 CAN 与 UART 数据。</strong><br>
@@ -35,6 +36,23 @@
 v2mini 没有屏幕或背光，配有 K1/K2 按键。长按 K1 约 1 秒切换通信模式（BLE → Wi-Fi → USB → 设备 A → 设备 B），长按 K2 约 1 秒切换 CAN / UART。客户端「设备设置 → 远程设置」只读取或保存 CAN / UART 选择和 UART 波特率，不修改通信模式。板上保留四颗指示灯、WS2812 与蜂鸣器。两台设备还能通过 ESP-NOW 组成无线桥，在不连接 App 的情况下转发两端的 CAN 或 UART 数据。
 
 <sub>ESP32-C5 CAN &amp; UART analyzer with Android, Windows and Linux clients. Live telemetry, motor and IMU decoding, BLE / Wi-Fi / USB connectivity, and standalone ESP-NOW bridging.</sub>
+
+<a id="real-device"></a>
+
+## 实机外观
+
+以下为 2026 年 12 月 3 日拍摄的真实硬件照片，仅作裁剪与背景清理以便展示。照片展示外壳与接口，不代表 C5 实物通信已经验证。
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/assets/device/ports.jpg" width="360" alt="XT30 与数据接口，以及蓝色指示灯"><br><strong>XT30 与数据接口</strong></td>
+    <td align="center" width="50%"><img src="docs/assets/device/usbc.jpg" width="360" alt="USB-C 接口边缘、已连接的线缆、两个按键与红色指示灯"><br><strong>USB-C 与按键</strong></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/assets/device/antenna.jpg" width="360" alt="从外壳引出的外置天线"><br><strong>外置天线</strong></td>
+    <td align="center" width="50%"><img src="docs/assets/device/switch.jpg" width="360" alt="外壳侧面与拨动开关"><br><strong>侧面拨动开关</strong></td>
+  </tr>
+</table>
 
 <a id="preview"></a>
 

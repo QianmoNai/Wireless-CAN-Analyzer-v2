@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="docs/assets/hero.svg" alt="CAN Scope: an ESP32-C5 CAN and UART analyzer with Android, Windows, and Linux clients" width="100%">
-</p>
-
 <h1 align="center">Wireless CAN Analyzer</h1>
+
+<p align="center">
+  <img src="docs/assets/device/front.jpg" alt="Wireless CAN Analyzer front enclosure with buttons and a red indicator LED" width="360"><br>
+  <sub>Real device · Front view, photographed on December 3, 2026.</sub>
+</p>
 
 <p align="center">
   <strong>CAN Scope · Watch CAN and UART traffic from a phone or a computer.</strong><br>
@@ -29,6 +30,23 @@
 **Wireless-CAN-Analyzer-v2 (CAN Scope v2)** targets the **ESP32-C5** on the **v2mini** board. The tree currently builds C5 firmware **2.0.17**, desktop **2.0.5**, and Android **2.0.4**. Pins follow the latest v2mini EDA review. On-board C5 communication has not been accepted as verified in this repository. Inherited v1 release notes, photos, and ESP32-S3 bench records do not mean the C5 build is released or proven on hardware. See [ESP32-C5 notes](docs/ESP32_C5.md) and [v2 host boundaries](docs/V2_HOSTS.md).
 
 [中文总览](README.zh-CN.md) · topic guides in [docs/](docs/README.md) are written in Chinese and indexed in both languages.
+
+<a id="real-device"></a>
+
+## Real device
+
+Photos of the real hardware taken on December 3, 2026, with cropping and background cleanup for presentation. These show the enclosure and connectors; they do not establish verified C5 communication.
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/assets/device/ports.jpg" width="360" alt="XT30 and data ports with blue indicator LEDs"><br><strong>XT30 and data ports</strong></td>
+    <td align="center" width="50%"><img src="docs/assets/device/usbc.jpg" width="360" alt="USB-C edge with a connected cable, two buttons, and a red indicator LED"><br><strong>USB-C and buttons</strong></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/assets/device/antenna.jpg" width="360" alt="External antenna lead extending from the enclosure"><br><strong>External antenna</strong></td>
+    <td align="center" width="50%"><img src="docs/assets/device/switch.jpg" width="360" alt="Side view of the enclosure and toggle switch"><br><strong>Side toggle switch</strong></td>
+  </tr>
+</table>
 
 <a id="what-it-is"></a>
 
