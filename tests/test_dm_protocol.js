@@ -33,6 +33,16 @@ for(const value of [0,1,2,3,4,5,255,0xffffffff]){
  event([1,0,0x33,10,0,0,0,0],'ignore',{kind:1,id:0x7ff});
  event(reply,value>=1&&value<=4?'parameter':'invalid_parameter');
 }
+// KNOWN LIMITATION: near-zero velocity (raw 0x800) can look like RID 0x80.
+// These synthetic bytes document current policy, not a measured stationary motor.
+for(const op of [0x33,0x55]){
+ const shape=[1,0,op,0x80,0x08,0,40,41];
+ event(shape,'ambiguous',{reset:true});
+ const request=op===0x33?[1,0,op,0x80]:shape;
+ event(request,'ignore',{kind:2,id:0x7ff,port:2});
+ event(shape,'ambiguous',{port:1});event(shape,'parameter',{port:2});
+ event(shape,'parameter',{port:2,now:1100});event(shape,'ambiguous',{port:2,now:1101});
+}
 // Same opcode in ordinary status cannot be filtered globally: full Slave ID matters.
 event([0x11,0,0x33,21,0,0,40,41],'status',{reset:true});
 event([0x11,1,0x33,10,1,0,0,0],'ambiguous',{reset:true,slave:0x111});
