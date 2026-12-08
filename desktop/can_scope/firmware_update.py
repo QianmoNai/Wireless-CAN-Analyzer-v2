@@ -4,22 +4,64 @@ import hashlib
 import struct
 import time
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, asdict
 from pathlib import Path
 
 from .protocol import PORT
-from .transports import LanTransport, expect_lan_ready
+from .transports import LanTransport, LanApprovalError, expect_lan_ready
 
 SLOT_SIZE = 0x1f0000
 PREFIX_SIZE = 288
 # Stay below the C5 TLS receive record limit (8192 bytes).
 CHUNK_SIZE = 4096
+VERIFY_SECONDS = 60
 OTA_REJECTED = '设备拒绝镜像或写入失败，请检查分区和固件文件'
+
+
+@dataclass
+class OtaState:
+    phase: str = 'preflight'
+    commit_attempted: bool = False
+    commit_acknowledged: bool = False
+    old_build: str = ''
+    target_build: str = ''
+    observed_build: str = ''
+    outcome: str = ''
+    message: str = ''
+
+    def finish(self, outcome, message):
+        if not self.outcome:
+            self.outcome, self.message = outcome, message
+        return self.message
+
+    def cancelled(self):
+        return self.finish('unknown_after_commit' if self.commit_attempted else 'cancelled_before_commit',
+            '已取消等待；启动切换结果未知，请重新扫描并核对固件构建' if self.commit_attempted else
+            '已取消；本次未提交启动切换，请核对设备连接状态')
+
+    def failed(self, exc):
+        return self.finish('unknown_after_commit' if self.commit_attempted else
+            'rejected' if isinstance(exc, (ValueError, LanApprovalError)) else 'failed_before_commit',
+            ('启动切换结果未知，请重新扫描并核对固件构建：' if self.commit_attempted else
+             '本次未提交启动切换：') + (str(exc) or type(exc).__name__))
+
+    def payload(self):
+        return dict(asdict(self), ok=self.outcome in ('already_current', 'verified'), busy=not bool(self.outcome))
+
+
+def image_metadata(image):
+    return dict(version=image[48:80].split(b'\0', 1)[0].decode('utf-8', errors='replace'),
+                build=image[176:208].hex(), size=len(image))
 
 
 def read_image(path):
     with Path(path).open('rb') as source:
         image = source.read(SLOT_SIZE + 1)
-    if not PREFIX_SIZE + 32 <= len(image) <= SLOT_SIZE:
+    return validate_image(image)
+
+
+def validate_image(image):
+    if type(image) is not bytes or not PREFIX_SIZE + 32 <= len(image) <= SLOT_SIZE:
         raise ValueError('镜像长度超出 v2mini 应用分区范围')
     if (image[0] != 0xE9 or image[12:14] != b'\x17\x00' or image[23] != 1 or
             image[32:36] != struct.pack('<I', 0xABCD5432) or
@@ -44,7 +86,16 @@ async def session(saved):
         build = await asyncio.wait_for(reader.readexactly(32), 5)
         yield reader, transport.writer, build
     finally:
-        await transport.close()
+        closing = asyncio.create_task(transport.close())
+        cancelled = False
+        while not closing.done():
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError:
+                cancelled = True
+        closing.result()
+        if cancelled:
+            raise asyncio.CancelledError
 
 
 async def expect(reader, code):
@@ -52,11 +103,28 @@ async def expect(reader, code):
         raise ValueError(OTA_REJECTED)
 
 
-async def install(saved, image, progress):
+async def install(saved, image, progress, state=None):
+    state = state if state is not None else OtaState()
+    try:
+        return await _install(saved, image, progress, state)
+    except asyncio.CancelledError:
+        state.cancelled()
+        raise
+    except Exception as exc:
+        state.failed(exc)
+        raise
+
+
+async def _install(saved, image, progress, state):
+    validate_image(image)
     expected_build = image[176:208]
+    state.target_build = expected_build.hex()
+    state.phase = 'connect'
     async with session(saved) as (reader, writer, running):
+        state.old_build = state.observed_build = running.hex()
         if running == expected_build:
-            return '设备已在运行所选固件'
+            return state.finish('already_current', '设备已在运行所选固件')
+        state.phase = 'upload'
         writer.write(struct.pack('<I', len(image)) + hashlib.sha256(image).digest() + image[:PREFIX_SIZE])
         await asyncio.wait_for(writer.drain(), 10)
         await expect_lan_ready(reader, b'SEND', 15, OTA_REJECTED)
@@ -65,23 +133,37 @@ async def install(saved, image, progress):
             writer.write(chunk)
             await asyncio.wait_for(writer.drain(), 10)
             progress(f'正在传输固件 {(start + len(chunk)) * 100 // len(image)}%')
+        state.phase = 'validate'
         await expect(reader, b'GOOD')
-        progress('镜像已校验，等待设备重启')
+        progress('镜像已校验，准备提交启动切换')
+        state.phase = 'commit'
+        # A write can reach the peer even when drain/receipt fails or is cancelled.
+        state.commit_attempted = True
         writer.write(b'BOOT')
         try:
             await asyncio.wait_for(writer.drain(), 5)
             await expect(reader, b'BOOT')
+            state.commit_acknowledged = True
         except (OSError, asyncio.IncompleteReadError, TimeoutError):
-            # The device can reboot before the receipt reaches the client.
             pass
 
-    deadline = time.monotonic() + 60
+    state.phase = 'verify'
+    state.observed_build = ''
+    progress('已确认启动切换，正在核对设备构建' if state.commit_acknowledged else
+             '已尝试启动切换但未收到完整确认，正在核对设备构建')
+    deadline = time.monotonic() + VERIFY_SECONDS
     while time.monotonic() < deadline:
         await asyncio.sleep(1)
         try:
+            # Only the saved address: no automatic discovery or BOOT retry.
             async with session(saved) as (_, __, running):
+                state.observed_build = running.hex()
                 if running == expected_build:
-                    return '升级完成，已通过 Wi-Fi 核对重启后的固件构建标识'
-        except (OSError, asyncio.IncompleteReadError, TimeoutError):
+                    return state.finish('verified', '升级完成，已通过 Wi-Fi 核对重启后的完整固件构建标识')
+        except (OSError, asyncio.IncompleteReadError, TimeoutError, ValueError, LanApprovalError):
             continue
-    raise ConnectionError('未确认设备运行新固件，请检查设备网络、地址和启动状态')
+    if state.observed_build == state.old_build:
+        return state.finish('unverified_old_build',
+            '未确认升级：观察到旧构建，可能未切换或已回退；请重新扫描并核对固件构建')
+    return state.finish('unknown_after_commit',
+        '启动切换后结果未知，请重新扫描并核对设备地址和完整固件构建')

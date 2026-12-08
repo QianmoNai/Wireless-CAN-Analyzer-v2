@@ -60,6 +60,22 @@ class ChannelLifecycleTests(unittest.TestCase):
         self.assertEqual(channel.name, '中间通道')
         self.assertEqual(channel.address, 'wifi:192.0.2.2')
 
+    def test_disconnect_all_skips_ota_on_runtime_thread(self):
+        from unittest.mock import Mock
+        import threading
+        for slot in (1,2):self.runtime.add(slot)
+        done=threading.Event();calls=[]
+        def setup():
+            for slot,channel in self.runtime.channels.items():
+                channel.enqueue=lambda name,args,slot=slot:calls.append((slot,name)) or True
+            self.runtime.channels[1].updating_firmware=True
+        self.runtime.loop.call_soon_threadsafe(setup)
+        self.runtime.disconnect_all()
+        self.runtime.loop.call_soon_threadsafe(done.set)
+        self.assertTrue(done.wait(1))
+        self.assertEqual(calls,[(2,'disconnect')])
+        self.runtime.channels[1].updating_firmware=False
+
     def test_remove_signal_reports_firmware_update_guard(self):
         self.runtime.add(1)
         channel = self.runtime.channels[1]

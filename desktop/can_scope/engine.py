@@ -89,6 +89,8 @@ class Channel:
         self.busy = False
         self.current = None
         self.updating_firmware = False
+        self.ota_queued = False
+        self.ota_state = None
         self.wifi_diagnostics = None
         self.usb_wifi_waiter = None
         self.usb_wifi_operation = None
@@ -117,8 +119,23 @@ class Channel:
         self.emit('networkMode', dict(mode=self.mode, busy=self.busy, paired=False,
                                       authenticated=False, ip=self.saved.get('ip', '')))
 
+    def ota_not_started(self, args, message):
+        from .firmware_update import OtaState
+        state = OtaState()
+        state.finish('cancelled_before_commit', message+'；本次未提交启动切换')
+        self.emit('otaResult', dict(state.payload(), operation=args[1] if len(args)>1 else 0))
+
     def submit(self, name, args):
         if self.closed:
+            return
+        if name == 'disconnectAll':
+            if self.updating_firmware or self.ota_queued:
+                return
+            name = 'disconnect'
+        if (self.updating_firmware or self.ota_queued) and name not in ('disconnect', 'delivered', 'networkState'):
+            if name == 'firmwareUpdate':
+                self.ota_not_started(args, '已有固件升级任务，本次未开始')
+            self.emit('error', dict(message='固件升级进行中，请等待完成'))
             return
         if self.busy and name in ('send', 'deviceSettings', 'blePair', 'uartSend',
                                   'manual', 'setPolling', 'subscribe', 'connectionMode'):
@@ -163,14 +180,22 @@ class Channel:
             if self.current:
                 self.current.cancel()
             while not self.commands.empty():
-                self.commands.get_nowait()
+                queued_name, queued_args, _ = self.commands.get_nowait()
+                if queued_name == 'firmwareUpdate':
+                    self.ota_not_started(queued_args, '已取消排队的升级')
+            self.ota_queued = False
             self.enqueue(name, args)
             return
-        self.enqueue(name, args)
+        if name == 'firmwareUpdate':
+            self.ota_queued = True
+        if not self.enqueue(name, args) and name == 'firmwareUpdate':
+            self.ota_queued = False
+            self.ota_not_started(args, '命令队列已满，升级未开始')
 
     def enqueue(self, name, args):
         try:
             self.commands.put_nowait((name, args, self.epoch))
+            return True
         except asyncio.QueueFull:
             if name == 'uartSend':
                 self.uart_progress = dict(id=args[0] if args else 0, confirmed=0, total=0, done=True, message='命令队列已满，未发送')
@@ -183,6 +208,9 @@ class Channel:
         while not self.closed:
             name, args, epoch = await self.commands.get()
             if epoch != self.epoch and name not in ('disconnect', 'connectionMode'):
+                if name == 'firmwareUpdate':
+                    self.ota_queued = False
+                    self.ota_not_started(args, '连接已变化，升级未开始')
                 continue
             self.current = asyncio.create_task(self.handle(name, args))
             try:
@@ -319,23 +347,33 @@ class Channel:
                 await self.disconnect('连接未完成')
                 raise
         elif name == 'firmwareUpdate':
-            from .firmware_update import install, read_image
+            from .firmware_update import install, read_image, validate_image, OtaState
+            if self.updating_firmware:
+                raise ValueError('固件升级进行中')
+            self.ota_queued = False
             self.updating_firmware = True
+            state = self.ota_state = OtaState()
+            operation = args[1] if len(args) > 1 else 0
+            def progress(message):
+                if self.ota_state is state and not state.outcome:
+                    self.emit('otaProgress', dict(state.payload(), message=message, operation=operation))
             try:
                 if not self.ready or self.mode != 'wifi':
                     raise ValueError('请先通过 Wi-Fi 连接需要升级的分析仪')
                 target = {k: self.saved[k] for k in ('id', 'ip') if k in self.saved}
-                image = await asyncio.to_thread(read_image, args[0])
+                image = validate_image(args[0]) if type(args[0]) is bytes else await asyncio.to_thread(read_image, args[0])
+                state.target_build = image[176:208].hex()
+                progress('镜像预检通过，正在暂停采集')
                 await self.disconnect('已暂停采集，准备更新固件')
-                def progress(message):
-                    self.emit('otaProgress', dict(message=message))
-                message = await install(target, image, progress)
+                await install(target, image, progress, state)
+            except asyncio.CancelledError:
+                state.cancelled()
+                raise
             except Exception as exc:
-                self.emit('otaResult', dict(ok=False, message=str(exc) or type(exc).__name__))
-            else:
-                self.emit('otaResult', dict(ok=True, message=message))
+                state.failed(exc)
             finally:
                 self.updating_firmware = False
+                self.emit('otaResult', dict(state.payload(), operation=operation))
         elif name == 'deviceSettings':
             if len(args) != 1 or not isinstance(args[0], dict) or set(args[0]) - {'network', 'data', 'baud'}:
                 raise ValueError('设备设置参数无效')

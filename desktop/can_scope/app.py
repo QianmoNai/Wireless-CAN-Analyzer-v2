@@ -199,6 +199,12 @@ class Runtime(QObject):
                 self.message.emit(slot, 'error', json.dumps(dict(message=str(e))))
         self.loop.call_soon_threadsafe(execute)
 
+    def disconnect_all(self):
+        def execute():
+            for channel in self.channels.values():
+                channel.submit('disconnectAll', [])
+        self.loop.call_soon_threadsafe(execute)
+
     def stop(self):
         async def shutdown():
             await asyncio.gather(*self.removals.values(), return_exceptions=True)
@@ -294,6 +300,8 @@ class Window(QMainWindow):
         self.js_errors = []
         self.ready = set()
         self.channel_states = {}
+        self.ota_requests = {}
+        self.ota_sequence = 0
         self.chart_window_state = None
         self.chart_window_slot = None
         self.chart_restore_generation = 0
@@ -562,8 +570,7 @@ class Window(QMainWindow):
             self.statusBar().showMessage('就绪')
 
     def disconnect_all_channels(self):
-        for slot in self.views:
-            self.runtime.call(slot, 'disconnect', [])
+        self.runtime.disconnect_all()
 
     def confirm_action(self, title, text, accept_label, destructive=False):
         """Ask with Chinese button labels; Qt's standard Yes/No ignore the UI language."""
@@ -739,6 +746,10 @@ class Window(QMainWindow):
     def deliver(self, slot, kind, payload):
         if kind in ('otaProgress', 'otaResult'):
             result = json.loads(payload)
+            if self.closing or self.ota_requests.get(slot) != result.get('operation'):
+                return
+            if kind == 'otaResult':
+                self.ota_requests.pop(slot, None)
             message = f"设备 {slot} · {result['message']}"
             self.statusBar().showMessage(message)
             if kind == 'otaResult':
@@ -768,14 +779,32 @@ class Window(QMainWindow):
 
     def update_firmware(self):
         slot = self.current_slot()
+        if slot in self.ota_requests:
+            self.statusBar().showMessage('该设备正在升级，请等待结果')
+            return
         state = self.channel_states.get(slot, {})
         if state.get('transport') != 'wifi' or state.get('value') != 'ready':
             QMessageBox.information(self, 'Wi-Fi 固件升级', '请先通过 Wi-Fi 连接要升级的分析仪。')
             return
         path, _ = QFileDialog.getOpenFileName(self, '选择 v2mini 应用固件', '', 'ESP32-C5 应用镜像 (*.bin)')
-        if path and self.confirm_action('Wi-Fi 固件升级',
-                f'将 {Path(path).name} 安装到设备 {slot}？采集会断开，写入成功后设备会重启。', '开始升级'):
-            self.runtime.call(slot, 'firmwareUpdate', [path])
+        if not path:
+            return
+        from .firmware_update import read_image, image_metadata
+        try:
+            image = read_image(path)
+            metadata = image_metadata(image)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, 'Wi-Fi 固件升级', str(exc))
+            return
+        if self.confirm_action('Wi-Fi 固件升级',
+                f'将 {Path(path).name} 安装到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
+                f'\n构建 SHA：{metadata["build"][:16]}…\n大小：{metadata["size"]} 字节'
+                '\n采集会断开；提交启动切换后会核对完整构建标识。', '开始升级'):
+            self.ota_sequence += 1
+            self.ota_requests[slot] = self.ota_sequence
+            # The confirmed snapshot is the exact byte sequence sent, even if
+            # the source file is replaced while the confirmation dialog is open.
+            self.runtime.call(slot, 'firmwareUpdate', [image, self.ota_sequence])
 
     def file_action(self, slot, name, args):
         if name == 'importConfig':

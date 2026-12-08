@@ -182,3 +182,135 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await ota.install(self.saved, self.image, lambda message: None)
         self.assertEqual((self.uploads,self.commits,self.running),(1,0,bytes(32)))
+
+class StateTests(unittest.IsolatedAsyncioTestCase):
+    async def scenario(self, reply=b'SENDGOODBOOT', observed=None, running=None, cancel_at=None):
+        image=test_image();state=ota.OtaState();writes=[];notices=[];count=0;clock=[0]
+        reader=asyncio.StreamReader();reader.feed_data(reply);reader.feed_eof()
+        def write(data):
+            writes.append(data)
+            if cancel_at=='boot' and data==b'BOOT':raise asyncio.CancelledError
+        writer=Mock(write=write,drain=AsyncMock())
+        @asynccontextmanager
+        async def session(_):
+            nonlocal count
+            count+=1
+            if count==1:
+                if cancel_at=='connect':raise asyncio.CancelledError
+                yield reader,writer,running or bytes(32)
+            elif observed is None:raise ConnectionResetError()
+            else:yield reader,writer,observed
+        async def sleep(_):
+            if cancel_at=='verify':raise asyncio.CancelledError
+            clock[0]+=1
+        def progress(message):
+            notices.append(message)
+            if cancel_at=='upload':raise asyncio.CancelledError
+        with patch.object(ota,'session',session),patch.object(ota,'VERIFY_SECONDS',2),patch.object(ota.time,'monotonic',lambda:clock[0]),patch.object(ota.asyncio,'sleep',sleep):
+            try:await ota.install({},image,progress,state)
+            except (ValueError,asyncio.CancelledError):pass
+        return state,writes,notices
+
+    async def test_outcomes_and_no_false_rollback(self):
+        for reply,observed,outcome,ack in [
+            (b'SENDGOODBOOT',test_image()[176:208],'verified',True),
+            (b'SENDGOOD',test_image()[176:208],'verified',False),
+            (b'SENDGOODBOOT',bytes(32),'unverified_old_build',True),
+            (b'SENDGOOD',bytes(32),'unverified_old_build',False),
+            (b'SENDGOOD',None,'unknown_after_commit',False),
+            (b'SENDFAIL',None,'rejected',False),
+            (b'FAIL',None,'rejected',False)]:
+            with self.subTest(outcome=outcome,reply=reply):
+                state,writes,notices=await self.scenario(reply,observed)
+                self.assertEqual(state.outcome,outcome);self.assertEqual(state.commit_acknowledged,ack)
+                self.assertEqual(writes.count(b'BOOT'),int(state.commit_attempted))
+                self.assertNotIn('已回滚',state.message)
+                self.assertEqual(state.payload()['ok'],outcome=='verified')
+                if outcome=='unverified_old_build':self.assertIn('可能未切换或已回退',state.message)
+        state,writes,_=await self.scenario(running=test_image()[176:208])
+        self.assertEqual(state.outcome,'already_current');self.assertFalse(writes)
+        # A shared short hash must not suffice to verify a build.
+        collision=test_image()[176:192]+bytes(16)
+        state,_,_=await self.scenario(observed=collision)
+        self.assertEqual(state.outcome,'unknown_after_commit')
+
+    async def test_cancellation_at_each_boundary(self):
+        for phase in ('connect','upload','boot','verify'):
+            state,writes,_=await self.scenario(cancel_at=phase)
+            self.assertEqual(state.outcome,'unknown_after_commit' if phase in ('boot','verify') else 'cancelled_before_commit')
+            self.assertEqual(state.commit_attempted,phase in ('boot','verify'))
+            self.assertEqual(writes.count(b'BOOT'),int(state.commit_attempted))
+
+    async def test_engine_repeated_cancel_single_terminal_and_no_late_progress(self):
+        from can_scope.engine import Channel
+        for committed in (False,True):
+            events=[];entered=asyncio.Event();cleanup=asyncio.Event();release=asyncio.Event();callbacks=[]
+            channel=Channel(lambda *args:events.append(args));channel.ready=True;channel.mode='wifi'
+            async def install(saved,image,progress,state):
+                callbacks.append(progress);state.commit_attempted=committed;entered.set()
+                try:await asyncio.Future()
+                finally:
+                    cleanup.set();await release.wait()
+            with patch.object(ota,'install',install):
+                task=asyncio.create_task(channel.handle('firmwareUpdate',[test_image(),42]))
+                await entered.wait();channel.current=task
+                channel.submit('disconnectAll',[]);self.assertFalse(task.cancelling())
+                channel.submit('firmwareUpdate',[test_image(),43]);self.assertEqual(channel.commands.qsize(),0)
+                task.cancel();await cleanup.wait();task.cancel();release.set()
+                with self.assertRaises(asyncio.CancelledError):await task
+            terminal=[data for kind,data in events if kind=='otaResult' and data['operation']==42]
+            self.assertEqual(len(terminal),1);self.assertFalse(channel.updating_firmware)
+            self.assertEqual(terminal[0]['outcome'],'unknown_after_commit' if committed else 'cancelled_before_commit')
+            before=len(events);callbacks[0]('late');self.assertEqual(len(events),before)
+            channel.current=None;await channel.close()
+
+    async def test_precommit_failure_and_queue_guards(self):
+        from can_scope.engine import Channel
+        events=[];channel=Channel(lambda *args:events.append(args));channel.ready=True;channel.mode='wifi'
+        with patch.object(ota,'session',side_effect=ConnectionError('offline')):
+            await channel.handle('firmwareUpdate',[test_image(),1])
+        result=[v for k,v in events if k=='otaResult'][-1]
+        self.assertEqual(result['outcome'],'failed_before_commit');self.assertFalse(channel.updating_firmware)
+        channel.submit('firmwareUpdate',[test_image(),2]);channel.submit('firmwareUpdate',[test_image(),3])
+        self.assertEqual(channel.commands.qsize(),1)
+        channel.submit('disconnectAll',[]);self.assertEqual(channel.commands.qsize(),1)
+        channel.submit('disconnect',[]);self.assertFalse(channel.ota_queued)
+        self.assertEqual([v['operation'] for k,v in events if k=='otaResult'],[1,3,2])
+        await channel.close()
+
+    async def test_session_close_survives_repeated_cancel(self):
+        entered=asyncio.Event();release=asyncio.Event();closed=asyncio.Event()
+        async def close():entered.set();await release.wait();closed.set()
+        reader=asyncio.StreamReader();reader.feed_data(b'OTA1'+bytes(32))
+        transport=Mock(open_authenticated=AsyncMock(return_value=reader),close=close)
+        async def use():
+            async with ota.session({'ip':'127.0.0.1'}):await asyncio.Future()
+        with patch.object(ota,'LanTransport',return_value=transport):
+            task=asyncio.create_task(use());await asyncio.sleep(0.01);task.cancel();await entered.wait()
+            task.cancel();release.set()
+            with self.assertRaises(asyncio.CancelledError):await task
+        self.assertTrue(closed.is_set())
+
+class OtaUiTests(unittest.TestCase):
+    def test_preflight_sends_confirmed_snapshot_and_ignores_late_events(self):
+        from types import SimpleNamespace
+        from can_scope import app
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'app.bin';image=test_image();path.write_bytes(image)
+            bar=Mock();runtime=Mock();prompts=[]
+            window=SimpleNamespace(current_slot=lambda:1,channel_states={1:dict(transport='wifi',value='ready')},
+                ota_requests={},ota_sequence=0,runtime=runtime,statusBar=lambda:bar,closing=False)
+            def confirm(*args):
+                prompts.append(args);path.write_bytes(b'replaced after preview');return True
+            window.confirm_action=confirm
+            with patch.object(app.QFileDialog,'getOpenFileName',return_value=(str(path),'')):
+                app.Window.update_firmware(window)
+            runtime.call.assert_called_once_with(1,'firmwareUpdate',[image,1])
+            self.assertIn(image[176:208].hex()[:16],prompts[0][1])
+            with patch.object(app.QMessageBox,'information') as show:
+                app.Window.deliver(window,1,'otaProgress','{"operation":0,"message":"stale"}')
+                self.assertFalse(bar.showMessage.called)
+                app.Window.deliver(window,1,'otaResult','{"operation":1,"message":"verified","ok":true}')
+                self.assertEqual(window.ota_requests,{})
+                app.Window.deliver(window,1,'otaResult','{"operation":1,"message":"late","ok":true}')
+                self.assertEqual(show.call_count,1)
