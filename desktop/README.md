@@ -3,7 +3,7 @@
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Doc index](../docs/README.md).
 
 
-适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。桌面端为 2.0.5，配套 C5 固件 2.0.17，Android 为 2.0.4；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
+适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。本仓源码版本分别为桌面端 2.0.5、C5 固件 2.0.17、Android 2.0.4；这些组件独立版本不表示已部署或已完成实机验收；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
 
 - 设备设置显示芯片、硬件配置、固件版本、协议兼容性、当前 CAN 端口。C5 CAN1=CN6，CAN2=CN5；固件同时运行两路控制器，每路可独立选择经典 CAN 或 CAN FD，发送时按通道指定。`CONFIG_CAN_LOCAL_PORT` 只决定旧单路入口的默认端口。
 - BLE 为低功耗 GATT；Linux 用 Bleak/BlueZ，Windows 用 Bleak/WinRT，不需要经典蓝牙 SPP。BLE、USB 和 Wi-Fi 默认直接连接，Wi-Fi 保留 TLS 1.2 传输。
@@ -65,9 +65,9 @@ Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.17 免认证固�
 
 ## 功能
 
-- 新增 [USB直连](../docs/USB.md)：CAN / UART 共用原生 USB 接口，免配网，v2 需 C5 2.0.4；设备红色界面。
+- 新增 [USB直连](../docs/USB.md)：CAN / UART 共用原生 USB 接口，免配网，v2 使用 C5 构建；v2mini 以红色 WS2812 指示 USB。
 
-- 新增 UART 无线串口：通过蓝牙或 Wi-Fi 双向收发 HEX / UTF-8，在主机“设备设置”选择 CAN 或 UART；支持波特率状态、丢弃统计、分段完成确认。v2 需配套 C5 2.0.4。
+- 新增 UART 无线串口：通过蓝牙或 Wi-Fi 双向收发 HEX / UTF-8，在主机“设备设置”选择 CAN 或 UART；支持波特率状态、丢弃统计、分段完成确认。v2 使用配套 C5 构建。
 
 - 最多四个设备标签页（设备 1～4），每台设备可选蓝牙、Wi-Fi 或 USB直连，独立保存电机配置与帧记录上限。界面中「设备 N」指一台分析仪，「CAN1 / CAN2 通道」指它的物理 CAN 口。
 - 工具栏「＋ 添加设备」新建标签页；选中设备标签后点「删除当前设备」并确认，即可断开并移除该设备。至少保留一台设备。重新添加同编号设备时会恢复它的本地配置。
@@ -121,9 +121,9 @@ Linux Qt WebEngine 需要桌面图形库、NSS、音频基础库和中文字体�
 
 USB：在主机“设备设置”选择 USB直连，连接原生 USB 口，电脑端选择 USB直连后扫描并选择串口。外接单片机继续接 TX/RX 引脚。 默认只列出带 USB 信息的端口，并优先显示 ESP32 原生 USB 候选；需要时勾选“显示系统串口 / 缺少 USB 描述的端口”。扫描只读取端口信息，不打开串口，候选仍需连接验证。
 
-1. 在主机“设备设置”选择 BLE 模式；桌面程序选蓝牙，点击连接设备、扫描并连接。每台设备同一时间只连接一个上位机，请先断开手机 App。
+1. 在设备上长按 K1 切到 BLE，或在数据连接前用 USB 管理命令设置 BLE；桌面程序选蓝牙，点击连接设备、扫描并连接。每台设备同一时间只连接一个上位机，请先断开手机 App。
 2. 首次使用 Wi-Fi 时，在电脑通过蓝牙连接，进入设备设置读取网络状态、扫描 Wi-Fi 并输入网络名称和密码。
-3. 完成配网后，在主机“设备设置”切换 Wi-Fi 模式，桌面端对应设备也切换 Wi-Fi。电脑与设备处于同一局域网。可搜索或填写主机连接状态中的设备 IP。UDP 32323 发现失败时仍可手动连接 TCP 32323。
+3. 完成配网后，在设备上长按 K1 切换 Wi-Fi，或使用 USB 管理命令；桌面端对应设备也切换 Wi-Fi。电脑与设备处于同一局域网。可搜索或填写主机连接状态中的设备 IP。UDP 32323 发现失败时仍可手动连接 TCP 32323。
 4. 可直接搜索局域网设备或手动填写设备 IP。每个设备标签页分别保存所选设备的 ID 和地址。
 
 C5 配网请使用本程序的设备设置页。[终端 Wi-Fi 配网脚本](../docs/WIFI_PROVISION.md)保留了 v1 台架的固定设备 ID 和端口限制，不是通用 C5 入口，不要套用旧设备地址。
@@ -157,7 +157,7 @@ python desktop/main.py --smoke desktop/build/smoke.png
 
 参考：[Qt 桌面部署](https://doc.qt.io/qtforpython-6/deployment/index.html)、[Bleak 支持平台](https://bleak.readthedocs.io/en/stable/)。
 
-### 无线串口（v2 2.0.4）
+### 无线串口（v2）
 
 最新源码共用 App 的 UART 页面。在主机“设备设置”切到 UART 后，通过原有蓝牙或 Wi-Fi 连接即可接收/发送 HEX 或 UTF-8 字节，在主机“设备设置”切回 CAN 后恢复 CAN 页面。C5 H1：TX=GPIO11、RX=GPIO12，默认 115200 / 8N1（v1 S3 的 43/44 不适用），接线和吞吐边界见 [无线串口说明](../docs/UART.md)。v2 从当前源码运行或在对应系统重新打包。
 

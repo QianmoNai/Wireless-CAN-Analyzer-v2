@@ -187,7 +187,7 @@ cd Wireless-CAN-Analyzer-v2
 | 用 USB 连接电脑 | 设备切到 USB 直连（长按 K1，或用 USB 管理命令），插入 GPIO13 / 14 的原生 USB 口，桌面端扫描串口；见 [USB 指南](docs/USB.md) |
 | 收发单片机串口数据 | 长按 K2，或在客户端「远程设置」选择 UART 和相同波特率；与外部单片机交叉接线并共地。见 [UART 指南](docs/UART.md) |
 | 调整界面外观 | 打开「应用设置」选择界面模式、主题色、深色背景、圆角和对比度；改动同步到所有设备 |
-| 不用上位机做双机转发 | 两台 v2mini（2.0.11 起）分别选 A / B，K2 短按选号，K1 短按保存，同号自动连接。见[编号直连](docs/DUAL_CAN.md#v2mini-编号直连) |
+| 不用上位机做双机转发 | 两台 v2mini（2.0.11 起）分别选 A / B，K1 短按编号 +1、K2 短按 −1，双键同时短按确认，同号自动连接。见[编号直连](docs/DUAL_CAN.md#v2mini-编号直连) |
 
 <a id="hardware"></a>
 
@@ -324,7 +324,7 @@ desktop/.venv/bin/python -m unittest discover -s desktop/tests -v
 ---
 
 <p align="center">
-  <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer">GitHub</a> ·
+  <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2">GitHub</a> ·
   <a href="https://gitee.com/qianmonai/Wireless-CAN-Analyzer">Gitee</a> ·
   <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/releases">Releases</a>
 </p>

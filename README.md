@@ -152,7 +152,7 @@ LAN TLS 1.2 encrypts the session. Current C5 firmware does not require BLE pairi
 | Long-press K1 (GPIO0) for about 1 second | Cycle the link: BLE → Wi-Fi → USB → device A (green) → device B (yellow) → BLE |
 | Long-press K2 (GPIO1) for about 1 second | Toggle CAN / UART |
 | Long-press K1 and K2 together for about 1 second | Toggle mute |
-| In A/B mode, short K1 / K2, then a short press of both | Step the bridge number up or down, then confirm. See [numbered pairing](docs/DUAL_CAN.md) |
+| In A/B mode, short K1 / K2, then a short press of both | K1 increments the bridge number; K2 decrements it. Short-press both to confirm. See [numbered pairing](docs/DUAL_CAN.md) |
 
 SW1 and SW2 are hardware 120 Ω termination switches, not firmware controls.
 
