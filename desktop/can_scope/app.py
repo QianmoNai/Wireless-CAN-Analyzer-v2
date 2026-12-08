@@ -122,7 +122,7 @@ def accent_on(accent):
 
 class Runtime(QObject):
     message = Signal(int, str, str)
-    removed = Signal(int, str)
+    removed = Signal(int, str, bool)
     def __init__(self, folder):
         super().__init__()
         self.folder = folder
@@ -164,10 +164,10 @@ class Runtime(QObject):
                 return
             channel = self.channels.get(slot)
             if channel is None:
-                self.removed.emit(slot, '')
+                self.removed.emit(slot, '', True)
                 return
-            if channel.updating_firmware:
-                self.removed.emit(slot, '请等待固件升级完成后再删除设备')
+            if channel.updating_firmware or channel.ota_queued:
+                self.removed.emit(slot, '请等待固件升级完成后再删除设备', False)
                 return
             self.removals[slot] = asyncio.current_task()
             error = ''
@@ -185,7 +185,7 @@ class Runtime(QObject):
                 del self.removals[slot]
             # Messages and this completion share one sending thread. The GUI
             # can reuse the slot after receiving this final queued signal.
-            self.removed.emit(slot, error)
+            self.removed.emit(slot, error, True)
         asyncio.run_coroutine_threadsafe(retire(), self.loop)
 
     def call(self, slot, name, args):
@@ -590,18 +590,25 @@ class Window(QMainWindow):
         if len(self.views) <= 1 or self.removing_slot is not None:
             return
         slot = self.current_slot()
+        if slot in self.ota_requests:
+            self.statusBar().showMessage('请等待固件升级完成后再删除设备')
+            return
         if self.confirm_action('删除当前设备',
                 f'断开连接并删除设备 {slot}？本地配置将保留，再次添加该编号时可恢复。', '删除', destructive=True):
+            if slot not in self.views or slot in self.ota_requests or self.removing_slot is not None:
+                return
             self.removing_slot = slot
             self.update_channel_actions()
             self.views[slot].setEnabled(False)
             self.runtime.remove(slot)
 
-    @Slot(int, str)
-    def channel_removed(self, slot, error):
+    @Slot(int, str, bool)
+    def channel_removed(self, slot, error, retired):
         if slot != self.removing_slot:
             return
         self.removing_slot = None
+        if retired:
+            self.ota_requests.pop(slot, None)
         view = self.views[slot]
         if not error:
             try:
@@ -779,6 +786,9 @@ class Window(QMainWindow):
 
     def update_firmware(self):
         slot = self.current_slot()
+        if slot not in self.views or self.removing_slot == slot or self.closing:
+            return
+        view = self.views[slot]
         if slot in self.ota_requests:
             self.statusBar().showMessage('该设备正在升级，请等待结果')
             return
@@ -800,6 +810,12 @@ class Window(QMainWindow):
                 f'将 {Path(path).name} 安装到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
                 f'\n构建 SHA：{metadata["build"][:16]}…\n大小：{metadata["size"]} 字节'
                 '\n采集会断开；提交启动切换后会核对完整构建标识。', '开始升级'):
+            if (self.closing or self.views.get(slot) is not view or self.removing_slot == slot
+                    or slot in self.ota_requests):
+                return
+            state = self.channel_states.get(slot, {})
+            if state.get('transport') != 'wifi' or state.get('value') != 'ready':
+                return
             self.ota_sequence += 1
             self.ota_requests[slot] = self.ota_sequence
             # The confirmed snapshot is the exact byte sequence sent, even if

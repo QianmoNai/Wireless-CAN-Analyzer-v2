@@ -25,7 +25,7 @@ class ChannelLifecycleTests(unittest.TestCase):
         self.folder = Path(self.temp.name)
         self.events = []
         self.runtime = Runtime(self.folder)
-        self.runtime.removed.connect(lambda slot, error: self.events.append((slot, error)))
+        self.runtime.removed.connect(lambda slot, error, retired: self.events.append((slot, error, retired)))
 
     def tearDown(self):
         self.runtime.stop()
@@ -48,7 +48,7 @@ class ChannelLifecycleTests(unittest.TestCase):
         self.runtime.call(2, 'networkState', [])
         self.runtime.remove(2)
         self.wait_for(lambda: self.events)
-        self.assertEqual(self.events, [(2, '')])
+        self.assertEqual(self.events, [(2, '', True)])
         self.assertEqual(set(self.runtime.channels), {1, 3})
         self.assertEqual(json.loads((self.folder / 'connection-2.json').read_text()), saved)
 
@@ -82,8 +82,47 @@ class ChannelLifecycleTests(unittest.TestCase):
         channel.updating_firmware = True
         self.runtime.remove(1)
         self.wait_for(lambda: self.events)
-        self.assertEqual(self.events, [(1, '请等待固件升级完成后再删除设备')])
+        self.assertEqual(self.events, [(1, '请等待固件升级完成后再删除设备', False)])
         self.assertIn(1, self.runtime.channels)
+
+    def test_queued_update_blocks_retirement_then_slot_is_reusable(self):
+        import threading
+        self.runtime.add(1)
+        channel = self.runtime.channels[1]
+        done = threading.Event()
+        async def block(name, args):
+            await asyncio.Future()
+        def queue():
+            channel.handle = block
+            channel.submit('networkInfo', [])
+            channel.submit('firmwareUpdate', [b'unused', 7])
+            done.set()
+        self.runtime.loop.call_soon_threadsafe(queue)
+        self.assertTrue(done.wait(1))
+        self.runtime.remove(1)
+        self.wait_for(lambda: self.events)
+        self.assertFalse(self.events[-1][2])
+        self.assertIs(self.runtime.channels[1], channel)
+        self.runtime.call(1, 'disconnect', [])
+        self.runtime.remove(1)
+        self.wait_for(lambda: len(self.events) == 2)
+        self.assertEqual(self.events[-1], (1, '', True))
+        self.runtime.add(1)
+        self.assertIsNot(self.runtime.channels[1], channel)
+
+    def test_close_failure_reports_retired_instance(self):
+        from unittest.mock import AsyncMock
+        self.runtime.add(1)
+        channel = self.runtime.channels[1]
+        original = channel.close
+        async def fail():
+            await original()
+            raise OSError('close failed')
+        channel.close = fail
+        self.runtime.remove(1)
+        self.wait_for(lambda: self.events)
+        self.assertTrue(self.events[-1][2])
+        self.assertIsNot(self.runtime.channels[1], channel)
 
 
 class TransportCleanupTests(unittest.IsolatedAsyncioTestCase):

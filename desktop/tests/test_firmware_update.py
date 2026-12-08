@@ -299,7 +299,8 @@ class OtaUiTests(unittest.TestCase):
             path=Path(folder)/'app.bin';image=test_image();path.write_bytes(image)
             bar=Mock();runtime=Mock();prompts=[]
             window=SimpleNamespace(current_slot=lambda:1,channel_states={1:dict(transport='wifi',value='ready')},
-                ota_requests={},ota_sequence=0,runtime=runtime,statusBar=lambda:bar,closing=False)
+                ota_requests={},ota_sequence=0,runtime=runtime,statusBar=lambda:bar,closing=False,
+                views={1:Mock()},removing_slot=None)
             def confirm(*args):
                 prompts.append(args);path.write_bytes(b'replaced after preview');return True
             window.confirm_action=confirm
@@ -314,3 +315,36 @@ class OtaUiTests(unittest.TestCase):
                 self.assertEqual(window.ota_requests,{})
                 app.Window.deliver(window,1,'otaResult','{"operation":1,"message":"late","ok":true}')
                 self.assertEqual(show.call_count,1)
+
+    def test_removal_admission_and_dialog_recheck(self):
+        from types import SimpleNamespace
+        from can_scope import app
+        window=SimpleNamespace(current_slot=lambda:1,views={1:Mock()},removing_slot=1,
+            closing=False,ota_requests={},channel_states={1:dict(transport='wifi',value='ready')},
+            runtime=Mock(),statusBar=Mock(),ota_sequence=0)
+        with patch.object(app.QFileDialog,'getOpenFileName') as dialog:
+            app.Window.update_firmware(window)
+            dialog.assert_not_called()
+            window.removing_slot=None;window.views.clear()
+            app.Window.update_firmware(window)
+            dialog.assert_not_called()
+        window.views[1]=Mock()
+        def confirm(*_):window.removing_slot=1;return True
+        window.confirm_action=confirm
+        with patch.object(app.QFileDialog,'getOpenFileName',return_value=('app.bin','')),patch.object(ota,'read_image',return_value=test_image()):
+            app.Window.update_firmware(window)
+        window.runtime.call.assert_not_called()
+        self.assertEqual(window.ota_requests,{})
+
+    def test_retirement_clears_request_before_layout_save_or_close_error(self):
+        from types import SimpleNamespace
+        from can_scope import app
+        for error,retired in [('',True),('close failed',True),('OTA guard',False)]:
+            with self.subTest(error=error):
+                window=SimpleNamespace(removing_slot=1,views={1:Mock()},ota_requests={1:7},
+                    save_slots=Mock(side_effect=OSError('save failed')),runtime=Mock(),channel_states={},
+                    tabs=Mock(),refresh_connection_status=Mock(),update_channel_actions=Mock())
+                with patch.object(app.QMessageBox,'warning'):
+                    app.Window.channel_removed(window,1,error,retired)
+                self.assertEqual(window.ota_requests,{} if retired else {1:7})
+                if not error:window.runtime.add.assert_called_once_with(1)
