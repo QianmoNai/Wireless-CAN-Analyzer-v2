@@ -313,6 +313,74 @@ class StateTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):await task
         self.assertTrue(closed.is_set())
 
+class OtaNotificationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_queued_and_running_notifications_keep_latest_state_without_writes(self):
+        import json
+        from can_scope.engine import Channel
+        for phase in ('ota_queued','updating_firmware'):
+            events=[];channel=Channel(lambda *args:events.append(args))
+            channel.ready=True;channel.write=AsyncMock()
+            setattr(channel,phase,True)
+            row=dict(key='motor',family='dm',sampleHz=100)
+            for _ in range(100):
+                channel.submit('dashboard',[json.dumps([row])])
+                channel.submit('showDetail',['motor'])
+                channel.submit('setChannelVisible',[False])
+                channel.submit('setMonitorVisible',[False])
+            self.assertEqual(channel.roster,[row]);self.assertEqual(channel.detail,'motor')
+            self.assertFalse(channel.channel_visible);self.assertFalse(channel.monitor_visible)
+            channel.polls['motor']=(1,100,0);channel.query_metrics['motor']={}
+            channel.submit('dashboard',['[]'])
+            self.assertEqual(channel.detail,'');self.assertFalse(channel.polls)
+            self.assertFalse(channel.query_metrics)
+            channel.submit('leaveDetail',[])
+            self.assertTrue(channel.commands.empty());channel.write.assert_not_awaited()
+            self.assertFalse(events)
+            for name,args in [('dashboard',['{}']),('setChannelVisible',[0]),('showDetail',['missing']),('leaveDetail',[1])]:
+                with self.assertRaises(ValueError):channel.submit(name,args)
+            channel.submit('firmwareUpdate',[test_image(),2])
+            self.assertEqual([k for k,v in events],['otaResult'])
+            for name in ('scan','manual','send','deviceSettings'):
+                channel.submit(name,[])
+            self.assertEqual(sum(k=='error' for k,v in events),4)
+            setattr(channel,phase,False)
+            await channel.close()
+
+    async def test_preflight_failure_reconciles_once_with_latest_visibility(self):
+        from can_scope.engine import Channel
+        from can_scope.protocol import packet
+        for capabilities,expected in [(64|128,3),(64,1)]:
+            channel=Channel(lambda *_:None);channel.ready=True;channel.mode='wifi'
+            channel.capabilities=capabilities
+            channel.submit('firmwareUpdate',[b'invalid',1])
+            for _ in range(20):channel.submit('setChannelVisible',[False])
+            name,args,_=channel.commands.get_nowait()
+            await channel.handle(name,args)
+            self.assertTrue(channel.ready);self.assertEqual(channel.commands.qsize(),1)
+            name,args,_=channel.commands.get_nowait()
+            async def ack(p,*_):return packet(10,a=p[2],b=p[3],token=channel.revision)
+            channel.acknowledge=AsyncMock(side_effect=ack)
+            await channel.handle(name,args)
+            self.assertEqual(channel.applied_mode,expected)
+            self.assertEqual(channel.acknowledge.await_count,1)
+            await channel.close()
+
+    async def test_notifications_during_success_and_unknown_are_retained_for_reconnect(self):
+        from can_scope.engine import Channel
+        for outcome in ('verified','unknown_after_commit','cancelled_before_commit'):
+            channel=Channel(lambda *_:None);channel.ready=True;channel.mode='wifi'
+            async def install(saved,image,progress,state):
+                channel.submit('setChannelVisible',[False])
+                channel.submit('setMonitorVisible',[False])
+                if outcome=='cancelled_before_commit':raise asyncio.CancelledError
+                state.finish(outcome,'test')
+            with patch.object(ota,'install',install):
+                try:await channel.handle('firmwareUpdate',[test_image(),1])
+                except asyncio.CancelledError:pass
+            self.assertFalse(channel.ready);self.assertFalse(channel.channel_visible)
+            self.assertFalse(channel.monitor_visible);self.assertTrue(channel.commands.empty())
+            await channel.close()
+
 class OtaUiTests(unittest.TestCase):
     def test_preflight_sends_confirmed_snapshot_and_ignores_late_events(self):
         from types import SimpleNamespace

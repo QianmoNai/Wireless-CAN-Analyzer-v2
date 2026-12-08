@@ -91,6 +91,7 @@ class Channel:
         self.updating_firmware = False
         self.ota_queued = False
         self.ota_state = None
+        self.ota_ui_dirty = False
         self.wifi_diagnostics = None
         self.usb_wifi_waiter = None
         self.usb_wifi_operation = None
@@ -125,6 +126,54 @@ class Channel:
         state.finish('cancelled_before_commit', message+'；本次未提交启动切换')
         self.emit('otaResult', dict(state.payload(), operation=args[1] if len(args)>1 else 0))
 
+    UI_NOTIFICATIONS = ('dashboard', 'setMonitorVisible', 'setChannelVisible', 'showDetail', 'leaveDetail')
+
+    def update_ui_state(self, name, args):
+        """Validate and retain desired state without writing to the device."""
+        changed, removed = False, []
+        if name == 'dashboard':
+            if len(args) != 1:
+                raise ValueError('电机列表无效')
+            rows = json.loads(args[0])
+            if (not isinstance(rows, list) or len(rows) > 32 or
+                    any(not isinstance(m, dict) or not isinstance(m.get('key'), str) for m in rows)):
+                raise ValueError('电机列表无效')
+            signature = [(m['key'], m.get('sampleHz', 100), m.get('portFeedback', False)) for m in rows]
+            keys = {m['key'] for m in rows}
+            self.roster = rows
+            changed = signature != self.signature
+            self.signature = signature
+            for key, (identifier, hz, _) in list(self.polls.items()):
+                if key not in keys:
+                    self.polls.pop(key, None)
+                    self.query_metrics.pop(key, None)
+                    removed.append([key, identifier, False, hz])
+            if self.detail and self.detail not in keys:
+                self.detail = ''
+                changed = True
+        elif name in ('setMonitorVisible', 'setChannelVisible'):
+            if len(args) != 1 or type(args[0]) is not bool:
+                raise ValueError('页面状态无效')
+            field = 'monitor_visible' if name == 'setMonitorVisible' else 'channel_visible'
+            changed = getattr(self, field) != args[0]
+            setattr(self, field, args[0])
+        elif name == 'showDetail':
+            if len(args) != 1 or args[0] not in [m['key'] for m in self.roster]:
+                raise ValueError('电机不在当前列表')
+            changed = self.detail != args[0]
+            self.detail = args[0]
+        elif name == 'leaveDetail':
+            if args:
+                raise ValueError('页面状态无效')
+            changed = bool(self.detail)
+            self.detail = ''
+        return changed, removed
+
+    def reconcile_ota_ui(self):
+        dirty, self.ota_ui_dirty = self.ota_ui_dirty, False
+        if dirty and self.ready and not self.closed:
+            self.enqueue('subscribe', [])
+
     def submit(self, name, args):
         if self.closed:
             return
@@ -132,9 +181,14 @@ class Channel:
             if self.updating_firmware or self.ota_queued:
                 return
             name = 'disconnect'
+        if (self.updating_firmware or self.ota_queued) and name in self.UI_NOTIFICATIONS:
+            changed, _ = self.update_ui_state(name, args)
+            self.ota_ui_dirty |= changed
+            return
         if (self.updating_firmware or self.ota_queued) and name not in ('disconnect', 'delivered', 'networkState'):
             if name == 'firmwareUpdate':
                 self.ota_not_started(args, '已有固件升级任务，本次未开始')
+                return
             self.emit('error', dict(message='固件升级进行中，请等待完成'))
             return
         if self.busy and name in ('send', 'deviceSettings', 'blePair', 'uartSend',
@@ -159,20 +213,11 @@ class Channel:
         if name == 'networkState':
             self.network_state()
             return
-        if name == 'dashboard':
-            rows = json.loads(args[0])
-            if not isinstance(rows, list) or len(rows) > 32:
-                raise ValueError('电机列表无效')
-            signature = [(m['key'], m.get('sampleHz', 100), m.get('portFeedback', False)) for m in rows]
-            self.roster = rows
-            keys = {m['key'] for m in rows}
-            for key, (identifier, hz, _) in list(self.polls.items()):
-                if key not in keys:
-                    self.polls.pop(key, None)
-                    self.query_metrics.pop(key, None)
-                    self.enqueue('setPolling', [key, identifier, False, hz])
-            if signature != self.signature:
-                self.signature = signature
+        if name in self.UI_NOTIFICATIONS:
+            changed, removed = self.update_ui_state(name, args)
+            for arguments in removed:
+                self.enqueue('setPolling', arguments)
+            if changed:
                 self.enqueue('subscribe', [])
             return
         if name == 'disconnect':
@@ -382,6 +427,7 @@ class Channel:
             finally:
                 self.updating_firmware = False
                 self.emit('otaResult', dict(state.payload(), operation=operation))
+                self.reconcile_ota_ui()
         elif name == 'deviceSettings':
             if len(args) != 1 or not isinstance(args[0], dict) or set(args[0]) - {'network', 'data', 'baud'}:
                 raise ValueError('设备设置参数无效')
@@ -485,6 +531,8 @@ class Channel:
                 self.emit('queryState', dict(key=key, enabled=retained, message='配置未应用，保持原查询' if retained else '未确认，停止续租；设备最多 3 秒后到期'))
                 raise
         elif name == 'renew':
+            if self.ota_queued or self.updating_firmware:
+                return
             if not self.ready:
                 return
             for key, (identifier, hz, previous) in list(self.polls.items()):
@@ -499,21 +547,12 @@ class Channel:
                     self.polls.pop(key, None)
                     self.query_metrics.pop(key, None)
                     self.emit('queryState', dict(key=key, enabled=False, message='查询确认超时，已停止续租'))
-        elif name in ('setMonitorVisible', 'setChannelVisible'):
-            if len(args) != 1 or type(args[0]) is not bool:
-                raise ValueError('页面状态无效')
-            field = 'monitor_visible' if name == 'setMonitorVisible' else 'channel_visible'
-            if getattr(self, field) != args[0]:
-                setattr(self, field, args[0])
+        elif name in self.UI_NOTIFICATIONS:
+            changed, _ = self.update_ui_state(name, args)
+            if self.updating_firmware or self.ota_queued:
+                self.ota_ui_dirty |= changed
+            elif changed:
                 await self.subscribe()
-        elif name == 'showDetail':
-            if args[0] not in [m['key'] for m in self.roster]:
-                raise ValueError('电机不在当前列表')
-            self.detail = args[0]
-            await self.subscribe()
-        elif name == 'leaveDetail':
-            self.detail = ''
-            await self.subscribe()
         elif name == 'subscribe':
             await self.subscribe()
         elif name == 'wifiConfigure':
@@ -657,6 +696,9 @@ class Channel:
                 self.uart_job = None
 
     async def subscribe(self):
+        if self.ota_queued or self.updating_firmware:
+            self.ota_ui_dirty = True
+            return
         if not self.ready or self.uart:
             return
         supported = bool(self.capabilities & 128)
@@ -899,7 +941,7 @@ class Channel:
     async def maintenance(self):
         while True:
             await asyncio.sleep(.5)
-            if self.ready and self.polls and not self.busy and self.commands.empty():
+            if self.ready and self.polls and not self.busy and not self.ota_queued and not self.updating_firmware and self.commands.empty():
                 self.enqueue('renew', [])
             for token, pending in list(self.pending_tx.items()):
                 if pending.deadline is not None and time.monotonic() >= pending.deadline:
