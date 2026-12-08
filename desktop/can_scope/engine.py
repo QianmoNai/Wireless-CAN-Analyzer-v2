@@ -212,10 +212,18 @@ class Channel:
                     self.ota_queued = False
                     self.ota_not_started(args, '连接已变化，升级未开始')
                 continue
-            self.current = asyncio.create_task(self.handle(name, args))
+            started = False
+            async def run_command():
+                nonlocal started
+                started = True
+                await self.handle(name, args)
+            self.current = asyncio.create_task(run_command())
             try:
                 await self.current
             except asyncio.CancelledError:
+                if name == 'firmwareUpdate' and not started:
+                    self.ota_queued = False
+                    self.ota_not_started(args, '已取消尚未启动的升级')
                 if self.closed:
                     return
             except Exception as e:

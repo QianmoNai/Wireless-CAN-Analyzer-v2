@@ -278,6 +278,28 @@ class StateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([v['operation'] for k,v in events if k=='otaResult'],[1,3,2])
         await channel.close()
 
+    async def test_owner_cancel_after_dequeue_before_handle_starts(self):
+        from can_scope.engine import Channel
+        events=[];channel=Channel(lambda *args:events.append(args))
+        channel.submit('firmwareUpdate',[test_image(),91])
+        owner=asyncio.create_task(channel.owner());channel.tasks=[owner]
+        # owner dequeues and schedules its child behind this disconnect.
+        asyncio.get_running_loop().call_soon(channel.submit,'disconnect',[])
+        with patch.object(ota,'install',AsyncMock()) as install:
+            for _ in range(5):await asyncio.sleep(0)
+            install.assert_not_awaited()
+        results=[v for k,v in events if k=='otaResult']
+        self.assertEqual(len(results),1)
+        self.assertEqual(results[0]['operation'],91)
+        self.assertEqual(results[0]['outcome'],'cancelled_before_commit')
+        self.assertFalse(channel.ota_queued)
+        self.assertFalse([v for k,v in events if k=='error'])
+        # A subsequent operation can be accepted and gets its own terminal.
+        channel.submit('firmwareUpdate',[b'invalid',92])
+        for _ in range(5):await asyncio.sleep(0)
+        self.assertEqual([v['operation'] for k,v in events if k=='otaResult'],[91,92])
+        await channel.close()
+
     async def test_session_close_survives_repeated_cancel(self):
         entered=asyncio.Event();release=asyncio.Event();closed=asyncio.Event()
         async def close():entered.set();await release.wait();closed.set()
