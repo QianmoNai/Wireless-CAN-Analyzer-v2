@@ -285,7 +285,7 @@ public class MainActivity extends Activity {
         if(Looper.myLooper()!=Looper.getMainLooper()){ui.post(()->closeChartForDisconnectedPanel(panel));return;}
         if(chartFullscreen&&chartPanel==panel&&(panel.closed||chartSession!=panel.generation))exitChartFullscreen(true);
     }
-    private void showHome(){backNavigationRequest++;exitChartFullscreen(true);selected=null;for(DevicePanel p:panels){p.detailKey="";p.web.evaluateJavascript("window.closeMotorDetail&&closeMotorDetail(false)",null);p.web.setVisibility(View.GONE);p.configureTelemetry();}home.setVisibility(View.VISIBLE);renderTabs();updateHome();}
+    private void showHome(){backNavigationRequest++;exitChartFullscreen(true);selected=null;for(DevicePanel p:panels){p.cancelConfirm();p.detailKey="";p.web.evaluateJavascript("window.closeMotorDetail&&closeMotorDetail(false)",null);p.web.setVisibility(View.GONE);p.configureTelemetry();}home.setVisibility(View.VISIBLE);renderTabs();updateHome();}
     private void updateHome(){
         ui.removeCallbacks(homeUpdate);homeUpdatePending=false;
         if(!homeReady||selected!=null)return;
@@ -330,6 +330,7 @@ public class MainActivity extends Activity {
     private void select(DevicePanel panel) {
         backNavigationRequest++;
         if(chartFullscreen&&(chartPanel!=panel||!chartMotorKey.equals(panel.detailKey)||chartSession!=panel.generation))exitChartFullscreen(true);
+        for(DevicePanel p:panels)if(p!=panel)p.cancelConfirm();
         selected=panel;home.setVisibility(View.GONE);
         for(DevicePanel p:panels){p.web.setVisibility(p==panel?View.VISIBLE:View.GONE);p.configureTelemetry();}
         renderTabs();
@@ -517,6 +518,7 @@ public class MainActivity extends Activity {
         if(result==RESULT_OK&&p!=null&&panels.contains(p)){if(foreground)p.beginScan();else manualResumePanel=p;}
     }
     @Override protected void onStop(){
+        for(DevicePanel p:panels)p.cancelConfirm();
         exitChartFullscreen(true);
         foreground=false;connectionEpoch++;reconnectGate.background();
         if(!reconnectGate.pending())cancelReconnect("App 已进入后台，请点击连接重试");
@@ -1013,16 +1015,15 @@ public class MainActivity extends Activity {
         control.postDelayed(this,20);
     }};
 
-    private JsResult pendingConfirm;
+    private final WebConfirm<JsResult> webConfirm=new WebConfirm<>();
     private AlertDialog confirmDialog;
     private void settleConfirm(JsResult result,boolean accepted){
-        if(result==null||pendingConfirm!=result)return;
-        pendingConfirm=null;
+        if(!webConfirm.take(result))return;
         AlertDialog dialog=confirmDialog;confirmDialog=null;
         if(accepted)result.confirm();else result.cancel();
         if(dialog!=null)dialog.dismiss();
     }
-    private void cancelConfirm(){settleConfirm(pendingConfirm,false);}
+    private void cancelConfirm(){settleConfirm(webConfirm.pending(),false);}
 
     final int slot;
     final String origin;
@@ -1052,10 +1053,11 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "CanAndroid");
         web.setWebChromeClient(new WebChromeClient(){
             @Override public boolean onJsConfirm(WebView view,String url,String message,JsResult result){
-                if(closed||view!=web||!url.equals(origin+"index.html")||!url.equals(view.getUrl())){
+                if(!WebConfirm.allowed(origin+"index.html",url,view==null?null:view.getUrl(),
+                        !closed&&foreground&&!isFinishing()&&!isDestroyed()&&selected==DevicePanel.this&&view==web)){
                     result.cancel();return true;
                 }
-                cancelConfirm();pendingConfirm=result;
+                cancelConfirm();webConfirm.begin(result);
                 AlertDialog dialog=dialogBuilder().setTitle("确认操作").setMessage(message)
                     .setPositiveButton("确定",(d,w)->settleConfirm(result,true))
                     .setNegativeButton("取消",(d,w)->settleConfirm(result,false)).create();
