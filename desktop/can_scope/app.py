@@ -1,6 +1,5 @@
 """Qt shell. Web UI only loads packaged files; native access is allowlisted."""
 import asyncio
-import csv
 import json
 import os
 from pathlib import Path
@@ -282,11 +281,15 @@ def script(name, source, point):
 
 
 class Window(QMainWindow):
+    csv_finished = Signal(int, object, str, str)
     def __init__(self, folder, smoke=False, diagnostic_log=None):
         super().__init__()
         self.setWindowTitle(f'CAN Scope Desktop v2 · {__version__}')
         self.resize(1320, 920)
         self.setMinimumSize(900, 650)
+        self.csv_worker = csv_export.ExportWorker()
+        self.csv_finished.connect(self.csv_completed)
+        self.closing = False
         self.smoke = smoke
         self.js_errors = []
         self.ready = set()
@@ -784,22 +787,30 @@ class Window(QMainWindow):
                 self.views[slot].page().runJavaScript('desktopImport('+json.dumps(text)+')')
             return
         extension = 'csv' if name == 'exportCsv' else 'json'
-        if len(args) != 1 or type(args[0]) is not str:
+        if len(args) != 1 or (type(args[0]) not in (str, dict) if extension == 'csv' else type(args[0]) is not str):
             raise ValueError('导出参数无效')
-        value = csv_export.rows(args[0]) if extension == 'csv' else json.loads(args[0])
+        value = args[0] if extension == 'csv' else json.loads(args[0])
         path, _ = QFileDialog.getSaveFileName(self, '导出当前设备', f'can-scope-channel-{slot}.{extension}', f'*.{extension}')
         if not path:
             return
         if extension == 'json':
             Path(path).write_text(json.dumps(value, ensure_ascii=False, indent=2), 'utf8')
         else:
-            with open(path, 'w', newline='', encoding='utf-8-sig') as stream:
-                writer = csv.writer(stream)
-                writer.writerow(csv_export.HEADER)
-                writer.writerows(value)
+            view = self.views[slot]
+            self.csv_worker.submit(path, value, lambda path, error: self.csv_finished.emit(slot, view, path, error))
+            self.statusBar().showMessage('正在导出 CSV…')
+            return
         self.statusBar().showMessage('已导出 '+path, 5000)
 
+    @Slot(int, object, str, str)
+    def csv_completed(self, slot, view, path, error):
+        if self.closing or self.views.get(slot) is not view:
+            return
+        self.statusBar().showMessage('CSV 导出失败：'+error if error else '已导出 '+path, 8000)
+
     def closeEvent(self, event):
+        self.closing = True
+        self.csv_worker.close()
         # Any queued window-state reconciliation must stop with this window.
         self.chart_window_slot = None
         self.chart_restore_generation += 1

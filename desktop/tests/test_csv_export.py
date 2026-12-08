@@ -48,3 +48,84 @@ class CsvExportTests(unittest.TestCase):
         for payload in invalid:
             with self.subTest(payload_type=type(payload).__name__):
                 with self.assertRaises(ValueError): rows(payload)
+
+class CompactExportTests(unittest.TestCase):
+    def payload(self):
+        return dict(format='can-scope-csv',version=1,rows=[[0x1d,None,0x1fffffff,1,0,1,1,1,15,'ff'*64,2**53-1,0xffffffff]])
+
+    def test_real_js_outer_bridge_to_python_csv_20000_fd_rows(self):
+        import subprocess
+        from pathlib import Path
+        source = Path(__file__).resolve().parents[1]/'can_scope/desktop.js'
+        # Execute the production encoder, onclick and the actual WebChannel Proxy.
+        app = source.with_name('app.py').read_text()
+        proxy = next(line.strip() for line in app.splitlines() if 'window.CanAndroid=new Proxy' in line)
+        script = r"""
+const fs=require('fs'),vm=require('vm');
+const source=fs.readFileSync(process.argv[1],'utf8');
+const frame={kind:29,channel:null,id:0x1fffffff,ext:true,rtr:false,fd:true,brs:true,esi:true,dlc:15,data:Array(64).fill(255),receivedAt:Number.MAX_SAFE_INTEGER,seq:0xffffffff};
+const button={};global.window=global;global.$=()=>button;global.frames=Array(20000).fill(frame);
+global.desktopNative={call:(name,payload)=>process.stdout.write(payload)};
+vm.runInThisContext(process.argv[2]);
+global.invoke=(name,...args)=>window.CanAndroid[name](...args);
+vm.runInThisContext(source.slice(0,source.indexOf('// Desktop-only additions.')));
+vm.runInThisContext(source.split('\n').find(line=>line.includes("$('desktopCsv').onclick=")));
+button.onclick();
+"""
+        wire = subprocess.check_output(['node','-e',script,str(source),proxy],text=True)
+        self.assertLess(len(wire.encode()),MAX_BRIDGE_PAYLOAD)
+        value, = json.loads(wire)
+        decoded = rows(value)
+        self.assertEqual(len(decoded),MAX_ROWS)
+        expected=[29,'','0x1fffffff',1,0,1,1,1,15,' '.join(['FF']*64),2**53-1,0xffffffff]
+        self.assertTrue(all(row==expected for row in decoded))
+        output=io.StringIO(newline='');writer=csv.writer(output);writer.writerow(HEADER);writer.writerows(decoded)
+        output.seek(0);exported=list(csv.reader(output))
+        self.assertEqual(len(exported),20001);self.assertEqual(exported[-1],list(map(str,expected)))
+        print('Compact 20k x 64B FD full bridge bytes:',len(wire.encode()))
+
+    def test_strict_compact_validation(self):
+        import copy
+        good=self.payload()
+        self.assertEqual(rows(good)[0][1],'')
+        for index,value in [(0,True),(1,0),(2,0x20000000),(3,True),(4,2),(5,'1'),(8,16),
+                            (9,'gg'),(9,'f'),(9,'ff '*64),(10,None),(10,float('inf')),(11,-1)]:
+            bad=copy.deepcopy(good);bad['rows'][0][index]=value
+            with self.subTest(index=index,value=value),self.assertRaises(ValueError):rows(bad)
+        for changes in [dict(version=True),dict(version=2),dict(format='other'),dict(rows=[[]]),dict(rows=good['rows']*(MAX_ROWS+1))]:
+            with self.assertRaises(ValueError):rows(dict(good,**changes))
+        for index in (4,):
+            bad=copy.deepcopy(good);bad['rows'][0][index]=1
+            with self.assertRaises(ValueError):rows(bad)
+
+    def test_atomic_write_retains_destination_on_failure(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from can_scope.csv_export import write_atomic
+        with tempfile.TemporaryDirectory() as folder:
+            target=Path(folder)/'out.csv';target.write_text('original')
+            with patch('can_scope.csv_export.os.replace',side_effect=OSError('disk failure')):
+                with self.assertRaises(OSError):write_atomic(target,self.payload())
+            self.assertEqual(target.read_text(),'original');self.assertEqual(list(Path(folder).iterdir()),[target])
+            with self.assertRaises(ValueError):write_atomic(target,{'version':9})
+            self.assertEqual(target.read_text(),'original')
+            write_atomic(target,self.payload())
+            with target.open(encoding='utf-8-sig',newline='') as stream:
+                self.assertEqual(list(csv.reader(stream))[1][1],'')
+
+    def test_worker_bounded_and_close_suppresses_callback(self):
+        import threading
+        from unittest.mock import patch
+        from can_scope.csv_export import ExportWorker
+        entered,release=threading.Event(),threading.Event();calls=[]
+        def write(*args):entered.set();release.wait(3)
+        worker=ExportWorker()
+        with patch('can_scope.csv_export.write_atomic',side_effect=write):
+            future=worker.submit('unused',self.payload(),lambda *args:calls.append(args))
+            self.assertTrue(entered.wait(1))
+            with self.assertRaises(ValueError):worker.submit('other',self.payload(),lambda *_:None)
+            worker.close();release.set();future.result(3)
+            worker._pool.shutdown(wait=True)
+        self.assertEqual(calls,[])
+        with self.assertRaises(ValueError):worker.submit('other',self.payload(),lambda *_:None)

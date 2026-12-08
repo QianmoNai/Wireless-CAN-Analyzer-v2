@@ -1,3 +1,12 @@
+// Versioned CSV wire rows; the WebChannel encodes the outer argument array once.
+function desktopCsvPayload(frames){
+ const flag=(v,fallback)=>{if(v===undefined)v=fallback;if(typeof v!=='boolean')throw Error('CAN 导出标志无效');return v?1:0;};
+ return {format:'can-scope-csv',version:1,rows:Array.from(frames,f=>[
+  f.kind,f.channel===undefined?1:f.channel,f.id,flag(f.ext),flag(f.rtr),
+  flag(f.fd,false),flag(f.brs,false),flag(f.esi,false),
+  f.dlc,Array.from(f.data,b=>b.toString(16).padStart(2,'0')).join(''),f.receivedAt,f.seq
+ ])};
+}
 // Desktop-only additions. Shared Android assets remain unchanged.
 (() => {
  document.body.classList.add('desktop-app');
@@ -56,7 +65,7 @@
  $('desktopCompose').onclick=()=>{panel.scrollIntoView({block:'start'});$('sendId').focus({preventScroll:true})};
  $('desktopExport').onclick=()=>{try{invoke('exportConfig',JSON.stringify({format:'can-scope-config',version:1,channels:[ConfigIO.exportChannel(1,$('deviceName').textContent,'')]}))}catch(e){toast(e.message)}};
  $('desktopImport').onclick=()=>invoke('importConfig');
- $('desktopCsv').onclick=()=>invoke('exportCsv',JSON.stringify(frames));
+ $('desktopCsv').onclick=()=>invoke('exportCsv',desktopCsvPayload(frames));
  window.desktopImport=text=>{try{if(connected)throw Error('请先断开当前设备，再导入配置');const backup=ConfigIO.parse(text);let c=backup.channels[0];if(backup.channels.length>1){const slot=Number(prompt('配置含多个设备，请输入要导入当前标签页的设备编号：',String(c.slot)));c=backup.channels.find(x=>x.slot===slot);if(!c)throw Error('已取消或编号无效')}const result=ConfigIO.install(c,String(Date.now()));if(!result.ok)throw Error(result.error);location.reload()}catch(e){toast(e.message)}};
  $('uartSend').title='发送串口内容（Ctrl+Enter）';
  $('uartInput').addEventListener('keydown',event=>{
