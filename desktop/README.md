@@ -166,3 +166,5 @@ python desktop/main.py --smoke desktop/build/smoke.png
 Windows：解压 `CAN-Scope-Desktop-1.1.0-Windows-x64.zip`，运行目录中的 `CAN-Scope.exe`。Linux：解压 `CAN-Scope-Desktop-1.1.0-Linux-x64.tar.gz`，运行 `CAN-Scope/CAN-Scope`。完整目录一起保留，内含运行库，无需安装 Python。先退出旧版再启动新版；用户配置仍从原位置读取。SHA-256 校验文件与压缩包一起提供。
 
 当前 v2mini 无本地显示，支持 K1/K2。长按 K1 约 1 秒切换通信模式，长按 K2 约 1 秒切换 CAN / UART。应用内“设备设置 → 远程设置”只读取或保存 CAN / UART 和 UART 波特率，不修改通信模式。需要在无按键时改通信模式时，用 [USB 管理命令](../docs/USB.md#无需实体按键的远程设置固件-1242)。UART 固定 H1（TX GPIO11 / RX GPIO12），GPIO0/1 为 K1/K2；详细针序和历史 v2 差异见 [硬件说明](../docs/ESP32_C5.md)。
+
+源码启动器 `start.sh` / `start.bat` 默认仅使用本仓 `desktop/.venv`。可设置 `CAN_SCOPE_VENV` 指向已安装桌面依赖的虚拟环境（相对路径按调用时的目录解析）；不存在时明确报错，不自动安装或借用其他仓库。Linux 从选定 Python 查找 PySide6，并按 Qt 路径和 helper 内容隔离可执行缓存；Python、库、资源来自同一环境。

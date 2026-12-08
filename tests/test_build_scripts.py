@@ -71,3 +71,42 @@ elif name=='apksigner':
     with (build/'build.lock').open('w') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);assert android_run().returncode!=0
 print('PASS: ASCII firmware cache, saved sdkconfig migration, concurrent build exclusion, stale class/DEX removal and publish only after signature verification.')
+
+# Launcher black box: no real Python environment, Qt process or installer runs.
+with tempfile.TemporaryDirectory(prefix='can-launch-check-') as temp:
+    base=Path(temp);desktop=base/'v2 desktop';desktop.mkdir()
+    shutil.copy(ROOT/'desktop/start.sh',desktop/'start.sh')
+    record=base/'launch.json'
+    env={**os.environ,'XDG_DATA_HOME':str(base/'data'),'CAN_LAUNCH_RECORD':str(record)}
+    env.pop('CAN_SCOPE_VENV',None)
+    def fake_venv(path):
+        (path/'bin').mkdir(parents=True)
+        qt=path/'Qt';(qt/'libexec').mkdir(parents=True)
+        for name in ('lib','resources','translations'):(qt/name).mkdir()
+        (qt/'libexec/QtWebEngineProcess').write_text('helper')
+        python=path/'bin/python'
+        python.write_text('''#!/usr/bin/env python3
+import sys,os,json
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+if sys.argv[1]=='-c':print(root/'Qt')
+else:Path(os.environ['CAN_LAUNCH_RECORD']).write_text(json.dumps(dict(python=str(root),args=sys.argv[1:],helper=os.environ['QTWEBENGINEPROCESS_PATH'],cwd=os.getcwd())))
+''');python.chmod(0o755)
+        return qt
+    def launch():return subprocess.run(['bash',str(desktop/'start.sh'),'--title','含 空格'],env=env,capture_output=True,text=True)
+    assert launch().returncode!=0 and not record.exists()
+    local=desktop/'.venv';fake_venv(local);assert launch().returncode==0
+    first=json.loads(record.read_text());assert first['python']==str(local)
+    external=base/'explicit env';qt=fake_venv(external);env['CAN_SCOPE_VENV']=str(external)
+    assert launch().returncode==0
+    second=json.loads(record.read_text());assert second['python']==str(external)
+    assert second['args']==['main.py','--title','含 空格'] and second['cwd']==str(desktop)
+    helper=Path(second['helper']);assert helper!=Path(first['helper']) and os.access(helper,os.X_OK)
+    for name in ('lib','resources','translations'):assert (helper.parents[1]/name).resolve()==qt/name
+    (qt/'libexec/QtWebEngineProcess').write_text('new helper');assert launch().returncode==0
+    assert json.loads(record.read_text())['helper']!=second['helper']
+    env['CAN_SCOPE_VENV']=str(base/'missing');assert launch().returncode!=0
+    assert 'BLE-CAN-Scope' not in (ROOT/'desktop/start.sh').read_text()
+    bat=(ROOT/'desktop/start.bat').read_text()
+    assert 'CAN_TEST_NO_KEY_FILES' not in bat and 'CAN_SCOPE_VENV' in bat
+print('PASS: repository/default and explicit launch environments, fail-closed invalid path, Qt cache isolation and argument forwarding; Windows execution requires Windows.')
