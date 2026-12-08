@@ -15,6 +15,8 @@
 | DM10010L | 12.5 | 25 | 200 |
 | DM10010 | 12.5 | 20 | 200 |
 | DM-H3510 | 12.5 | 280 | 1 |
+| DM-H6215 | 12.5 | 45 | 10 |
+| DM-G6220 | 12.5 | 45 | 10 |
 | DM-JH11 | 12.5 | 10 | 12 |
 | DM6248P | 12.566 | 20 | 120 |
 | DM3507 | 12.566 | 50 | 5 |
@@ -29,7 +31,7 @@ GM3510 根据[大疆官方使用说明书](https://rm-static.djicdn.com/tem/GM35
 
 ## 2026-12-04 量程来源与冲突保留
 
-13个定名预设沿用 motor-sdk 的 `Limit_Param` 表；历史版本标识为 `0b2ede457bdbf0882e29ab9958ab8fda047b7f4a`，本轮使用上轮保存的官方文本摘录复核，不声称这是最新远端提交。DM4310 基础预设仍为12.5 / 30 / 10；自定义达妙需手填正数 P/V/T。
+15个定名预设沿用 motor-sdk 的 `Limit_Param` 表；历史版本标识为 `0b2ede457bdbf0882e29ab9958ab8fda047b7f4a`，本轮使用上轮保存的官方文本摘录复核，不声称这是最新远端提交。DM4310 基础预设仍为12.5 / 30 / 10；自定义达妙需手填正数 P/V/T。
 
 | 型号 | 保留的 P/V/T 默认值 | 另一官方 SocketCAN 例程值 | 处理 |
 | --- | --- | --- | --- |
@@ -40,3 +42,19 @@ GM3510 根据[大疆官方使用说明书](https://rm-static.djicdn.com/tem/GM35
 请用对应驱动版本的厂家工具/资料确认 PMAX、VMAX、TMAX，并在高级量程中手填；没有实机参数前不能从型号名选择唯一正确值。软件不自动读回或覆盖这些量程，已有手填配置保留。量程不是额定能力或安全工作上限。
 
 当前监控、主动查询、通用手动 CAN/FD 发送和历史固件控制入口的区别见 [协议与能力边界](MOTOR_PROTOCOLS.md)。GM3510 的 signed16 转矩沿用现有实现，历史软件测试通过不等于厂家符号/物理比例已证实；本轮未改温度/错误码、DJI 电流换算或 FD 电机解码。
+
+## 2026-12-08 补充 DM-H6215 / DM-G6220 与未覆盖型号
+
+补齐 motor-sdk `Limit_Param` 表的第10、11行，即 SDK 15 个 `DM_Motor_Type` 已全部有预设。两行量程都是 12.5 / 45 / 10。SDK 枚举写作 `DMH6215` / `DMG6220`，同表注释却写作 `DMG6215` / `DMH6220`；两行数值相同，所以名字对调不影响解码范围，界面按枚举名显示。核对的是 [DM_CAN.py 默认分支](https://github.com/dmBots/motor-sdk/blob/HEAD/Python%E4%BE%8B%E7%A8%8B/u2can/DM_CAN.py)（2026-12-08 读取）。
+
+两款的反馈帧布局（D0 = ID | ERR<<4，16 位位置，12 位速度/扭矩，T_MOS，T_Rotor）及经典 CAN 标准帧依据第三方转载的厂家说明书译文：[DM-H6215 V1.0](https://wiki.aifitlab.com/damiao-docs/dm-h6215-v10-motor-instruction-manual)、[DM-G6220](https://wiki.aifitlab.com/damiao-docs/dm-g6220-motor-instruction-manual)。两份说明书都没有写默认 PMAX/VMAX/TMAX，只说可由上位机配置，因此仍以 SDK 表为准；不是官方原 PDF，未做实机测试。
+
+下列型号出现在[达妙官网关节电机目录](https://www.mdmbot.com/index.php?c=category&id=22)，但不在 SDK 量程表中，产品页也未给出默认映射范围，**本轮不加预设**，请选“达妙其他型号 · 自定义量程”并按调试工具读出的值填写：
+
+| 型号 | 说明 |
+|---|---|
+| DM-J4310M-2EC、DM-J4310P-2EC、DM-J6216L-2EC、DM-J8520P-2EC、DM-J8009P-2EC | 未找到默认量程 |
+| DM-J6216P-2EC | 产品页写明支持 CAN FD（最高 5 Mbps）；波特率高于 1 Mbps 时反馈改为 FD 帧，当前电机解码只处理经典 CAN |
+| DM-J10422P-2EC | 第三方转载说明书译文写 MIT 预设 ±12.566 / ±20 / ±500，非官方表格，未采纳为预设 |
+
+另一个来源冲突：[Seeed 达妙 43 系列文档](https://wiki.seeedstudio.com/cn/damiao_series/)写 J4340 默认 VMAX 为 8，SDK 为 10。按本目录既有规则不改默认值，请核实驱动实际配置。
