@@ -2,6 +2,13 @@ package dev.qianmo.canview;
 import java.util.*;
 /** Serial GATT subscription transaction with revision-matched online bitmap. */
 final class HomeTelemetry {
+ /** Raw detail keeps feedback RX plus same-port DM parameter context only. */
+ static boolean rawDetailAccept(byte[] p,boolean raw,boolean dm,int port,int feedback){
+  if(!raw||p==null||p.length!=20||p[0]!=1||port!=1+((p[2]>>5)&1))return false;
+  int kind=p[1]&255,id=MonitorCommands.read32(p,4);
+  if(kind==1&&id==feedback)return true;
+  return dm&&(kind==1||kind==2)&&id==0x7ff&&(p[2]&0x1f)==0&&(p[3]&255)<=8;
+ }
  private int[][] desired=new int[0][],sent=new int[0][];
  private int mode=1,sentMode,target,sentTarget,hz,sentHz;private int revision=1000,index;private boolean dirty=true,awaiting;private long deadline;
  void configure(boolean q,int[][] rows){configure(q?1:0,0,rows);}

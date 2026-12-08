@@ -780,7 +780,7 @@ public class MainActivity extends Activity {
     private volatile String detailKey="";
     private int detailMaxHz;
     private boolean wantsBusLoad,busLoadActive;
-    private volatile boolean rawMotorView;
+    private volatile boolean rawMotorView,detailDm;
     private volatile int detailPort,detailFeedback;
     private final HomeTelemetry telemetry=new HomeTelemetry();
     private final Object transportLock=new Object();
@@ -925,10 +925,14 @@ public class MainActivity extends Activity {
             boolean detail=selected!=null&&!selected.detailKey.isEmpty();
             boolean portFeedback=rows.length>0&&snapshot.getJSONObject(0).optBoolean("portFeedback");
             rawMotorView=portFeedback&&(!detail||selected==this);
-            detailPort=0;
+            detailPort=0;detailDm=false;
             if(rawMotorView){
                 if(detail&&!detailKey.isEmpty()){
                     JSONObject c=new JSONObject(detailKey);
+                    for(int i=0;i<snapshot.length();i++){
+                        JSONObject m=snapshot.getJSONObject(i);
+                        if(detailKey.equals(m.getString("key")))detailDm="dm".equals(m.optString("family"));
+                    }
                     detailPort=c.optInt("canPort",1);detailFeedback=c.getInt("feedbackId");
                     emit("detailSupport",obj("supported",true,"maxHz",1000,"channel","设备 "+slot+" · "+deviceName));
                 }
@@ -1492,8 +1496,7 @@ public class MainActivity extends Activity {
             }
             // Old queued raw packets cannot enter a motor detail page.
             if(selected!=null&&!selected.detailKey.isEmpty()&&data[1]>=1&&data[1]<=4){
-                if(!rawMotorView||data[1]!=1||detailPort!=1+((data[2]>>5)&1)||
-                    detailFeedback!=java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(4))return;
+                if(!HomeTelemetry.rawDetailAccept(data,rawMotorView&&selected==this,detailDm,detailPort,detailFeedback))return;
             }
             raw.put(obj("hex",value,"age",age));
     }

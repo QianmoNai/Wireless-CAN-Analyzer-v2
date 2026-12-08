@@ -31,5 +31,17 @@ public class HomeTelemetryTest {
  temps[2]=30;FeedbackQueries.Request.put(temps,16,h.revision()+1);check(h.temperatures(temps)==null);FeedbackQueries.Request.put(temps,16,h.revision());
  h.configure(false,motors);check(h.temperatures(temps)==null);for(int i=0;i<=32;i++)h.poll(10000+i*20,true);FeedbackQueries.Request.put(temps,16,h.revision());check(h.temperatures(temps)==null);
  check(h.temperatures(null)==null&&h.temperatures(new byte[19])==null);
+ byte[] context=new byte[20];context[0]=1;context[3]=4;FeedbackQueries.Request.put(context,4,0x7ff);
+ for(int port=1;port<=2;port++)for(int kind:new int[]{1,2,3}){
+  context[1]=(byte)kind;context[2]=(byte)((port-1)<<5);
+  check(HomeTelemetry.rawDetailAccept(context,true,true,port,17)==(kind!=3));
+  check(!HomeTelemetry.rawDetailAccept(context,true,true,3-port,17));
+  check(!HomeTelemetry.rawDetailAccept(context,false,true,port,17));
+  check(!HomeTelemetry.rawDetailAccept(context,true,false,port,17));
+  for(int flag:new int[]{1,2,4,8,16}){context[2]=(byte)(((port-1)<<5)|flag);check(!HomeTelemetry.rawDetailAccept(context,true,true,port,17));}
+  context[2]=(byte)((port-1)<<5);context[3]=9;check(!HomeTelemetry.rawDetailAccept(context,true,true,port,17));context[3]=4;
+ }
+ context[1]=1;context[2]=0;FeedbackQueries.Request.put(context,4,17);
+ check(HomeTelemetry.rawDetailAccept(context,true,false,1,17));context[1]=2;check(!HomeTelemetry.rawDetailAccept(context,true,true,1,17));
  System.out.println("PASS: home/detail subscriptions, ordered writes, capability gating, stale ACK, timeout retry, zero motors and strict allowlist.");}
 }
