@@ -121,11 +121,60 @@ button.onclick();
         entered,release=threading.Event(),threading.Event();calls=[]
         def write(*args):entered.set();release.wait(3)
         worker=ExportWorker()
+        self.assertFalse(worker.busy)
         with patch('can_scope.csv_export.write_atomic',side_effect=write):
             future=worker.submit('unused',self.payload(),lambda *args:calls.append(args))
             self.assertTrue(entered.wait(1))
+            self.assertTrue(worker.busy)
             with self.assertRaises(ValueError):worker.submit('other',self.payload(),lambda *_:None)
             worker.close();release.set();future.result(3)
             worker._pool.shutdown(wait=True)
         self.assertEqual(calls,[])
+        self.assertTrue(worker.busy)
         with self.assertRaises(ValueError):worker.submit('other',self.payload(),lambda *_:None)
+
+    def test_busy_or_closed_export_never_opens_save_dialog(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from can_scope import app
+        from can_scope.csv_export import ExportWorker
+        worker=ExportWorker();window=SimpleNamespace(csv_worker=worker)
+        try:
+            with patch.object(app.QFileDialog,'getSaveFileName',return_value=('','')) as dialog:
+                app.Window.file_action(window,1,'exportCsv',[self.payload()])
+                self.assertEqual(dialog.call_count,1);dialog.reset_mock()
+                worker._active=True
+                with self.assertRaises(ValueError):app.Window.file_action(window,1,'exportCsv',[self.payload()])
+                worker._active=False;worker.close()
+                with self.assertRaises(ValueError):app.Window.file_action(window,1,'exportCsv',[self.payload()])
+                dialog.assert_not_called()
+        finally:worker.close()
+
+    def test_worker_accepts_next_export_after_completion(self):
+        import threading
+        from unittest.mock import patch
+        from can_scope.csv_export import ExportWorker
+        worker=ExportWorker();done=threading.Event()
+        try:
+            with patch('can_scope.csv_export.write_atomic'):
+                for _ in range(2):
+                    done.clear()
+                    worker.submit('unused',self.payload(),lambda *_:done.set())
+                    self.assertTrue(done.wait(1));self.assertFalse(worker.busy)
+        finally:worker.close()
+
+    def test_production_onclick_reports_encoder_failure_once(self):
+        import subprocess
+        from pathlib import Path
+        source=Path(__file__).resolve().parents[1]/'can_scope/desktop.js'
+        script=r"""
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const source=fs.readFileSync(process.argv[1],'utf8'),button={},messages=[];
+global.$=()=>button;global.frames=null;
+global.invoke=()=>{throw Error('unexpected bridge call')};global.toast=m=>messages.push(m);
+vm.runInThisContext(source.slice(0,source.indexOf('// Desktop-only additions.')));
+vm.runInThisContext(source.split('\n').find(line=>line.includes("$('desktopCsv').onclick=")));
+button.onclick();assert.equal(messages.length,1);assert(messages[0]);
+assert.notEqual(messages[0],'unexpected bridge call');
+"""
+        subprocess.run(['node','-e',script,str(source)],check=True)

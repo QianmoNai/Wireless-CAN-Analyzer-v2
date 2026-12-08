@@ -831,6 +831,8 @@ class Window(QMainWindow):
                 text = Path(path).read_text('utf-8-sig')
                 self.views[slot].page().runJavaScript('desktopImport('+json.dumps(text)+')')
             return
+        if name == 'exportCsv' and self.csv_worker.busy:
+            raise ValueError('CSV 导出正在进行或窗口已关闭')
         extension = 'csv' if name == 'exportCsv' else 'json'
         if len(args) != 1 or (type(args[0]) not in (str, dict) if extension == 'csv' else type(args[0]) is not str):
             raise ValueError('导出参数无效')

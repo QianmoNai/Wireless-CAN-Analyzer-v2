@@ -102,6 +102,11 @@ class ExportWorker:
         self._active = False
         self._closed = False
 
+    @property
+    def busy(self):
+        with self._lock:
+            return self._closed or self._active
+
     def submit(self, path, payload, completed):
         with self._lock:
             if self._closed or self._active:

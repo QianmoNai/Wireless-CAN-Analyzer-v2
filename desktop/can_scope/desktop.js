@@ -65,7 +65,7 @@ function desktopCsvPayload(frames){
  $('desktopCompose').onclick=()=>{panel.scrollIntoView({block:'start'});$('sendId').focus({preventScroll:true})};
  $('desktopExport').onclick=()=>{try{invoke('exportConfig',JSON.stringify({format:'can-scope-config',version:1,channels:[ConfigIO.exportChannel(1,$('deviceName').textContent,'')]}))}catch(e){toast(e.message)}};
  $('desktopImport').onclick=()=>invoke('importConfig');
- $('desktopCsv').onclick=()=>invoke('exportCsv',desktopCsvPayload(frames));
+ $('desktopCsv').onclick=()=>{try{invoke('exportCsv',desktopCsvPayload(frames))}catch(e){toast(e.message)}};
  window.desktopImport=text=>{try{if(connected)throw Error('请先断开当前设备，再导入配置');const backup=ConfigIO.parse(text);let c=backup.channels[0];if(backup.channels.length>1){const slot=Number(prompt('配置含多个设备，请输入要导入当前标签页的设备编号：',String(c.slot)));c=backup.channels.find(x=>x.slot===slot);if(!c)throw Error('已取消或编号无效')}const result=ConfigIO.install(c,String(Date.now()));if(!result.ok)throw Error(result.error);location.reload()}catch(e){toast(e.message)}};
  $('uartSend').title='发送串口内容（Ctrl+Enter）';
  $('uartInput').addEventListener('keydown',event=>{
