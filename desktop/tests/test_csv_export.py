@@ -58,7 +58,7 @@ class CompactExportTests(unittest.TestCase):
         from pathlib import Path
         source = Path(__file__).resolve().parents[1]/'can_scope/desktop.js'
         # Execute the production encoder, onclick and the actual WebChannel Proxy.
-        app = source.with_name('app.py').read_text()
+        app = source.with_name('app.py').read_text(encoding='utf-8')
         proxy = next(line.strip() for line in app.splitlines() if 'window.CanAndroid=new Proxy' in line)
         script = r"""
 const fs=require('fs'),vm=require('vm');
@@ -72,7 +72,7 @@ vm.runInThisContext(source.slice(0,source.indexOf('// Desktop-only additions.'))
 vm.runInThisContext(source.split('\n').find(line=>line.includes("$('desktopCsv').onclick=")));
 button.onclick();
 """
-        wire = subprocess.check_output(['node','-e',script,str(source),proxy],text=True)
+        wire = subprocess.check_output(['node','-e',script,str(source),proxy],text=True,encoding='utf-8')
         self.assertLess(len(wire.encode()),MAX_BRIDGE_PAYLOAD)
         value, = json.loads(wire)
         decoded = rows(value)
@@ -104,12 +104,12 @@ button.onclick();
         from unittest.mock import patch
         from can_scope.csv_export import write_atomic
         with tempfile.TemporaryDirectory() as folder:
-            target=Path(folder)/'out.csv';target.write_text('original')
+            target=Path(folder)/'out.csv';target.write_text('original',encoding='utf-8')
             with patch('can_scope.csv_export.os.replace',side_effect=OSError('disk failure')):
                 with self.assertRaises(OSError):write_atomic(target,self.payload())
-            self.assertEqual(target.read_text(),'original');self.assertEqual(list(Path(folder).iterdir()),[target])
+            self.assertEqual(target.read_text(encoding='utf-8'),'original');self.assertEqual(list(Path(folder).iterdir()),[target])
             with self.assertRaises(ValueError):write_atomic(target,{'version':9})
-            self.assertEqual(target.read_text(),'original')
+            self.assertEqual(target.read_text(encoding='utf-8'),'original')
             write_atomic(target,self.payload())
             with target.open(encoding='utf-8-sig',newline='') as stream:
                 self.assertEqual(list(csv.reader(stream))[1][1],'')
