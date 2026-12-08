@@ -26,7 +26,7 @@ assert.deepEqual(Motors.profiles.dm6006.limits,{p:12.5,v:45,t:20});
 assert.deepEqual(Motors.profiles.dm8006.limits,{p:12.5,v:45,t:40});
 console.log('PASS: strict DJI DLC8, angle boundaries/raw retention, unchanged conflicting DM defaults');
 
-// SDK Limit_Param rows 10 and 11: both 12.5/45/10, so the SDK's swapped
+// SDK Limit_Param zero-based indices 10 and 11 (11th and 12th entries): both 12.5/45/10, so the SDK's swapped
 // enum/comment names (DMH6215 vs DMG6215, DMG6220 vs DMH6220) do not change the decode range.
 assert.deepEqual(Motors.profiles.dmh6215.limits,{p:12.5,v:45,t:10});
 assert.deepEqual(Motors.profiles.dmg6220.limits,{p:12.5,v:45,t:10});
