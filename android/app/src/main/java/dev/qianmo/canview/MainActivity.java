@@ -709,16 +709,10 @@ public class MainActivity extends Activity {
         final int lanSession=generation;
         LanTransport next=new LanTransport(new LanTransport.Listener(){
             public void connected(LanTransport source){main.post(()->{if(!LanWriteSlot.current(source,lanSession,lan,generation)||closed||!foreground){source.close();return;}synchronized(transportLock){ready=true;lanConnecting=false;}state("ready","局域网已连接 · "+networkIp);networkState();scheduleReceiveDrain();});}
-            public void packet(LanTransport source,byte[] packet){synchronized(transportLock){
-                if(closed||!LanWriteSlot.current(source,lanSession,lan,generation))return;
-                if(packet[1]==18){
-                    int sequence=lanWrite.acknowledge(source,lanSession,packet);
-                    if(sequence<0)return;
-                    if(!controlEvents.offer(new ControlEvent(source,lanSession,sequence,packet[2]&255,SystemClock.elapsedRealtime())))receiveOverflow();
-                    control.post(()->{synchronized(transportLock){drainControlEvents();}});return;
-                }
-                receive(null,packet);
-            }}
+            public void packet(LanTransport source,byte[] packet){
+                long arrived=SystemClock.elapsedRealtime();
+                lanIngress.receive(source,lanSession,packet,arrived);
+            }
             public void failed(LanTransport source,String message){main.post(()->{if(LanWriteSlot.current(source,lanSession,lan,generation))fail(message);});}
         },target->LanNetwork.socket(MainActivity.this,target));lan=next;next.connect(ip,32323);
     }
@@ -795,7 +789,19 @@ public class MainActivity extends Activity {
     private final Map<Integer,FdAssembly> fdAssemblies=new HashMap<>();
     private final CanWriteQueue manualWrites;
     private final LanWriteSlot lanWrite=new LanWriteSlot();
-    private final AtomicBoolean receiveOverflowPending=new AtomicBoolean();
+    private final Object overflowLock=new Object();
+    private Object overflowSource;
+    private int overflowSession=-1;
+    private final LanIngress lanIngress=new LanIngress(transportLock,
+        (source,session)->!closed&&LanWriteSlot.current(source,session,lan,generation),
+        new LanIngress.Sink(){
+            public void control(Object source,int session,int sequence,int status,byte[] ack,long arrived){
+                offerControl(new ControlEvent((LanTransport)source,session,sequence,status,ack,arrived));
+            }
+            public void manual(byte[] packet){receiveManual(packet);}
+            public void overflow(Object source,int session){receiveOverflow(source,session);}
+            public void available(){scheduleReceiveDrain();}
+        },lanWrite,received);
     private final Map<String,Long> queryUiVersions=new HashMap<>();
     private long queryUiSequence;
     private int read32(byte[] data,int offset){return (data[offset]&255)|((data[offset+1]&255)<<8)|((data[offset+2]&255)<<16)|((data[offset+3]&255)<<24);}
@@ -822,8 +828,8 @@ public class MainActivity extends Activity {
     }
     private final class ControlEvent {
         final BluetoothGatt source;final LanTransport lanSource;final int session,sequence,status;final long arrived;final byte[] ack;
-        ControlEvent(BluetoothGatt source,int status,byte[] ack,long arrived){this.source=source;this.lanSource=lan;this.session=generation;this.sequence=writeSequence;this.status=status;this.ack=ack;this.arrived=arrived;}
-        ControlEvent(LanTransport source,int session,int sequence,int status,long arrived){this.source=null;this.lanSource=source;this.session=session;this.sequence=sequence;this.status=status;this.ack=null;this.arrived=arrived;}
+        ControlEvent(BluetoothGatt source,int session,int status,byte[] ack,long arrived){this.source=source;this.lanSource=null;this.session=session;this.sequence=writeSequence;this.status=status;this.ack=ack;this.arrived=arrived;}
+        ControlEvent(LanTransport source,int session,int sequence,int status,byte[] ack,long arrived){this.source=null;this.lanSource=source;this.session=session;this.sequence=sequence;this.status=status;this.ack=ack;this.arrived=arrived;}
     }
     private boolean sendLan(byte[] data){
         if(!lanWrite.reserve(lan,generation,data,writeSequence))return false;
@@ -968,9 +974,15 @@ public class MainActivity extends Activity {
         for(String key:failure.keys)queryStatus(key,false,message);
     }
     private void enqueueControl(BluetoothGatt source,int status,byte[] ack,long arrived){
-        if(closed||source!=gatt)return;
-        // Receipt is recorded before taking any lock also used by the UI.
-        if(!controlEvents.offer(new ControlEvent(source,status,ack,arrived))){receiveOverflow();return;}
+        int session=generation;
+        if(closed||source==null||source!=gatt)return;
+        offerControl(new ControlEvent(source,session,status,ack,arrived));
+    }
+    private void offerControl(ControlEvent event){
+        // Queue receipt before the control thread takes the UI transport lock.
+        if(!controlEvents.offer(event)){
+            receiveOverflow(event.lanSource!=null?event.lanSource:event.source,event.session);return;
+        }
         control.post(()->{synchronized(transportLock){drainControlEvents();}});
     }
     private void drainControlEvents(){
@@ -1106,7 +1118,7 @@ public class MainActivity extends Activity {
         if(closed){receiveDrainScheduled.set(false);return;}
         int session=generation,page=pageGeneration;JSONArray raw=new JSONArray(),samples=new JSONArray();String key=detailKey;
         for(TelemetryInbox.Frame frame:received.drain(128,!telemetryDeliveryPending,ready)){
-            if(frame.session!=generation||!ready)continue;
+            if(!currentReceipt(frame.source,frame.session)||!ready)continue;
             processReceived(frame,raw,samples,key);
         }
         uiDropped=received.dropped();
@@ -1328,7 +1340,7 @@ public class MainActivity extends Activity {
         }
         closeChartForDisconnectedPanel(this);
         stopScan();
-        int session=generation;Runnable cleanup=()->{if(session==generation){received.clear();receiveOverflowPending.set(false);telemetryDeliveryPending=false;receiveDrainScheduled.set(false);main.removeCallbacks(drainReceived);main.removeCallbacks(priorityTask);linkPriority.reset();}};if(Looper.myLooper()==Looper.getMainLooper())cleanup.run();else main.post(cleanup);
+        int session=generation;Runnable cleanup=()->{if(session==generation){received.clear();telemetryDeliveryPending=false;receiveDrainScheduled.set(false);main.removeCallbacks(drainReceived);main.removeCallbacks(priorityTask);linkPriority.reset();}};if(Looper.myLooper()==Looper.getMainLooper())cleanup.run();else main.post(cleanup);
         if(old!=null){try{old.disconnect();}catch(Exception ignored){}old.close();}
     }
     private void fail(String message) { disconnectDevice(); state("idle", message); error(message); }
@@ -1413,26 +1425,38 @@ public class MainActivity extends Activity {
         int decoded=BleNotifications.dispatch(value,stats.characteristic,p->receive(g,p));
         stats.record(decoded,BleNotifications.compactHeader(value));
     }
-    private void receiveOverflow(){if(receiveOverflowPending.compareAndSet(false,true)){int session=generation;main.post(()->{if(session==generation&&!closed)fail("设备状态队列拥塞，请重新连接");});}}
+    private boolean currentReceipt(Object source,int session){
+        return !closed&&session==generation&&source!=null&&(source==lan||source==gatt);
+    }
+    private void receiveOverflow(Object source,int session){
+        synchronized(overflowLock){
+            if(!currentReceipt(source,session)||(overflowSource==source&&overflowSession==session))return;
+            overflowSource=source;overflowSession=session;
+        }
+        main.post(()->{if(currentReceipt(source,session))fail("设备状态队列拥塞，请重新连接");});
+    }
+    private void receiveManual(byte[] data){
+        CanTxResult pending=manualPending.get(read32(data,16));
+        if(pending!=null){pending.receive(data);finishManual(pending);}
+    }
     private void receive(BluetoothGatt g, byte[] data) {
-        if(closed||g!=gatt||data==null||data.length!=20||data[0]!=1)return;
-        if(data[1]==17&&g!=null){int session=generation;boolean wifi=data[2]!=0;main.post(()->{
+        int session=generation;
+        if(closed||g==null||g!=gatt||data==null||data.length!=20||data[0]!=1)return;
+        if(data[1]==17){boolean wifi=data[2]!=0;main.post(()->{
             if(session!=generation||g!=gatt||wifi==deviceWifiMode)return;
             synchronized(transportLock){deviceWifiMode=wifi;for(String key:queries.keys())queryStatus(key,false,"设备通信模式已切换，查询已停止");queries.reset();telemetry.reset();devicePolling=homeTelemetrySupported=false;writing=false;currentQueryWrite=null;received.clear();}
             state("ready",wifi?"设备为 Wi-Fi 模式：蓝牙可配网；接收数据请切换 App 通信方式":"设备已切回蓝牙，可重新开启查询");emit("deviceMode",obj("wifi",wifi));
         });return;}
         long arrived=SystemClock.elapsedRealtime();
-        if(data[1]==8){enqueueControl(g,0,data.clone(),arrived);return;}
-        int type=data[1]&255;
-        if(type==2||type==3||type==0x1d){
+        if(data[1]==8){offerControl(new ControlEvent(g,session,0,data.clone(),arrived));return;}
+        if(LanIngress.manualReply(data)){
             synchronized(transportLock){
-                if(g!=gatt)return;
-                CanTxResult pending=manualPending.get(read32(data,16));
-                if(pending!=null){pending.receive(data);finishManual(pending);}
+                if(!currentReceipt(g,session))return;
+                receiveManual(data);
             }
         }
-        if(!received.offer(data,generation,arrived)){
-            receiveOverflow();return;
+        if(!received.offer(data,g,session,arrived)){
+            receiveOverflow(g,session);return;
         }
         scheduleReceiveDrain();
     }
@@ -1449,7 +1473,7 @@ public class MainActivity extends Activity {
                 boolean next=data[2]==1;
                 if(next!=deviceUart){deviceUart=next;clearQueries("数据类型改变，查询已停止");if(next){detailKey="";busLoadActive=false;}else configureTelemetry();}
             }}
-            synchronized(transportLock){
+            if(settingType!=0&&(data[1]==5||data[1]==7||data[1]==22))synchronized(transportLock){
                 if(settingType==0x13&&data[1]==7&&data[2]!=0)settingsHoldUntil=0;
                 if((settingType==0x12&&data[1]==5)||(settingType==0x19&&data[1]==22)){int token=(data[16]&255)|((data[17]&255)<<8)|((data[18]&255)<<16)|((data[19]&255)<<24);if(token==settingToken&&token!=0)settingsHoldUntil=0;}
             }
