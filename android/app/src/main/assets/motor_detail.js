@@ -283,11 +283,10 @@ function detailPeakPoints(points,key,span,start,width=400){
  if(points.length<=1600)return points;
  // Retain indices into the immutable history instead of allocating an array
  // for every pixel bucket; gaps still terminate a bucket immediately.
- // Cache bucket values as well as indices; an invalid first value keeps
- // the original comparison semantics until the next bucket.
- const out=[];const gap=Math.max(250,3000/detailAppliedHz);let first=0,lo=0,hi=0,low,high,bucket=-1,last=null;
+ // Only finite runs participate in extrema; keep one marker per invalid run.
+ const out=[];const gap=Math.max(250,3000/detailAppliedHz);let first=-1,lo=0,hi=0,low,high,bucket=-1,last=null;
  function flush(end){
-  if(end<first)return;
+  if(first<0||end<first)return;
   out.push(points[first]);
   const a=lo<hi?lo:hi,b=lo<hi?hi:lo;
   if(a>first&&a<end)out.push(points[a]);
@@ -296,7 +295,12 @@ function detailPeakPoints(points,key,span,start,width=400){
  }
  for(let i=0;i<points.length;i++){
   const p=points[i],v=p.values[key],b=Math.floor((p.t-start)*width/span);
-  if(i===0||b!==bucket||(last!==null&&p.t-last>gap)){flush(i-1);first=lo=hi=i;low=high=v;}
+  if(!Number.isFinite(v)){
+   flush(i-1);first=-1;last=null;
+   if(!out.length||Number.isFinite(out[out.length-1].values[key]))out.push(p);
+   continue;
+  }
+  if(first<0||b!==bucket||(last!==null&&p.t-last>gap)){flush(i-1);first=lo=hi=i;low=high=v;}
   else {if(v<low){lo=i;low=v;}if(v>high){hi=i;high=v;}}
   bucket=b;last=p.t;
  }
@@ -313,11 +317,10 @@ function detailBoundedPeakPoints(points,key,span,start,width=400,bounds,extra=nu
  }
  // Retain indices into the immutable history instead of allocating an array
  // for every pixel bucket; gaps still terminate a bucket immediately.
- // Cache bucket values as well as indices; an invalid first value keeps
- // the original comparison semantics until the next bucket.
- const out=[];const gap=Math.max(250,3000/detailAppliedHz);let first=0,lo=0,hi=0,low,high,bucket=-1,last=null;
+ // Only finite runs participate in extrema; keep one marker per invalid run.
+ const out=[];const gap=Math.max(250,3000/detailAppliedHz);let first=-1,lo=0,hi=0,low,high,bucket=-1,last=null;
  function flush(end){
-  if(end<first)return;
+  if(first<0||end<first)return;
   out.push(points[first]);
   const a=lo<hi?lo:hi,b=lo<hi?hi:lo;
   if(a>first&&a<end)out.push(points[a]);
@@ -327,7 +330,12 @@ function detailBoundedPeakPoints(points,key,span,start,width=400,bounds,extra=nu
  for(let i=0;i<points.length;i++){
   const p=points[i],v=p.values[key],b=Math.floor((p.t-start)*width/span);
   if(bounds){if(Number.isFinite(v)){count++;min=Math.min(min,v);max=Math.max(max,v);}if(extra){const v=p.values[extra];if(Number.isFinite(v)){count++;min=Math.min(min,v);max=Math.max(max,v);}}}
-  if(i===0||b!==bucket||(last!==null&&p.t-last>gap)){flush(i-1);first=lo=hi=i;low=high=v;}
+  if(!Number.isFinite(v)){
+   flush(i-1);first=-1;last=null;
+   if(!out.length||Number.isFinite(out[out.length-1].values[key]))out.push(p);
+   continue;
+  }
+  if(first<0||b!==bucket||(last!==null&&p.t-last>gap)){flush(i-1);first=lo=hi=i;low=high=v;}
   else {if(v<low){lo=i;low=v;}if(v>high){hi=i;high=v;}}
   bucket=b;last=p.t;
  }
