@@ -226,10 +226,23 @@ Run these from the repository root. More detail is in the linked guides.
 
 Python **3.12**, 64-bit, is the recommended version.
 
-- **Linux:** `bash desktop/start.sh`
-- **Windows:** install Python, add it to `PATH`, then run `desktop/start.bat`
+Create the environment and install dependencies explicitly from the repository root before the first source launch:
 
-The script creates `desktop/.venv` and installs `desktop/requirements.txt` on first launch. Linux graphics libraries, BlueZ, and serial-port permissions are in [desktop → run from source](desktop/README.md#从源码运行).
+```bash
+# Linux
+python3 -m venv desktop/.venv
+desktop/.venv/bin/python -m pip install -r desktop/requirements.txt
+bash desktop/start.sh
+```
+
+```powershell
+# Windows
+py -3.12 -m venv desktop/.venv
+desktop/.venv/Scripts/python.exe -m pip install -r desktop/requirements.txt
+desktop/start.bat
+```
+
+Later, run `bash desktop/start.sh` (Linux) or `desktop/start.bat` (Windows). The launchers use `desktop/.venv` by default and fail if it is missing; they do not install dependencies. Set `CAN_SCOPE_VENV` to use an existing environment with the desktop dependencies (relative paths resolve from the calling directory). Packaged applications include their runtime and do not require these steps. Linux graphics libraries, BlueZ, and serial-port permissions are in [desktop → run from source](desktop/README.md#从源码运行).
 
 To freeze a folder you can ship, install `desktop/requirements-build.txt` on the target OS and run `python build.py` inside `desktop/`. Linux cannot cross-build the Windows executable. On a push to `main` or a manual run, the desktop workflow builds on Ubuntu 24.04 and Windows Server 2022 and uploads the packages to that run’s release draft. Pull requests only build and test. A draft is not a published suite. See [desktop packaging](desktop/README.md#打包) and [release requirements](docs/RELEASING.md).
 
@@ -332,7 +345,7 @@ The files under `docs/` are the existing Chinese guides. They were kept in place
 
 ## Develop
 
-Host tests need a C compiler, OpenSSL headers, Python, Node.js, Playwright’s browser, and JDK 17. They use stubs, simulated data, or a local loopback server. They do not open real CAN or BLE hardware. Setup and the exact commands are in [tests/README.md](tests/README.md). After `desktop/start.sh` has created the virtualenv, the usual entry points are:
+Host tests need a C compiler, OpenSSL headers, Python, Node.js, Playwright’s browser, and JDK 17. They use stubs, simulated data, or a local loopback server. They do not open real CAN or BLE hardware. Setup and the exact commands are in [tests/README.md](tests/README.md). After explicitly creating the virtualenv and installing dependencies as above, the usual entry points are:
 
 ```bash
 PATH="$PWD/desktop/.venv/bin:$PATH" bash scripts/test-host.sh

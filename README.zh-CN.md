@@ -158,10 +158,23 @@ cd Wireless-CAN-Analyzer-v2
 
 桌面源码运行需要 **Python 3.12（64 位，推荐）**：
 
-- **Linux**：在仓库根目录执行 `bash desktop/start.sh`。
-- **Windows**：安装 Python 并加入 PATH，双击 `desktop/start.bat`。
+首次使用须在仓库根目录显式创建环境并安装依赖：
 
-启动脚本首次创建独立虚拟环境并安装依赖。Linux 的图形运行库、蓝牙及串口权限配置见 [桌面版文档](desktop/README.md#从源码运行)。桌面 CI 的安装包保存在对应运行的 **Release 草稿**，不是新的正式完整套件。
+```bash
+# Linux
+python3 -m venv desktop/.venv
+desktop/.venv/bin/python -m pip install -r desktop/requirements.txt
+bash desktop/start.sh
+```
+
+```powershell
+# Windows
+py -3.12 -m venv desktop/.venv
+desktop/.venv/Scripts/python.exe -m pip install -r desktop/requirements.txt
+desktop/start.bat
+```
+
+之后 Linux 执行 `bash desktop/start.sh`，Windows 运行 `desktop/start.bat`。启动器默认使用 `desktop/.venv`，不存在时明确报错，不自动安装依赖。可设置 `CAN_SCOPE_VENV` 指向已安装依赖的环境（相对路径按调用目录解析）。打包程序自带运行环境，无需上述安装步骤。Linux 图形运行库、蓝牙及串口权限见 [桌面版文档](desktop/README.md#从源码运行)。桌面 CI 安装包保存在对应运行的 **Release 草稿**，不是新的正式完整套件。
 
 <a id="quickstart"></a>
 
@@ -311,7 +324,7 @@ PATH="$PWD/desktop/.venv/bin:$PATH" bash scripts/test-host.sh
 desktop/.venv/bin/python -m unittest discover -s desktop/tests -v
 ```
 
-以上假设已用桌面启动脚本建立 `desktop/.venv`；仅运行主机测试也可按测试指南使用独立虚拟环境。测试使用驱动桩、模拟数据或本机回环服务器，不连接真实 CAN / BLE 硬件。
+以上假设已按前述步骤显式建立 `desktop/.venv` 并安装依赖；仅运行主机测试也可按测试指南使用独立虚拟环境。测试使用驱动桩、模拟数据或本机回环服务器，不连接真实 CAN / BLE 硬件。
 
 欢迎通过 [Issues](https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/issues) 提交问题或建议，或通过 [Pull requests](https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/pulls) 改进代码与文档。反馈时请附上固件 / 客户端版本、操作系统、连接方式、设备型号、CAN / UART 速率及复现步骤，并移除日志中的密码和连接凭据。
 

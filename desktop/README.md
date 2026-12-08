@@ -97,23 +97,23 @@ Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.17 免认证固�
 
 建议 Python 3.12（64 位）；Linux 需 BlueZ 5.55+ 和可用蓝牙适配器，Windows 需支持 BLE 的 Windows 10/11 64 位系统及驱动。使用正常桌面用户运行，Linux 蓝牙权限由系统 BlueZ / D-Bus 管理，无需以 root 运行。
 
-Linux：在仓库根目录执行 `bash desktop/start.sh`。
-
-Windows：安装 Python 3.12 并勾选添加 PATH，然后双击 `desktop/start.bat`。
-
-启动脚本首次创建独立虚拟环境并联网安装依赖。安装中断后，可在 desktop 目录执行以下命令修复：
+首次使用须在仓库根目录显式创建环境并安装依赖：
 
 ```bash
 # Linux
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python main.py
+python3 -m venv desktop/.venv
+desktop/.venv/bin/python -m pip install -r desktop/requirements.txt
+bash desktop/start.sh
 ```
 
 ```powershell
 # Windows
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe main.py
+py -3.12 -m venv desktop/.venv
+desktop/.venv/Scripts/python.exe -m pip install -r desktop/requirements.txt
+desktop/start.bat
 ```
+
+之后 Linux 执行 `bash desktop/start.sh`，Windows 运行 `desktop/start.bat`。启动器不自动创建环境或安装依赖。依赖安装中断时，重跑对应的 pip 命令即可。打包程序自带运行环境，无需执行这些源码安装步骤。
 
 Linux Qt WebEngine 需要桌面图形库、NSS、音频基础库和中文字体。Ubuntu 24.04 可安装 `libegl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0 libnss3 libasound2t64 fonts-noto-cjk`。
 
