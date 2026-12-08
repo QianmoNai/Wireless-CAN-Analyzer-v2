@@ -15,6 +15,8 @@ const profiles={
  dm10010l:{name:'达妙 DM10010L',family:'dm',limits:{p:12.5,v:25,t:200}},
  dm10010:{name:'达妙 DM10010',family:'dm',limits:{p:12.5,v:20,t:200}},
  dmh3510:{name:'达妙 DM-H3510',family:'dm',limits:{p:12.5,v:280,t:1}},
+ dmh6215:{name:'达妙 DM-H6215',family:'dm',limits:{p:12.5,v:45,t:10}},
+ dmg6220:{name:'达妙 DM-G6220',family:'dm',limits:{p:12.5,v:45,t:10}},
  dmjh11:{name:'达妙 DM-JH11',family:'dm',limits:{p:12.5,v:10,t:12}},
  dm6248p:{name:'达妙 DM6248P',family:'dm',limits:{p:12.566,v:20,t:120}},
  dm3507:{name:'达妙 DM3507',family:'dm',limits:{p:12.566,v:50,t:5}},

@@ -25,3 +25,13 @@ assert.deepEqual(Motors.profiles.dm4340_48.limits,{p:12.5,v:10,t:28});
 assert.deepEqual(Motors.profiles.dm6006.limits,{p:12.5,v:45,t:20});
 assert.deepEqual(Motors.profiles.dm8006.limits,{p:12.5,v:45,t:40});
 console.log('PASS: strict DJI DLC8, angle boundaries/raw retention, unchanged conflicting DM defaults');
+
+// SDK Limit_Param zero-based indices 10 and 11 (11th and 12th entries): both 12.5/45/10, so the SDK's swapped
+// enum/comment names (DMH6215 vs DMG6215, DMG6220 vs DMH6220) do not change the decode range.
+assert.deepEqual(Motors.profiles.dmh6215.limits,{p:12.5,v:45,t:10});
+assert.deepEqual(Motors.profiles.dmg6220.limits,{p:12.5,v:45,t:10});
+for(const profile of ['dmh6215','dmg6220']){
+ const lo=Motors.dmFeedback(2,0x12,0x12,[0x12,0,0,0,0,0,40,41],Motors.profiles[profile].limits);
+ assert.equal(lo.values.position,-12.5);assert.equal(lo.values.speed,-45);assert.equal(lo.values.effort,-10);assert.equal(lo.values.mosTemperature,40);assert.equal(lo.values.temperature,41);
+}
+console.log('PASS: DM-H6215 / DM-G6220 SDK presets');

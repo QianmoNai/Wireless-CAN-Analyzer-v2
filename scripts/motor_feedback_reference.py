@@ -24,6 +24,7 @@ def vectors():
     limits=[('dm4310_48',12.5,50,10),('dm4340',12.5,10,28),('dm4340_48',12.5,10,28),
             ('dm6006',12.5,45,20),('dm8006',12.5,45,40),('dm8009',12.5,45,54),
             ('dm10010l',12.5,25,200),('dm10010',12.5,20,200),('dmh3510',12.5,280,1),
+            ('dmh6215',12.5,45,10),('dmg6220',12.5,45,10),
             ('dmjh11',12.5,10,12),('dm6248p',12.566,20,120),('dm3507',12.566,50,5),
             ('dm4310',12.5,30,10),('dm_custom',9.75,17,3.25)]
     for index,(profile,p,v,t) in enumerate(limits):
@@ -32,7 +33,7 @@ def vectors():
                     mode='mit',pollHz=100,limits=dict(p=p,v=v,t=t),name='Physical '+profile)
         cases=[]
         for position,speed,effort,mos,temperature in [(0,0,0,0,255),(32768,1024,3071,44,55),(65535,4095,4095,255,0)]:
-            payload=bytes([0x10|motor,position>>8,position&255,speed>>4,(speed&15)<<4|effort>>8,effort&255,mos,temperature])
+            payload=bytes([0x10|(motor&15),position>>8,position&255,speed>>4,(speed&15)<<4|effort>>8,effort&255,mos,temperature])
             values=dict(position=-p+position*(2*p)/65535,speed=-v+speed*(2*v)/4095,
                         effort=-t+effort*(2*t)/4095,mosTemperature=mos,temperature=temperature)
             cases.append((payload,values))
