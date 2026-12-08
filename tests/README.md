@@ -185,3 +185,24 @@ node tests/test_dm_protocol.js /tmp/test_dm_protocol
 ```
 
 `test_dm_protocol.js` 用相同事件序列对比生产 JS 分类器和 C 首页接收逻辑，包含审查复现、读/写/保存、CTRL_MODE 值域、通道/地址/操作/RID隔离、重复回包、超时与有界缓存。`test_motor_receive.js` 在惰性 DOM/传输桩中执行真实列表、详情及原始帧分发函数，验证参数不刷新物理读数/在线时间/曲线；无需 Playwright。这些均为合成输入，不能代替浏览器端到端或真实电机验证。
+
+## 暂未纳入 CI 的旧 Python 浏览器用例
+
+以下 14 个用例仍为手动离线 UI 检查，需要 Python Playwright 及浏览器；本批未将它们迁入 CI，也不引入第二套浏览器运行时：
+
+- `test_chart_fullscreen.py`：手动执行，未纳管。
+- `test_config_io.py`：手动执行，未纳管。
+- `test_home.py`：手动执行，未纳管。
+- `test_home_sort.py`：手动执行，未纳管。
+- `test_home_temperature.py`：手动执行，未纳管。
+- `test_imu_ui.py`：手动执行，未纳管。
+- `test_monitor.py`：手动执行，未纳管。
+- `test_monitor_only.py`：手动执行，未纳管。
+- `test_monitor_ports.py`：手动执行，未纳管。
+- `test_motor_detail.py`：手动执行，未纳管。
+- `test_multi_device.py`：手动执行，未纳管。
+- `test_network_ui.py`：手动执行，未纳管。
+- `test_query_ui.py`：手动执行，未纳管。
+- `test_ui_performance.py`：手动执行，未纳管。
+
+Node `test_can_render.cjs` 与 `firmware/tests/wifi_txtest/test_scan.py` 已接入 `scripts/test-host.sh`；后者仅解析和模拟 fallback，不扫描或连接网络设备。桌面 `test_*.py` 继续由原有 unittest discover 纳管。Android Manifest 与 res 变更同时触发 push/PR 检查。`test_motor_curve.cjs --offline` 可在无浏览器时验证降采样 oracle，但不覆盖 SVG 与暂停交互。

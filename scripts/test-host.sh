@@ -62,6 +62,7 @@ done
 compile_run test_network_protocol firmware/main/network_protocol.c
 compile_run test_network_diagnostics -Wall -Wextra -Werror firmware/main/network_diagnostics.c
 compile_run test_wifi_uart_diag -Wall -Wextra -Werror firmware/main/wifi_uart_diag.c
+python3 firmware/tests/wifi_txtest/test_scan.py
 python3 tests/test_wifi_can_options.py
 python3 tests/test_wifi_can_power.py
 python3 tests/test_can_hardware_bench.py
@@ -131,6 +132,7 @@ cc -std=c11 -Wall -Wextra -Werror -Ifirmware/main -Itests/stubs tests/test_dm_pr
 node tests/test_dm_protocol.js "$test_build_dir/test_dm_protocol"
 node tests/test_history.js
 node tests/test_can_monitor.cjs
+node tests/test_can_render.cjs
 node tests/test_motor_curve.cjs
 node tests/test_motor_samples.cjs
 node tests/test_motor_query.cjs
