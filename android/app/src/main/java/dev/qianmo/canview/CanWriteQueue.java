@@ -3,7 +3,7 @@ package dev.qianmo.canview;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 
-/** Serializes ATT writes for one logical CAN command. */
+/** Serializes transport writes for one logical CAN command. */
 final class CanWriteQueue {
     interface Writer { boolean write(byte[] packet); }
     interface Listener {
@@ -47,7 +47,7 @@ final class CanWriteQueue {
         Command command = active;
         if (status != 0) {
             active = null;
-            listener.failed(command, "CAN_WRITE_FAILED", "蓝牙分片写入失败（" + status + "）");
+            listener.failed(command, "CAN_WRITE_FAILED", "传输分片写入失败（" + status + "）");
             pump(now);
             return true;
         }
@@ -60,7 +60,7 @@ final class CanWriteQueue {
             command.deadline = now + timeoutMs;
             if (!writeCurrent(command)) {
                 active = null;
-                listener.failed(command, "CAN_WRITE_REJECTED", "蓝牙忙，无法提交 CAN 分片");
+                listener.failed(command, "CAN_WRITE_REJECTED", "传输忙，无法提交 CAN 分片");
                 pump(now);
             }
         }
@@ -71,7 +71,7 @@ final class CanWriteQueue {
             Command command = active;
             active = null;
             timedOut = true;
-            listener.failed(command, "CAN_WRITE_TIMEOUT", "蓝牙分片写入超时");
+            listener.failed(command, "CAN_WRITE_TIMEOUT", "传输分片写入超时");
             pump(now);
         }
     }
@@ -87,7 +87,7 @@ final class CanWriteQueue {
         active.deadline = now + timeoutMs;
         if (!writeCurrent(active)) {
             Command command = active; active = null;
-            listener.failed(command, "CAN_WRITE_REJECTED", "蓝牙忙，无法提交 CAN 分片");
+            listener.failed(command, "CAN_WRITE_REJECTED", "传输忙，无法提交 CAN 分片");
             pump(now);
         }
     }

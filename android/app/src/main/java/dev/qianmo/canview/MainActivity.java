@@ -704,10 +704,20 @@ public class MainActivity extends Activity {
         for(DevicePanel p:panels)if(p!=this&&(p.ready||p.lanConnecting)&&ip.equals(p.networkIp)){error("分析仪已由设备 "+p.slot+" 连接");return;}
         disconnectDevice();networkIp=ip;connectionMode="wifi";getPreferences(MODE_PRIVATE).edit().putString("network_ip_"+slot,ip).putString("connection_mode_"+slot,"wifi").apply();
         lanConnecting=true;state("connecting","正在连接局域网设备…");networkState();
+        final int lanSession=generation;
         LanTransport next=new LanTransport(new LanTransport.Listener(){
-            public void connected(LanTransport source){main.post(()->{if(lan!=source||closed||!foreground){source.close();return;}synchronized(transportLock){ready=true;lanConnecting=false;}state("ready","局域网已连接 · "+networkIp);networkState();scheduleReceiveDrain();});}
-            public void packet(LanTransport source,byte[] packet){if(lan!=source)return;if(packet[1]==18){enqueueControl(null,packet[2]&255,null,SystemClock.elapsedRealtime());return;}receive(null,packet);}
-            public void failed(LanTransport source,String message){main.post(()->{if(lan==source)fail(message);});}
+            public void connected(LanTransport source){main.post(()->{if(!LanWriteSlot.current(source,lanSession,lan,generation)||closed||!foreground){source.close();return;}synchronized(transportLock){ready=true;lanConnecting=false;}state("ready","局域网已连接 · "+networkIp);networkState();scheduleReceiveDrain();});}
+            public void packet(LanTransport source,byte[] packet){synchronized(transportLock){
+                if(closed||!LanWriteSlot.current(source,lanSession,lan,generation))return;
+                if(packet[1]==18){
+                    int sequence=lanWrite.acknowledge(source,lanSession,packet);
+                    if(sequence<0)return;
+                    if(!controlEvents.offer(new ControlEvent(source,lanSession,sequence,packet[2]&255,SystemClock.elapsedRealtime())))receiveOverflow();
+                    control.post(()->{synchronized(transportLock){drainControlEvents();}});return;
+                }
+                receive(null,packet);
+            }}
+            public void failed(LanTransport source,String message){main.post(()->{if(LanWriteSlot.current(source,lanSession,lan,generation))fail(message);});}
         },target->LanNetwork.socket(MainActivity.this,target));lan=next;next.connect(ip,32323);
     }
     private void configureWifi(int op,String ssid,String password){
@@ -782,6 +792,7 @@ public class MainActivity extends Activity {
     private final Map<Integer,CanTxResult> manualPending=new HashMap<>();
     private final Map<Integer,FdAssembly> fdAssemblies=new HashMap<>();
     private final CanWriteQueue manualWrites;
+    private final LanWriteSlot lanWrite=new LanWriteSlot();
     private final AtomicBoolean receiveOverflowPending=new AtomicBoolean();
     private final Map<String,Long> queryUiVersions=new HashMap<>();
     private long queryUiSequence;
@@ -808,11 +819,18 @@ public class MainActivity extends Activity {
         }
     }
     private final class ControlEvent {
-        final BluetoothGatt source;final int session,sequence,status;final long arrived;final byte[] ack;
-        ControlEvent(BluetoothGatt source,int status,byte[] ack,long arrived){this.source=source;this.session=generation;this.sequence=writeSequence;this.status=status;this.ack=ack;this.arrived=arrived;}
+        final BluetoothGatt source;final LanTransport lanSource;final int session,sequence,status;final long arrived;final byte[] ack;
+        ControlEvent(BluetoothGatt source,int status,byte[] ack,long arrived){this.source=source;this.lanSource=lan;this.session=generation;this.sequence=writeSequence;this.status=status;this.ack=ack;this.arrived=arrived;}
+        ControlEvent(LanTransport source,int session,int sequence,int status,long arrived){this.source=null;this.lanSource=source;this.session=session;this.sequence=sequence;this.status=status;this.ack=null;this.arrived=arrived;}
+    }
+    private boolean sendLan(byte[] data){
+        if(!lanWrite.reserve(lan,generation,data,writeSequence))return false;
+        boolean ok=false;
+        try{ok=lan.send(data);return ok;}finally{if(!ok)lanWrite.clear();}
     }
     private boolean writeManualPacket(byte[] data){
         writeSequence++;
+        if(lan!=null)return sendLan(data);
         if(gatt==null||writer==null)return false;
         try{
             if(Build.VERSION.SDK_INT>=33)return gatt.writeCharacteristic(writer,data,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)==BluetoothStatusCodes.SUCCESS;
@@ -827,7 +845,7 @@ public class MainActivity extends Activity {
             // another write so a late callback cannot complete the next command.
             ready=false;
             int session=generation;
-            main.post(()->{if(session==generation)fail("蓝牙写入超时，请重新连接");});
+            main.post(()->{if(session==generation)fail("传输写入超时，请重新连接");});
         }
     }
     private void manualSubmitted(CanWriteQueue.Command command){
@@ -870,8 +888,8 @@ public class MainActivity extends Activity {
     private void queueManual(byte[] data){
         int token=read32(data,16),channel=MonitorCommands.channel(data);
         boolean fd=data[1]==0x1e;
-        if(!ready||gatt==null||writer==null||writing||deviceWifiMode||deviceUart||networkBusy()||configBusy){
-            rejectTx("CAN_NOT_READY","请连接 BLE CAN 设备并等待设置完成",token,channel);return;
+        if(!ready||(lan==null&&(gatt==null||writer==null))||writing||(lan==null&&deviceWifiMode)||deviceUart||networkBusy()||configBusy){
+            rejectTx("CAN_NOT_READY","请连接 CAN 设备并等待设置完成",token,channel);return;
         }
         if(fd&&!fdSupported){
             rejectTx("CAN_FD_UNSUPPORTED","设备未报告 CAN FD 能力",token,channel);return;
@@ -952,7 +970,7 @@ public class MainActivity extends Activity {
     private void drainControlEvents(){
         ControlEvent event;
         while((event=controlEvents.poll())!=null){
-            if(event.source!=gatt||event.session!=generation||!ready)continue;
+            if(event.source!=gatt||event.lanSource!=lan||event.session!=generation||!ready)continue;
             if(event.ack!=null){
                 java.nio.ByteBuffer b=java.nio.ByteBuffer.wrap(event.ack).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 int id=b.getInt(4),hz=b.getInt(8),actual=b.getInt(12),token=b.getInt(16),reason=event.ack[2]&255;
@@ -1137,8 +1155,7 @@ public class MainActivity extends Activity {
                 return;
             }
             if(candidate[1]==0x10||candidate[1]==0x1e){
-                if(lan!=null && MonitorCommands.allowed(candidate))writePacket(hex,null);
-                else queueManual(candidate);
+                queueManual(candidate);
                 return;
             }
             clearQueries("设备设置变化，已停止续租；正在确认设备停止，完成后可重新开启");settingsHoldUntil=SystemClock.elapsedRealtime()+7000;
@@ -1267,7 +1284,7 @@ public class MainActivity extends Activity {
         BluetoothGatt old;
         synchronized(transportLock){
             imuSupported=false;devicePolling=false;homeTelemetrySupported=false;detailSupported=false;detailMaxHz=0;busLoadActive=false;telemetry.reset();
-            generation++;legacyClassicChannel=false;fdSupported=false;manualWrites.clear("CAN_WRITE_CANCELLED","连接已断开，CAN 发送结果未知");
+            generation++;lanWrite.clear();legacyClassicChannel=false;fdSupported=false;manualWrites.clear("CAN_WRITE_CANCELLED","连接已断开，CAN 发送结果未知");
             for(CanTxResult tx:manualPending.values())rejectTx("CAN_RESULT_UNKNOWN","连接已断开，命令结果未知",tx.token,tx.channel);
             for(FdAssembly group:fdAssemblies.values())rejectTx("CAN_FD_INCOMPLETE","连接已断开，分片未提交",read32(group.header,16),MonitorCommands.channel(group.header));
             manualPending.clear();fdAssemblies.clear();
@@ -1466,7 +1483,7 @@ public class MainActivity extends Activity {
         writeSequence++;
         boolean ok;
         try{
-            if(lan!=null)ok=lan.send(data);
+            if(lan!=null)ok=sendLan(data);
             else if(Build.VERSION.SDK_INT>=33)ok=gatt.writeCharacteristic(writer,data,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)==BluetoothStatusCodes.SUCCESS;
             else{writer.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);writer.setValue(data);ok=gatt.writeCharacteristic(writer);}
         }catch(Exception e){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error("蓝牙写入失败："+e.getMessage());return;}
