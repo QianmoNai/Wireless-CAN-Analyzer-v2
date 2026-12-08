@@ -1497,9 +1497,8 @@ public class MainActivity extends Activity {
                 emit("deviceInfo",obj("name",deviceName+" · "+(lan!=null?networkIp:address)));updateHome();
             }
             // Old queued raw packets cannot enter a motor detail page.
-            if(selected!=null&&!selected.detailKey.isEmpty()&&data[1]>=1&&data[1]<=4){
-                if(!HomeTelemetry.rawDetailAccept(data,rawMotorView&&selected==this,detailDm,detailPort,detailFeedback))return;
-            }
+            if(!HomeTelemetry.queuedRawAccept(data,selected!=null&&!selected.detailKey.isEmpty(),
+                    rawMotorView&&selected==this,detailDm,detailPort,detailFeedback))return;
             raw.put(obj("hex",value,"age",age));
     }
     private void writePacket(String hex,FeedbackQueries.Request queryRequest) {

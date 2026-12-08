@@ -43,5 +43,14 @@ public class HomeTelemetryTest {
  }
  context[1]=1;context[2]=0;FeedbackQueries.Request.put(context,4,17);
  check(HomeTelemetry.rawDetailAccept(context,true,false,1,17));context[1]=2;check(!HomeTelemetry.rawDetailAccept(context,true,true,1,17));
+ context[1]=0x1d;context[2]=0;
+ check(!HomeTelemetry.queuedRawAccept(context,true,true,true,1,17));
+ check(HomeTelemetry.queuedRawAccept(context,false,true,true,1,17));
+ context[2]=(byte)0x80;check(HomeTelemetry.queuedRawAccept(context,true,true,true,1,17));
+ context[1]=1;context[2]=0;check(HomeTelemetry.queuedRawAccept(context,true,true,false,1,17));
+ check(!HomeTelemetry.queuedRawAccept(context,true,false,false,1,17));
+ context[1]=2;FeedbackQueries.Request.put(context,4,0x7ff);
+ check(HomeTelemetry.queuedRawAccept(context,true,true,true,1,17));
+ check(!HomeTelemetry.queuedRawAccept(context,true,true,true,2,17));
  System.out.println("PASS: home/detail subscriptions, ordered writes, capability gating, stale ACK, timeout retry, zero motors and strict allowlist.");}
 }

@@ -2,6 +2,12 @@ package dev.qianmo.canview;
 import java.util.*;
 /** Serial GATT subscription transaction with revision-matched online bitmap. */
 final class HomeTelemetry {
+ /** Filter queued raw traffic at the detail-page boundary, including FD RX. */
+ static boolean queuedRawAccept(byte[] p,boolean detail,boolean raw,boolean dm,int port,int feedback){
+  int kind=p[1]&255;
+  boolean filtered=(kind>=1&&kind<=4)||(kind==0x1d&&(p[2]&0x80)==0);
+  return !detail||!filtered||rawDetailAccept(p,raw,dm,port,feedback);
+ }
  /** Raw detail keeps feedback RX plus same-port DM parameter context only. */
  static boolean rawDetailAccept(byte[] p,boolean raw,boolean dm,int port,int feedback){
   if(!raw||p==null||p.length!=20||p[0]!=1||port!=1+((p[2]>>5)&1))return false;
