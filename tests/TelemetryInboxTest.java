@@ -36,6 +36,14 @@ public class TelemetryInboxTest{
   check(q.offer(packet(28,2),9,500));q.discardData();
   List<TelemetryInbox.Frame> identity=q.drain(1,false,true);
   check(identity.size()==1&&identity.get(0).data[1]==28&&identity.get(0).data[8]==2);
+  q.clear();
+  for(int i=0;i<4;i++)check(q.offer(packet(0x1d,i),10,600+i));
+  check(q.dropped()==1&&!q.pending(false));
+  byte[] fdTx=packet(0x1d,9);fdTx[2]=(byte)0x80;
+  check(!TelemetryInbox.ordinary(fdTx));check(q.offer(fdTx,10,610));
+  check(q.drain(1,false).get(0).data[8]==9);
+  check(q.drain(1,true).get(0).data[8]==1);
+  q.discardData();check(!q.pending(true));q.clear();
   TelemetryInbox concurrent=new TelemetryInbox(512,64);
   Thread writer=new Thread(()->{for(int i=0;i<20000;i++)check(concurrent.offer(packet(1,i),9,i));});writer.start();
   int received=0;while(writer.isAlive()||concurrent.pending(true))received+=concurrent.drain(128,true).size();writer.join();

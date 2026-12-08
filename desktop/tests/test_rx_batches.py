@@ -93,3 +93,24 @@ class RxBatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.c.ui_pending);self.assertTrue(self.c.control_pending)
         self.c.submit('delivered',[second['delivery']]);self.assertTrue(self.c.ui_pending)
         self.assertFalse(self.c.control_pending)
+
+    async def test_fd_rx_capacity_mode_and_control_isolation(self):
+        c = self.c
+        for i in range(513):
+            c.receive(packet(0x1d, token=i))
+        self.assertEqual(len(c.packets), 512)
+        self.assertEqual(c.dropped, 1)
+        self.assertEqual(len(c.controls), 0)
+        c.receive(packet(0x1d, a=0x80, token=700))
+        self.assertEqual(len(c.controls), 1)
+        c.flush_once()
+        self.assertEqual(bytes.fromhex(self.events[0][1]['items'][0]['hex'])[2], 0x80)
+        await c.disconnect()
+        self.assertFalse(c.controls or c.packets)
+        c.ready = True
+        for mode in (1, 2):
+            c.applied_mode = mode
+            c.receive(packet(0x1d))
+            self.assertFalse(c.packets)
+            c.receive(packet(0x1d, a=0x80))
+        self.assertEqual(len(c.controls), 2)

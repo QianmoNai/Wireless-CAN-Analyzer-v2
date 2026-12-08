@@ -779,9 +779,10 @@ class Channel:
             return
         if kind in (8, 9, 10, 15, 16, 18):
             return
-        if kind in (1, 2, 3) and self.applied_mode != 0:
+        is_fd_rx = kind == 0x1d and not (p[2] & 0x80)
+        if (kind in (1, 2, 3) or is_fd_rx) and self.applied_mode != 0:
             return
-        queue = self.packets if kind in (1, 2, 3, 11, 19) else self.controls
+        queue = self.packets if kind in (1, 2, 3, 11, 19) or is_fd_rx else self.controls
         # A burst of FD completions can fill the display queue between timer
         # ticks. Hand off the waiting batch if the page can accept it now.
         if kind == 0x1d and p[2] & 0x80 and len(queue) == queue.maxlen and not self.control_pending:
