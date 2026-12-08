@@ -1009,6 +1009,17 @@ public class MainActivity extends Activity {
         control.postDelayed(this,20);
     }};
 
+    private JsResult pendingConfirm;
+    private AlertDialog confirmDialog;
+    private void settleConfirm(JsResult result,boolean accepted){
+        if(result==null||pendingConfirm!=result)return;
+        pendingConfirm=null;
+        AlertDialog dialog=confirmDialog;confirmDialog=null;
+        if(accepted)result.confirm();else result.cancel();
+        if(dialog!=null)dialog.dismiss();
+    }
+    private void cancelConfirm(){settleConfirm(pendingConfirm,false);}
+
     final int slot;
     final String origin;
     final ReconnectHistory history;
@@ -1035,6 +1046,22 @@ public class MainActivity extends Activity {
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.addJavascriptInterface(new Bridge(), "CanAndroid");
+        web.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onJsConfirm(WebView view,String url,String message,JsResult result){
+                if(closed||view!=web||!url.equals(origin+"index.html")||!url.equals(view.getUrl())){
+                    result.cancel();return true;
+                }
+                cancelConfirm();pendingConfirm=result;
+                AlertDialog dialog=dialogBuilder().setTitle("确认操作").setMessage(message)
+                    .setPositiveButton("确定",(d,w)->settleConfirm(result,true))
+                    .setNegativeButton("取消",(d,w)->settleConfirm(result,false)).create();
+                confirmDialog=dialog;
+                dialog.setOnCancelListener(d->settleConfirm(result,false));
+                dialog.setOnDismissListener(d->settleConfirm(result,false));
+                try{dialog.show();styleDialog(dialog,true);}catch(RuntimeException e){settleConfirm(result,false);}
+                return true;
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
@@ -1045,9 +1072,9 @@ public class MainActivity extends Activity {
                 }
                 return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", null, null);
             }
-            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { return true; }
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { cancelConfirm();return true; }
             @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap favicon) {
-                pageReady=false;pageGeneration++;telemetryDeliveryPending=false;
+                cancelConfirm();pageReady=false;pageGeneration++;telemetryDeliveryPending=false;
             }
             @Override public void onPageFinished(WebView view, String url) {
                 if (closed) return;
@@ -1494,7 +1521,7 @@ public class MainActivity extends Activity {
     }
     void shutdown() {
         if(chartPanel==this)exitChartFullscreen(true);
-        closed = true; pageReady = false;
+        cancelConfirm();closed = true; pageReady = false;
         disconnectDevice(); main.removeCallbacksAndMessages(null);control.removeCallbacksAndMessages(null);controlThread.quitSafely();
         web.removeJavascriptInterface("CanAndroid"); web.destroy();
     }
