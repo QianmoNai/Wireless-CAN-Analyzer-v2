@@ -43,6 +43,25 @@ class GuardTransport:
         return [p for p in self.writes if p[1] == mc.GUARD_COMMAND and (op is None or p[2] == op)]
 
 
+class SingleWriteTransport(GuardTransport):
+    """Like BlueZ: a second write while one is in flight fails with InProgress."""
+    def __init__(self, channel):
+        super().__init__(channel)
+        self.in_flight = False
+        self.collisions = 0
+
+    async def write(self, p):
+        if self.in_flight:
+            self.collisions += 1
+            raise RuntimeError('org.bluez.Error.InProgress')
+        self.in_flight = True
+        try:
+            await asyncio.sleep(.009)  # a slow connection event keeps the link busy
+            await super().write(p)
+        finally:
+            self.in_flight = False
+
+
 class FrameTests(unittest.TestCase):
     def test_dm_mit_frame_and_stop(self):
         t = mc.Target(DM)
@@ -232,6 +251,59 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('1–100', self.errors()[-1])
         self.channel.receive(packet(21, a=1, x=115200))
         self.assertIsNone(self.channel.control)
+
+    async def test_stop_during_streaming_on_single_write_link(self):
+        self.transport = self.channel.transport = SingleWriteTransport(self.channel)
+        for request in ('stop', 'disconnect'):
+            with self.subTest(request=request):
+                self.channel.ready = True
+                self.channel.transport = self.transport
+                self.transport.writes.clear()
+                await self.arm(dict(profile='c620', id=1, canPort=1))
+                await self.command('motorControl', dict(op='setpoint', values=dict(raw=3000), hz=100))
+                await asyncio.sleep(.2)
+                if request == 'stop':
+                    await self.command('motorControl', dict(op='stop'))
+                else:
+                    await self.channel.disconnect()
+                await asyncio.sleep(.05)
+                self.assertEqual(self.transport.collisions, 0)
+                self.assertTrue(self.control_events()[-1]['stopSent'])
+                stop_index = max(i for i, p in enumerate(self.transport.writes)
+                                 if p[1] == mc.GUARD_COMMAND and p[2] == mc.GUARD_STOP)
+                after = self.transport.writes[stop_index + 1:]
+                # Only the direct zero frame follows the guard stop: no setpoint, no renewal.
+                self.assertEqual([(u32(p, 4), p[8:16]) for p in after], [(0x200, bytes(8))])
+
+    async def test_enable_failure_releases_control(self):
+        await self.command('developerMode', True)
+        original = self.transport.write
+        async def fail_enable(p):
+            if p[1] == 0x10 and p[15] == 0xFC:
+                raise ConnectionError('write failed')
+            await original(p)
+        self.transport.write = fail_enable
+        await self.command('motorControl', dict(op='arm', key='k', target=DM))
+        self.assertIsNone(self.channel.control)
+        self.assertFalse(self.control_events()[-1]['armed'])
+        self.assertIn('使能', self.errors()[-1])
+        self.assertEqual(self.transport.guards()[-1][2], mc.GUARD_STOP)
+        count = len(self.transport.writes)
+        await asyncio.sleep(.15)
+        self.assertEqual(len(self.transport.writes), count)  # no renewals continue
+
+    async def test_close_cancels_pending_arm_and_empty_args(self):
+        await self.command('developerMode', True)
+        await self.command('motorControl')  # empty arguments: an error, not IndexError
+        self.assertIn('参数无效', self.errors()[-1])
+        self.transport.busy_arms = 1000
+        self.channel.submit('motorControl', [dict(op='arm', key='k', target=DM)])
+        await asyncio.sleep(.1)
+        self.assertTrue(self.channel.control_tasks)
+        await self.channel.close()
+        self.assertFalse(self.channel.control_tasks)
+        self.assertIsNone(self.channel.control)
+        self.channel = Channel(lambda *x: None)  # tearDown closes a fresh one
 
     async def test_submit_bypasses_command_queue(self):
         await self.arm()

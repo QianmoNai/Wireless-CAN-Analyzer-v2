@@ -307,7 +307,12 @@ void ble_bridge_reset_session(void){
     // This reset clears both old queues below, including any earlier explicit
     // stop. The owner must not perform that purge again after new admission.
     reset_home();uart_bridge_disconnect();atomic_store(&stop_requested,BLE_STOP_SESSION);
-    ble_bridge_guard_trip(MOTOR_GUARD_REASON_LINK); // before any new session can re-arm
+    // Trip before any new session can re-arm. The queues are reset right
+    // here, so the owner must not flush commands the new session admits.
+    portENTER_CRITICAL(&guard_lock);
+    motor_guard_trip(&motor_guard,MOTOR_GUARD_REASON_LINK);
+    (void)motor_guard_take_flush(&motor_guard);
+    portEXIT_CRITICAL(&guard_lock);
     if(notify_queue)discard_raw_queue();
     if(control_notify_queue)xQueueReset(control_notify_queue);
     if(ack_notify_queue)xQueueReset(ack_notify_queue);

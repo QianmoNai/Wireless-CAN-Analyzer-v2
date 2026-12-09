@@ -109,6 +109,9 @@ class Channel:
         self.developer = False
         self.control = None
         self.control_lock = asyncio.Lock()
+        # Serializes every transport write of this channel (owner, UART,
+        # motor control): one write in flight, in submission order.
+        self.write_lock = asyncio.Lock()
         self.control_tasks = set()
 
     def enable_wifi_diagnostics(self, log, slot=1):
@@ -303,10 +306,16 @@ class Channel:
             finally:
                 self.current = None
 
-    async def write(self, p):
-        if not self.ready or not self.transport:
-            raise ConnectionError('请先连接设备')
-        await self.transport.write(p)
+    async def write(self, p, control=None):
+        async with self.write_lock:
+            if not self.ready or not self.transport:
+                raise ConnectionError('请先连接设备')
+            # Streaming setpoints and renewals belong to one control session:
+            # once control_release() cleared it, none may follow its stop.
+            if control is not None and self.control is not control:
+                return False
+            await self.transport.write(p)
+            return True
 
     async def acknowledge(self, p, kind, key, timeout=2):
         future = asyncio.get_running_loop().create_future()
@@ -1081,7 +1090,10 @@ class Channel:
             self.current.cancel()
         for task in self.tasks:
             task.cancel()
-        await asyncio.gather(*self.tasks, return_exceptions=True)
+        # An arm waiting for a busy guard or its ACK must not outlive the channel.
+        for task in list(self.control_tasks):
+            task.cancel()
+        await asyncio.gather(*self.tasks, *self.control_tasks, return_exceptions=True)
         await self.disconnect()
 
     async def control_command(self, name, args):
@@ -1131,7 +1143,7 @@ class Channel:
                     raise ValueError('未知的电机控制操作')
         except Exception as exc:
             self.emit('error', dict(message=str(exc) or type(exc).__name__))
-            if name == 'motorControl' and isinstance(args[0], dict) and args[0].get('op') == 'arm' and not self.control:
+            if name == 'motorControl' and args and isinstance(args[0], dict) and args[0].get('op') == 'arm' and not self.control:
                 self.emit('motorControl', dict(armed=False, message='未接管：'+(str(exc) or type(exc).__name__)))
 
     def guard_report(self, p):
@@ -1152,9 +1164,13 @@ class Channel:
                                            info=True, stopFailed=bool(failed or not sent), message=message))
 
     async def control_write(self, identifier, data):
-        target = self.control['target']
+        control = self.control
+        if not control:
+            raise ValueError('请先接管电机')
         # Token 0: these frames never enter the manual-send result table.
-        await self.write(can_command(identifier, data, channel=target.channel, token=0))
+        # Bound to this control session: nothing is sent after its release.
+        if not await self.write(can_command(identifier, data, channel=control['target'].channel, token=0), control):
+            raise ValueError('电机控制已停止，未发送')
 
     async def control_arm(self, raw, key):
         if not self.developer:
@@ -1168,6 +1184,7 @@ class Channel:
         target = mc.Target(raw)
         if self.control:
             await self.control_release('已切换控制对象')
+        generation = self.epoch
         stop_id, stop_data = target.stop_frame()
         deadline = time.monotonic() + GUARD_BUSY_WAIT
         while True:
@@ -1184,12 +1201,18 @@ class Channel:
             await asyncio.sleep(.05)
         if reply[2] != 0:
             raise ValueError('设备拒绝启用断线保护：' + (mc.GUARD_REASONS.get(reply[4]) or f'状态 {reply[2]}'))
+        if self.closed or generation != self.epoch or not self.ready:
+            raise ConnectionError('连接已变化，未接管')  # disconnect tripped the guard
         now = time.monotonic()
         self.control = dict(target=target, key=key if isinstance(key, str) else '', frame=None, hz=0,
                             next_at=now, renew_at=now + GUARD_RENEW_SECONDS, seen=now)
         enable = target.enable_frame()
         if enable:
-            await self.control_write(*enable)
+            try:
+                await self.control_write(*enable)
+            except Exception as exc:
+                await self.control_release('使能指令发送失败（' + (str(exc) or type(exc).__name__) + '）')
+                raise ValueError('使能指令发送失败，已停止接管') from None
         self.emit('motorControl', dict(armed=True, key=self.control['key'], streaming=False,
             message=('已接管并发送使能指令' if enable else '已接管')+f'；断线或 {mc.GUARD_TIMEOUT_MS} ms 无心跳时设备会自动发送停止帧'))
 
@@ -1232,9 +1255,9 @@ class Channel:
             try:
                 if now >= control['renew_at']:
                     control['renew_at'] = now + GUARD_RENEW_SECONDS
-                    await self.write(mc.guard_renew())
+                    await self.write(mc.guard_renew(), control)
                 if control['frame'] and control['hz'] and now >= control['next_at'] and self.control is control:
                     control['next_at'] = max(control['next_at'] + 1 / control['hz'], now)
-                    await self.write(can_command(*control['frame'], channel=control['target'].channel, token=0))
+                    await self.write(can_command(*control['frame'], channel=control['target'].channel, token=0), control)
             except Exception:
                 pass  # Link loss is reported by the transport; the device guard stops the motor.

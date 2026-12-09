@@ -467,7 +467,9 @@ void app_main(void)
                     poll_cancel_command(&cancelled);
             }
             demo = false;
-            ble_bridge_guard_trip(stop_reason & BLE_STOP_EXPLICIT ? MOTOR_GUARD_REASON_STOP : MOTOR_GUARD_REASON_LINK);
+            // Session resets trip the guard synchronously in ble_bridge; a late
+            // owner must not trip a guard the new session already armed.
+            if (stop_reason & BLE_STOP_EXPLICIT) ble_bridge_guard_trip(MOTOR_GUARD_REASON_STOP);
             if (pulse) ending = 3;
             else ble_bridge_set_motor_busy(false);
         }

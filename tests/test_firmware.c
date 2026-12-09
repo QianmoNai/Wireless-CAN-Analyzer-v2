@@ -123,6 +123,8 @@ void vTaskDelay(unsigned ms){
  if(scenario==39&&now_ms==200)simulated_uart=true;
  if(scenario==40&&now_ms==100){bridge_packet_t s={.bytes={1,0x10,0,8}};wire_put_u32(s.bytes+4,0x321);assert(xQueueSend(allocated[2],&s,0));}
  if(scenario==41&&now_ms==200)simulated_uart=true;
+ if(scenario==42&&now_ms%100==0)guard_command(MOTOR_GUARD_OP_RENEW,0);
+ if(scenario==42&&now_ms==200)stop_flag=true; // late-consumed session stop after a fast reconnect
  if(scenario==41&&now_ms<200&&now_ms%100==0)guard_command(MOTOR_GUARD_OP_RENEW,0);
  if(scenario==35&&now_ms==300)for(unsigned i=0;i<3;i++){bridge_packet_t s={.bytes={1,0x10,0,8}};wire_put_u32(s.bytes+4,0x101);s.bytes[8]=0x7f;assert(xQueueSend(allocated[2],&s,0));}
  if(scenario==39&&now_ms<200&&now_ms%100==0)guard_command(MOTOR_GUARD_OP_RENEW,0);
@@ -616,6 +618,13 @@ int main(void){
   if(scenario==35)assert(raw_tx_failure_events==3); // queued setpoints discarded, never sent after the stop
   for(unsigned i=0;i<allocated_count;i++)free(allocated[i]);allocated_count=0;
  }
+ // 42: a session-reset stop consumed late by the owner never trips a guard
+ // the new session armed (the reset tripped the old one synchronously).
+ scenario=42;link_up=true;timer_active=false;busy=false;stop_flag=false;inflight=NULL;receive_ready=false;simulated_uart=false;
+ now_ms=tx_num=rate_changes=driver_state=0;guard_reports=guard_flushes=guard_done_reports=0;
+ node_creates=0;if(setjmp(done)==0)app_main();
+ assert(tx_num==0&&guard_reports==0&&guard_flushes==0&&motor_guard_armed(&sim_guard));
+ for(unsigned i=0;i<allocated_count;i++)free(allocated[i]);allocated_count=0;
  simulated_uart=false;
  puts("PASS: motor guard sends the armed stop frame on lease timeout, link loss, explicit stop (bounded retry) and UART selection, ahead of other TX, discarding setpoints queued before the trip; lease expiry is independent of an outstanding TX and a bus-off on the other port cannot hold the stop frame when UART is selected.");
  assert(rate_events>0 && identity_events>0);

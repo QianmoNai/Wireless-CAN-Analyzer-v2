@@ -37,8 +37,10 @@ const {chromium}=require('playwright');
   await page.screenshot({path:process.env.MOTOR_CONTROL_SCREENSHOT||'/tmp/motor-control.png',fullPage:false});
   await page.waitForTimeout(600);
   assert(await page.evaluate(()=>calls.filter(c=>c[0]==='motorControl'&&c[1].op==='keepalive').length>=2));
+  const beforeEscape=await page.evaluate(()=>calls.length);
   await page.keyboard.press('Escape');
-  assert.equal(await page.evaluate(()=>calls.filter(c=>c[0]==='motorControl').at(-1)[1].op),'stop');
+  // A keepalive tick may land right after the stop; the stop itself must be there.
+  assert(await page.evaluate(n=>calls.slice(n).some(c=>c[0]==='motorControl'&&c[1].op==='stop'),beforeEscape));
   await page.evaluate(()=>onNative('motorControl',{armed:false,stopSent:true,message:'已停止，已发送停止 / 失能指令'}));
   assert(await page.locator('#motorControlSend').isDisabled());
   const before=await page.evaluate(()=>calls.length);await page.waitForTimeout(400);

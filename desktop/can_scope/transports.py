@@ -180,6 +180,9 @@ class LanTransport:
     def __init__(self, received, disconnected):
         self.received, self.disconnected = received, disconnected
         self.writer = None
+        # One write/drain in flight: the heartbeat, the command owner and
+        # developer-mode motor control all write here.
+        self.write_lock = asyncio.Lock()
         self.tasks = []
         self.closed = False
         self._disconnect_notified = False
@@ -251,10 +254,11 @@ class LanTransport:
             self._notify_disconnected('局域网心跳失败')
 
     async def write(self, p):
-        if self.closed or not self.writer or len(p) != 20:
-            raise ConnectionError('设备未连接')
-        self.writer.write(p)
-        await asyncio.wait_for(self.writer.drain(), 5)
+        async with self.write_lock:
+            if self.closed or not self.writer or len(p) != 20:
+                raise ConnectionError('设备未连接')
+            self.writer.write(p)
+            await asyncio.wait_for(self.writer.drain(), 5)
 
     async def close(self):
         self.closed = True
@@ -274,6 +278,8 @@ class BleTransport:
     def __init__(self, received, disconnected):
         self.received, self.disconnected = received, disconnected
         self.client = None
+        # BlueZ allows one ATT write request in flight per connection.
+        self.write_lock = asyncio.Lock()
         self.interval_request = None
         self.closed = False
         self.provision_authenticated = False
@@ -363,9 +369,10 @@ class BleTransport:
                 pass  # Windows can already have invalidated the lost connection.
 
     async def write(self, p):
-        if self.closed or not self.client or not self.client.is_connected:
-            raise ConnectionError('蓝牙未连接')
-        await asyncio.wait_for(self.client.write_gatt_char(WRITE, p, response=True), 5)
+        async with self.write_lock:
+            if self.closed or not self.client or not self.client.is_connected:
+                raise ConnectionError('蓝牙未连接')
+            await asyncio.wait_for(self.client.write_gatt_char(WRITE, p, response=True), 5)
 
     async def use_existing_bond(self):
         """Reuse a BlueZ bond without Pair or agent registration.
