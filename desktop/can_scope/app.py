@@ -293,8 +293,9 @@ def dropped_firmware(mime):
     urls = mime.urls()
     if len(urls) != 1 or not urls[0].isLocalFile():
         return None
-    path = urls[0].toLocalFile()
-    return path if path.lower().endswith('.bin') and Path(path).is_file() else None
+    # Native separators: QUrl yields forward slashes on Windows.
+    path = Path(urls[0].toLocalFile())
+    return str(path) if path.suffix.lower() == '.bin' and path.is_file() else None
 
 
 class Window(QMainWindow):
