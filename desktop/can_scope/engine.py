@@ -9,6 +9,7 @@ from .protocol import packet, u32, setting_command, can_command, ipv4, device_se
 from .transports import BleTransport, LanTransport, scan_ble, discover
 from .usb_transport import UsbTransport, scan_usb, usb_identity, resolve_usb
 from .polling_status import message as polling_message
+from . import motor_control as mc
 
 FIRMWARE_COMMANDS = ('firmwareUpdate', 'usbFlash')
 
@@ -19,6 +20,14 @@ RX_BATCH_SECONDS = .004
 USB_WIFI_STATUS_TIMEOUT = 2.0
 USB_WIFI_CLEAR_TIMEOUT = 10.0
 USB_WIFI_POLL_SECONDS = .2
+# Developer-mode motor control. The device guard trips after 300 ms without a
+# renewal; renew three times per window. A page that stops sending keepalives
+# (reload, crash, hang) releases control from the Python side.
+CONTROL_TICK = .005
+GUARD_RENEW_SECONDS = .1
+CONTROL_UI_TIMEOUT = 3.0  # hidden Chromium pages throttle timers to ~1 Hz
+CONTROL_STOP_TIMEOUT = .5
+GUARD_BUSY_WAIT = 2.0
 
 
 @dataclass
@@ -97,13 +106,21 @@ class Channel:
         self.wifi_diagnostics = None
         self.usb_wifi_waiter = None
         self.usb_wifi_operation = None
+        self.developer = False
+        self.control = None
+        self.control_lock = asyncio.Lock()
+        # Serializes every transport write of this channel (owner, UART,
+        # motor control): one write in flight, in submission order.
+        self.write_lock = asyncio.Lock()
+        self.control_tasks = set()
 
     def enable_wifi_diagnostics(self, log, slot=1):
         from .wifi_diagnostics import WifiDiagnostics
         self.wifi_diagnostics = WifiDiagnostics(self, log, slot)
 
     def start(self):
-        self.tasks = [asyncio.create_task(self.owner()), asyncio.create_task(self.flush()), asyncio.create_task(self.maintenance())]
+        self.tasks = [asyncio.create_task(self.owner()), asyncio.create_task(self.flush()), asyncio.create_task(self.maintenance()),
+                      asyncio.create_task(self.control_loop())]
         if self.wifi_diagnostics:
             self.tasks.append(asyncio.create_task(self.wifi_diagnostics.run()))
 
@@ -179,6 +196,12 @@ class Channel:
 
     def submit(self, name, args):
         if self.closed:
+            return
+        if name in ('developerMode', 'motorControl'):
+            # Out of band: a stop never waits behind scans, ACK waits or OTA.
+            task = asyncio.create_task(self.control_command(name, args))
+            self.control_tasks.add(task)
+            task.add_done_callback(self.control_tasks.discard)
             return
         if name == 'disconnectAll':
             if self.updating_firmware or self.ota_queued:
@@ -283,10 +306,16 @@ class Channel:
             finally:
                 self.current = None
 
-    async def write(self, p):
-        if not self.ready or not self.transport:
-            raise ConnectionError('请先连接设备')
-        await self.transport.write(p)
+    async def write(self, p, control=None):
+        async with self.write_lock:
+            if not self.ready or not self.transport:
+                raise ConnectionError('请先连接设备')
+            # Streaming setpoints and renewals belong to one control session:
+            # once control_release() cleared it, none may follow its stop.
+            if control is not None and self.control is not control:
+                return False
+            await self.transport.write(p)
+            return True
 
     async def acknowledge(self, p, kind, key, timeout=2):
         future = asyncio.get_running_loop().create_future()
@@ -840,9 +869,17 @@ class Channel:
         waiter = self.waiters.get((kind, u32(p, 16)))
         if waiter and not waiter.done():
             waiter.set_result(p)
+        if kind == mc.GUARD_EVENT:
+            if not u32(p, 16):
+                self.guard_report(p)
+            return
         if kind == 21:
             previous_uart = self.uart
             self.uart = p[2] == 1
+            if self.uart and self.control:
+                # Firmware flushes the guard's stop frames before UART owns the lane.
+                self.control = None
+                self.emit('motorControl', dict(armed=False, message='设备已切换到 UART 数据，电机控制已停止'))
             if self.uart:
                 for key in list(self.polls):self.emit('queryState',dict(key=key,enabled=False,message='UART 模式，查询已停止'))
                 self.polls.clear()
@@ -1002,6 +1039,8 @@ class Channel:
                     self.emit('manualResult', dict(token=token, status='等待超时；发送结果未知，不自动重发'))
 
     async def disconnect(self, message='已断开连接'):
+        if self.control:
+            await self.control_release('连接即将断开')
         if self.wifi_diagnostics and self.ready and self.mode == 'wifi':
             self.wifi_diagnostics.disconnected()
         if self.uart_task and not self.uart_task.done():
@@ -1051,5 +1090,174 @@ class Channel:
             self.current.cancel()
         for task in self.tasks:
             task.cancel()
-        await asyncio.gather(*self.tasks, return_exceptions=True)
+        # An arm waiting for a busy guard or its ACK must not outlive the channel.
+        for task in list(self.control_tasks):
+            task.cancel()
+        await asyncio.gather(*self.tasks, *self.control_tasks, return_exceptions=True)
         await self.disconnect()
+
+    async def control_command(self, name, args):
+        try:
+            async with self.control_lock:
+                if name == 'developerMode':
+                    if len(args) != 1 or type(args[0]) is not bool:
+                        raise ValueError('开发者模式参数无效')
+                    self.developer = args[0]
+                    if not self.developer:
+                        await self.control_release('开发者模式已关闭')
+                    return
+                if len(args) != 1 or not isinstance(args[0], dict):
+                    raise ValueError('电机控制参数无效')
+                request = args[0]
+                op = request.get('op')
+                if op == 'stop':
+                    await self.control_release('已停止')
+                elif op == 'keepalive':
+                    if self.control:
+                        self.control['seen'] = time.monotonic()
+                elif op == 'arm':
+                    await self.control_arm(request.get('target'), request.get('key'))
+                elif op in ('setpoint', 'action'):
+                    control = self.control
+                    if not control or not self.ready:
+                        raise ValueError('请先接管电机')
+                    control['seen'] = time.monotonic()
+                    target = control['target']
+                    if op == 'action':
+                        if request.get('action') not in ('enable', 'clearError', 'setZero'):
+                            raise ValueError('不支持的电机操作')
+                        identifier, data = target.special(request['action'])
+                        await self.control_write(identifier, data)
+                        return
+                    hz = request.get('hz', 0)
+                    if type(hz) is not int or not (hz == 0 or mc.STREAM_HZ[0] <= hz <= mc.STREAM_HZ[1]):
+                        raise ValueError('持续发送频率须为 1–100 Hz')
+                    frame = target.setpoint(request.get('values'))
+                    control['frame'], control['hz'] = (frame, hz) if hz else (None, 0)
+                    control['next_at'] = time.monotonic()
+                    if not hz:
+                        await self.control_write(*frame)
+                    self.emit('motorControl', dict(armed=True, key=control['key'], streaming=bool(hz),
+                                                   message=f'持续发送 {hz} Hz' if hz else '已发送一次给定'))
+                else:
+                    raise ValueError('未知的电机控制操作')
+        except Exception as exc:
+            self.emit('error', dict(message=str(exc) or type(exc).__name__))
+            if name == 'motorControl' and args and isinstance(args[0], dict) and args[0].get('op') == 'arm' and not self.control:
+                self.emit('motorControl', dict(armed=False, message='未接管：'+(str(exc) or type(exc).__name__)))
+
+    def guard_report(self, p):
+        """Asynchronous guard events: a trip, then the stop frames' CAN result."""
+        reason = mc.GUARD_REASONS.get(p[4]) or '设备端看门狗已触发'
+        if p[2] == mc.GUARD_TRIPPED and self.control:
+            dji = self.control['target'].family == 'dji'
+            self.control = None
+            self.emit('motorControl', dict(armed=False, tripped=True,
+                message=reason + '；保护已触发，设备正在发送' + ('零给定' if dji else '失能') + '帧，等待发送结果'))
+        elif p[2] == mc.GUARD_DONE:
+            sent, failed = p[6], p[7]
+            message = (f'设备端停止帧：{sent} 帧收到 CAN ACK' if sent else '设备端停止帧未收到 CAN ACK') + \
+                (f'，{failed} 帧重试后仍失败，请立即断开电机电源' if failed else '') + \
+                '（ACK 只说明总线有节点应答，大疆零给定也不代表转子已停转）'
+            control = self.control
+            self.emit('motorControl', dict(armed=control is not None, key=control['key'] if control else '',
+                                           info=True, stopFailed=bool(failed or not sent), message=message))
+
+    async def control_write(self, identifier, data):
+        control = self.control
+        if not control:
+            raise ValueError('请先接管电机')
+        # Token 0: these frames never enter the manual-send result table.
+        # Bound to this control session: nothing is sent after its release.
+        if not await self.write(can_command(identifier, data, channel=control['target'].channel, token=0), control):
+            raise ValueError('电机控制已停止，未发送')
+
+    async def control_arm(self, raw, key):
+        if not self.developer:
+            raise ValueError('请先在设置中开启开发者模式')
+        if not self.ready or not self.transport:
+            raise ConnectionError('请先连接设备')
+        if self.uart:
+            raise ValueError('当前为 UART 数据，请在设备设置切回 CAN')
+        if self.busy or self.updating_firmware or self.ota_queued:
+            raise ValueError('设备正在执行其他操作，请稍后再试')
+        target = mc.Target(raw)
+        if self.control:
+            await self.control_release('已切换控制对象')
+        generation = self.epoch
+        stop_id, stop_data = target.stop_frame()
+        deadline = time.monotonic() + GUARD_BUSY_WAIT
+        while True:
+            token = self.next_token()
+            try:
+                reply = await self.acknowledge(mc.guard_arm(0, target.channel, stop_id, stop_data, token),
+                                               mc.GUARD_EVENT, token, timeout=1)
+            except Exception:
+                raise ValueError('设备未确认断线保护（看门狗），未发送任何电机指令；请升级到支持开发者模式的固件') from None
+            # The previous motor's stop frame has not finished on CAN yet: the
+            # device keeps it, and the new arm waits rather than replacing it.
+            if reply[2] != mc.GUARD_REJECTED or reply[4] != mc.GUARD_REASON_BUSY or time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(.05)
+        if reply[2] != 0:
+            raise ValueError('设备拒绝启用断线保护：' + (mc.GUARD_REASONS.get(reply[4]) or f'状态 {reply[2]}'))
+        if self.closed or generation != self.epoch or not self.ready:
+            raise ConnectionError('连接已变化，未接管')  # disconnect tripped the guard
+        now = time.monotonic()
+        self.control = dict(target=target, key=key if isinstance(key, str) else '', frame=None, hz=0,
+                            next_at=now, renew_at=now + GUARD_RENEW_SECONDS, seen=now)
+        enable = target.enable_frame()
+        if enable:
+            try:
+                await self.control_write(*enable)
+            except Exception as exc:
+                await self.control_release('使能指令发送失败（' + (str(exc) or type(exc).__name__) + '）')
+                raise ValueError('使能指令发送失败，已停止接管') from None
+        self.emit('motorControl', dict(armed=True, key=self.control['key'], streaming=False,
+            message=('已接管并发送使能指令' if enable else '已接管')+f'；断线或 {mc.GUARD_TIMEOUT_MS} ms 无心跳时设备会自动发送停止帧'))
+
+    async def control_release(self, message):
+        """Stop the controlled motor: device guard stop first, then a direct stop frame."""
+        control, self.control = self.control, None
+        if not control:
+            return
+        target = control['target']
+        sent = False
+        if self.ready and self.transport:
+            try:
+                async with asyncio.timeout(CONTROL_STOP_TIMEOUT):
+                    # The guard stop is out of band and also flushes queued
+                    # setpoints in firmware; the direct frame follows any
+                    # setpoint still in flight on the link.
+                    await self.write(mc.guard_stop(self.next_token()))
+                    await self.write(can_command(*target.stop_frame(), channel=target.channel, token=0))
+                sent = True
+            except Exception:
+                pass
+        if sent:
+            message += '，已发出停止 / 失能指令' + ('（零给定，不代表转子已停转）' if target.family == 'dji' else '')
+        else:
+            message += f'；上位机未能发出停止指令，设备端看门狗会在 {mc.GUARD_TIMEOUT_MS} ms 内自动发送停止帧'
+        self.emit('motorControl', dict(armed=False, stopSent=sent, message=message))
+
+    async def control_loop(self):
+        while True:
+            await asyncio.sleep(CONTROL_TICK)
+            control = self.control
+            if not control or not self.ready:
+                continue
+            now = time.monotonic()
+            if now - control['seen'] > CONTROL_UI_TIMEOUT:
+                async with self.control_lock:
+                    if self.control is control:
+                        await self.control_release('界面超过 3 秒无响应')
+                continue
+            try:
+                if now >= control['renew_at']:
+                    control['renew_at'] = now + GUARD_RENEW_SECONDS
+                    await self.write(mc.guard_renew(), control)
+                if control['frame'] and control['hz'] and now >= control['next_at'] and self.control is control:
+                    control['next_at'] = max(control['next_at'] + 1 / control['hz'], now)
+                    await self.write(can_command(*control['frame'], channel=control['target'].channel, token=0), control)
+            except Exception:
+                pass  # Link loss is reported by the transport; the device guard stops the motor.

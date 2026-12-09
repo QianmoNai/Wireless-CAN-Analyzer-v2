@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "motor_guard.h"
 
 // Wire protocol: fixed 20-byte little-endian packets, see PROTOCOL.md.
 typedef struct { uint8_t bytes[20]; } bridge_packet_t;
@@ -26,6 +27,13 @@ void ble_bridge_wifi_resume(void);
 enum { BLE_STOP_SESSION=1, BLE_STOP_EXPLICIT=2 };
 unsigned ble_bridge_take_stop(void);
 void ble_bridge_set_motor_busy(bool busy);
+/* Developer-mode motor guard (command 0x24 / event 0x25, see PROTOCOL.md).
+ * The CAN owner polls for stop frames; a trip report is published once. */
+void ble_bridge_guard_poll(int64_t now_ms, bool connected, bool *flush);
+bool ble_bridge_guard_take(unsigned ready_mask, motor_guard_frame_t *frame);
+void ble_bridge_guard_result(const motor_guard_frame_t *frame, bool success);
+void ble_bridge_guard_trip(uint8_t reason);
+bool ble_bridge_guard_pending_ready(unsigned ready_mask);
 static inline uint32_t wire_u32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }

@@ -94,6 +94,7 @@ compile_run test_home_temperatures firmware/main/home_status.c
 compile_run test_can_load firmware/main/can_load.c
 compile_run test_can_rates firmware/main/can_rates.c
 compile_run test_ack_delivery firmware/main/ack_delivery.c
+compile_run test_motor_guard -Wall -Wextra -Werror firmware/main/motor_guard.c
 compile_run test_feedback_poll firmware/main/feedback_poll.c firmware/main/ack_delivery.c
 compile_run test_notify_resource firmware/main/notify_resource.c firmware/main/ack_delivery.c
 compile_run test_network_read -Wall -Wextra -Werror firmware/main/network_read.c
@@ -138,6 +139,7 @@ node tests/test_motor_curve.cjs
 node tests/test_motor_samples.cjs
 node tests/test_motor_query.cjs
 node tests/test_desktop_query_metrics.cjs
+node tests/test_desktop_motor_control.cjs
 node tests/test_device_info.cjs
 node tests/test_android_manual_fd.cjs
 node tests/test_uart_ui.cjs

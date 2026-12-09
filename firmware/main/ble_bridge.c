@@ -55,6 +55,8 @@ static uint16_t notify_handle,batch_notify_handle;
 static atomic_bool batch_subscribed,legacy_subscribed;
 static home_status_t home_status;
 static portMUX_TYPE home_lock=portMUX_INITIALIZER_UNLOCKED;
+static motor_guard_t motor_guard;
+static portMUX_TYPE guard_lock=portMUX_INITIALIZER_UNLOCKED;
 // Called with home_lock held. Explicit command acknowledgments always pass.
 static bool home_redundant(const bridge_packet_t *p){
  uint8_t mode=home_status.mode,type=p->bytes[1];
@@ -238,6 +240,18 @@ int ble_bridge_command(const uint8_t bytes[20])
         if(!uart_command_valid(p) || !uart_bridge_selected())return BLE_ATT_ERR_VALUE_NOT_ALLOWED;
         return uart_bridge_send(p)?0:BLE_ATT_ERR_INSUFFICIENT_RES;
     }
+    if(p[1]==MOTOR_GUARD_COMMAND){
+        // Guard state is out of band: renewals and stops never wait behind
+        // queued CAN frames or a motor pulse. Dual-link mode has no host.
+        if(network_dual_mode())return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+        bridge_packet_t reply;
+        portENTER_CRITICAL(&guard_lock);
+        bool ok=motor_guard_command(&motor_guard,p,esp_timer_get_time()/1000,!uart_bridge_selected(),reply.bytes);
+        portEXIT_CRITICAL(&guard_lock);
+        if(!ok)return BLE_ATT_ERR_VALUE_NOT_ALLOWED;
+        if(wire_u32(p+16))ble_bridge_publish(&reply); // token 0 renewals are silent
+        return 0;
+    }
     if(uart_bridge_selected() && (p[1]==0x10||p[1]==0x11||p[1]==0x12||p[1]==0x20||
         (p[1]==0x14 && wire_u32(p+8))))return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
     if(p[1]==0x16||p[1]==0x17){
@@ -293,6 +307,12 @@ void ble_bridge_reset_session(void){
     // This reset clears both old queues below, including any earlier explicit
     // stop. The owner must not perform that purge again after new admission.
     reset_home();uart_bridge_disconnect();atomic_store(&stop_requested,BLE_STOP_SESSION);
+    // Trip before any new session can re-arm. The queues are reset right
+    // here, so the owner must not flush commands the new session admits.
+    portENTER_CRITICAL(&guard_lock);
+    motor_guard_trip(&motor_guard,MOTOR_GUARD_REASON_LINK);
+    (void)motor_guard_take_flush(&motor_guard);
+    portEXIT_CRITICAL(&guard_lock);
     if(notify_queue)discard_raw_queue();
     if(control_notify_queue)xQueueReset(control_notify_queue);
     if(ack_notify_queue)xQueueReset(ack_notify_queue);
@@ -847,6 +867,41 @@ void ble_bridge_wifi_resume(void) {
 bool ble_bridge_connected(void) { if(network_dual_mode())return false;return network_usb_mode()?usb_link_connected():network_wifi_mode()?network_connected():atomic_load(&subscribed); }
 unsigned ble_bridge_take_stop(void) { return atomic_exchange(&stop_requested, 0); }
 void ble_bridge_set_motor_busy(bool busy) { atomic_store(&motor_busy, busy); }
+static void guard_publish_reports(void)
+{
+    bridge_packet_t report;
+    for(;;){
+        portENTER_CRITICAL(&guard_lock);
+        bool publish=motor_guard_report(&motor_guard,report.bytes);
+        portEXIT_CRITICAL(&guard_lock);
+        if(!publish)return;
+        ble_bridge_publish(&report);
+    }
+}
+void ble_bridge_guard_poll(int64_t now_ms, bool connected, bool *flush)
+{
+    portENTER_CRITICAL(&guard_lock);
+    motor_guard_check(&motor_guard,now_ms,connected);
+    *flush=motor_guard_take_flush(&motor_guard);
+    portEXIT_CRITICAL(&guard_lock);
+    guard_publish_reports();
+}
+bool ble_bridge_guard_take(unsigned ready_mask, motor_guard_frame_t *frame)
+{
+    portENTER_CRITICAL(&guard_lock);
+    bool found=motor_guard_take(&motor_guard,ready_mask,frame);
+    portEXIT_CRITICAL(&guard_lock);
+    return found;
+}
+void ble_bridge_guard_result(const motor_guard_frame_t *frame, bool success)
+{
+    portENTER_CRITICAL(&guard_lock);
+    motor_guard_result(&motor_guard,frame,success);
+    portEXIT_CRITICAL(&guard_lock);
+    guard_publish_reports();
+}
+void ble_bridge_guard_trip(uint8_t reason){portENTER_CRITICAL(&guard_lock);motor_guard_trip(&motor_guard,reason);portEXIT_CRITICAL(&guard_lock);}
+bool ble_bridge_guard_pending_ready(unsigned ready_mask){portENTER_CRITICAL(&guard_lock);bool pending=motor_guard_pending_ready(&motor_guard,ready_mask);portEXIT_CRITICAL(&guard_lock);return pending;}
 
 void ble_bridge_init(QueueHandle_t commands, QueueHandle_t queries)
 {

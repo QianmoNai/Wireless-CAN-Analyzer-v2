@@ -2,7 +2,7 @@ set(board_sources
     "device_settings.c" "settings_model.c" "usb_link.c" "uart_bridge.c"
     "dual_crypto.c" "dual_protocol.c" "dual_session.c" "dual_link.c"
     "network_protocol.c" "network_diagnostics.c" "wifi_uart_diag.c" "network_identity.c" "network_link.c"
-    "can_demo.c" "ble_bridge.c" "name_store.c" "feedback_poll.c" "home_status.c" "can_load.c" "can_rates.c"
+    "can_demo.c" "ble_bridge.c" "name_store.c" "feedback_poll.c" "home_status.c" "can_load.c" "can_rates.c" "motor_guard.c"
     "ack_delivery.c" "network_read.c" "notify_resource.c" "notify_schedule.c" "ble_connection_policy.c"
     "board_can.c" "board_buzzer.c")
 set(board_requires esp_driver_usb_serial_jtag esp_driver_uart esp_wifi esp_netif esp_event esp-tls mbedtls esp_driver_twai bt nvs_flash esp_timer esp_driver_gpio esp_driver_ledc)
