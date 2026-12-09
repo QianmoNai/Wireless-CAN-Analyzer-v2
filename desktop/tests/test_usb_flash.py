@@ -73,6 +73,7 @@ class PlanTests(unittest.TestCase):
             'overlapping apps': (table(app, entry('ota_1', 0, 0x11, 0x100000, 0x1f0000)), 1),
             'past flash limit': (table(entry('ota_0', 0, 0x10, 0xff0000, 0x20000)), 1),
             'no md5 entry': (table(app, md5=False), 1),
+            'duplicate ota_0': (table(app, entry('ota_0b', 0, 0x10, 0x200000, 0x1f0000)), 1),
             'bad md5': (bytes(corrupt), 1),
         }
         for name, (data, size) in cases.items():
@@ -334,6 +335,7 @@ class WindowRoutingTests(unittest.TestCase):
         calls = []
         window = SimpleNamespace(closing=False, removing_slot=None, ota_requests={}, ota_sequence=0,
                                  views={1: object()}, channel_states={1: state},
+                                 channel_modes={1: state.get('transport')},
                                  runtime=SimpleNamespace(call=lambda *a: calls.append(a)))
         window.current_slot = lambda: 1
         window.confirm_action = lambda *a: True
@@ -365,6 +367,40 @@ class WindowRoutingTests(unittest.TestCase):
             window, calls = self.window(dict(transport='usb', value='idle'))
             app.Window.flash_usb(window, str(path))
             self.assertEqual(calls, [(1, 'usbFlash', [test_image(), 1])])
+
+    def test_recovery_after_restart_uses_network_mode_event(self):
+        # After a restart the page only receives networkMode, never state.
+        from types import SimpleNamespace
+        from can_scope import app
+        window, calls = self.window({})
+        window.channel_states, window.channel_modes, window.ready = {}, {}, set()
+        app.Window.deliver(window, 1, 'networkMode', json.dumps(dict(mode='usb', busy=False)))
+        self.assertEqual(window.channel_modes, {1: 'usb'})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'can_scope_v2mini.bin'
+            path.write_bytes(test_image())
+            app.Window.flash_usb(window, str(path))
+        self.assertEqual(calls, [(1, 'usbFlash', [test_image(), 1])])
+
+    def test_switch_away_from_usb_blocks_flash(self):
+        from can_scope import app
+        window, calls = self.window(dict(transport='usb', value='idle'))
+        window.ready = set()
+        app.Window.deliver(window, 1, 'networkMode', json.dumps(dict(mode='ble', busy=False)))
+        with patch.object(app.QMessageBox, 'information') as info:
+            app.Window.flash_usb(window, '/x.bin')
+        info.assert_called_once()
+        self.assertEqual(calls, [])
+
+
+class ModeSwitchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_switching_to_usb_reports_new_mode_in_state(self):
+        events = []
+        channel = Channel(lambda kind, data: events.append((kind, data)), dict(mode='ble'))
+        await channel.handle('connectionMode', ['usb'])
+        states = [d for k, d in events if k == 'state']
+        self.assertEqual(states[-1]['transport'], 'usb')
+        self.assertEqual([d['mode'] for k, d in events if k == 'networkMode'], ['usb'])
 
 
 if __name__ == '__main__':

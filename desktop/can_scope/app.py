@@ -312,6 +312,8 @@ class Window(QMainWindow):
         self.js_errors = []
         self.ready = set()
         self.channel_states = {}
+        # Selected connection mode per channel, also known while disconnected.
+        self.channel_modes = {}
         self.ota_requests = {}
         self.ota_sequence = 0
         self.chart_window_state = None
@@ -634,6 +636,7 @@ class Window(QMainWindow):
                 # disconnected runtime so all visible channels remain usable.
                 self.runtime.add(slot)
                 self.channel_states.pop(slot, None)
+                self.channel_modes.pop(slot, None)
                 self.tabs.setTabText(self.tabs.indexOf(view), f'设备 {slot}')
                 self.refresh_connection_status()
                 view.reload()
@@ -650,6 +653,7 @@ class Window(QMainWindow):
         del self.views[slot]
         self.ready.discard(slot)
         self.channel_states.pop(slot, None)
+        self.channel_modes.pop(slot, None)
         self.tabs.removeTab(self.tabs.indexOf(view))
         page.setWebChannel(None)
         view.stop()
@@ -788,6 +792,12 @@ class Window(QMainWindow):
                 show = QMessageBox.information if result['ok'] else QMessageBox.warning
                 show(self, 'USB 有线烧录' if result.get('route') == 'usb' else 'Wi-Fi 固件升级', message)
             return
+        if kind in ('networkMode', 'state') and slot in self.views:
+            # networkMode is the only event after a restart or mode switch
+            # while no session exists; USB recovery needs to know the mode.
+            mode = json.loads(payload).get('mode' if kind == 'networkMode' else 'transport')
+            if mode in ('ble', 'wifi', 'usb'):
+                self.channel_modes[slot] = mode
         if slot not in self.ready:
             return
         expression = f'window.onNative&&window.onNative({json.dumps(kind)},{payload})'
@@ -864,11 +874,12 @@ class Window(QMainWindow):
             # A ready session is not required: after an interrupted flash the
             # application may not start, but the ROM loader still answers on
             # the port this channel last connected to.
-            return self.channel_states.get(slot, {}).get('transport') == 'usb'
+            return self.channel_modes.get(slot) == 'usb'
         if not usb_mode():
-            QMessageBox.information(self, title, '请先通过 USB直连 连接要烧录的分析仪，再把 .bin 固件拖入窗口。')
+            QMessageBox.information(self, title, '请先把该设备切换到 USB直连 并连接，再把 .bin 固件拖入窗口。')
             return
-        ready = self.channel_states[slot].get('value') == 'ready'
+        state = self.channel_states.get(slot, {})
+        ready = state.get('transport') == 'usb' and state.get('value') == 'ready'
         if not path:
             path, _ = QFileDialog.getOpenFileName(self, '选择 v2mini 应用固件', '', 'ESP32-C5 应用镜像 (*.bin)')
             if not path:
