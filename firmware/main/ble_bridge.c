@@ -862,20 +862,41 @@ void ble_bridge_wifi_resume(void) {
 bool ble_bridge_connected(void) { if(network_dual_mode())return false;return network_usb_mode()?usb_link_connected():network_wifi_mode()?network_connected():atomic_load(&subscribed); }
 unsigned ble_bridge_take_stop(void) { return atomic_exchange(&stop_requested, 0); }
 void ble_bridge_set_motor_busy(bool busy) { atomic_store(&motor_busy, busy); }
-bool ble_bridge_guard_take(int64_t now_ms, bool connected, unsigned ready_mask, motor_guard_frame_t *frame, bool *flush)
+static void guard_publish_reports(void)
 {
     bridge_packet_t report;
+    for(;;){
+        portENTER_CRITICAL(&guard_lock);
+        bool publish=motor_guard_report(&motor_guard,report.bytes);
+        portEXIT_CRITICAL(&guard_lock);
+        if(!publish)return;
+        ble_bridge_publish(&report);
+    }
+}
+void ble_bridge_guard_poll(int64_t now_ms, bool connected, bool *flush)
+{
     portENTER_CRITICAL(&guard_lock);
-    bool found=motor_guard_take(&motor_guard,now_ms,connected,ready_mask,frame);
-    bool publish=motor_guard_report(&motor_guard,report.bytes);
+    motor_guard_check(&motor_guard,now_ms,connected);
     *flush=motor_guard_take_flush(&motor_guard);
     portEXIT_CRITICAL(&guard_lock);
-    if(publish)ble_bridge_publish(&report);
+    guard_publish_reports();
+}
+bool ble_bridge_guard_take(unsigned ready_mask, motor_guard_frame_t *frame)
+{
+    portENTER_CRITICAL(&guard_lock);
+    bool found=motor_guard_take(&motor_guard,ready_mask,frame);
+    portEXIT_CRITICAL(&guard_lock);
     return found;
 }
+void ble_bridge_guard_result(const motor_guard_frame_t *frame, bool success)
+{
+    portENTER_CRITICAL(&guard_lock);
+    motor_guard_result(&motor_guard,frame,success);
+    portEXIT_CRITICAL(&guard_lock);
+    guard_publish_reports();
+}
 void ble_bridge_guard_trip(uint8_t reason){portENTER_CRITICAL(&guard_lock);motor_guard_trip(&motor_guard,reason);portEXIT_CRITICAL(&guard_lock);}
-bool ble_bridge_guard_pending(void){portENTER_CRITICAL(&guard_lock);bool pending=motor_guard_pending(&motor_guard);portEXIT_CRITICAL(&guard_lock);return pending;}
-void ble_bridge_guard_failed(const motor_guard_frame_t *frame){portENTER_CRITICAL(&guard_lock);motor_guard_failed(&motor_guard,frame);portEXIT_CRITICAL(&guard_lock);}
+bool ble_bridge_guard_pending_ready(unsigned ready_mask){portENTER_CRITICAL(&guard_lock);bool pending=motor_guard_pending_ready(&motor_guard,ready_mask);portEXIT_CRITICAL(&guard_lock);return pending;}
 
 void ble_bridge_init(QueueHandle_t commands, QueueHandle_t queries)
 {

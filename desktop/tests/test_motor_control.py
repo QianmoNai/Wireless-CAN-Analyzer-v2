@@ -18,12 +18,19 @@ class GuardTransport:
     def __init__(self, channel, supported=True):
         self.channel, self.writes, self.supported = channel, [], supported
         self.fail = False
+        self.busy_arms = 0
 
     async def write(self, p):
         if self.fail:
             raise ConnectionError('link lost')
         self.writes.append(p)
         if p[1] == mc.GUARD_COMMAND and self.supported and u32(p, 16):
+            if p[2] == mc.GUARD_ARM and self.busy_arms:
+                self.busy_arms -= 1
+                reply = bytearray(packet(mc.GUARD_EVENT, mc.GUARD_REJECTED, 0, token=u32(p, 16)))
+                reply[4] = mc.GUARD_REASON_BUSY
+                self.channel.receive(bytes(reply))
+                return
             self.channel.receive(packet(mc.GUARD_EVENT, 0, 1 if p[2] == mc.GUARD_ARM else 0, token=u32(p, 16)))
 
     async def close(self):
@@ -41,7 +48,8 @@ class FrameTests(unittest.TestCase):
         t = mc.Target(DM)
         identifier, data = t.setpoint(dict(p=0, v=0, kp=0, kd=0, t=0))
         self.assertEqual(identifier, 1)
-        self.assertEqual(data, bytes([0x80, 0x00, 0x80, 0x00, 0x00, 0x00, 0x08, 0x00]))
+        # Truncating quantisation like the official float_to_uint.
+        self.assertEqual(data, bytes([0x7F, 0xFF, 0x7F, 0xF0, 0x00, 0x00, 0x07, 0xFF]))
         identifier, data = t.setpoint(dict(p=12.5, v=-30, kp=500, kd=5, t=10))
         self.assertEqual(data, bytes([0xFF, 0xFF, 0x00, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF]))
         self.assertEqual(t.stop_frame(), (1, b'\xff' * 7 + b'\xfd'))
@@ -52,6 +60,21 @@ class FrameTests(unittest.TestCase):
             t.setpoint(dict(p=float('nan'), v=0, kp=0, kd=0, t=0))
         with self.assertRaises(ValueError):
             t.setpoint(dict(p=True, v=0, kp=0, kd=0, t=0))
+
+    def test_mit_setpoint_never_encodes_a_special_command(self):
+        t = mc.Target(DM)
+        top = dict(p=12.5, v=30, kp=500, kd=5)
+        # T_MAX maps to 0xFFF; the low byte of t selects the special code.
+        for code in (0xFB, 0xFC, 0xFD, 0xFE):
+            t_value = (0xF00 | code) * 20 / 4095 - 10 + 1e-9
+            with self.subTest(code=hex(code)):
+                with self.assertRaisesRegex(ValueError, '特殊指令'):
+                    t.setpoint(dict(top, t=t_value))
+        # Neighbouring frames FA and FF are ordinary setpoints.
+        for code in (0xFA, 0xFF):
+            t_value = min(10, (0xF00 | code) * 20 / 4095 - 10 + 1e-9)
+            _, data = t.setpoint(dict(top, t=t_value))
+            self.assertEqual(data, b'\xff' * 7 + bytes([code]))
 
     def test_dm_speed_modes_use_offset_ids(self):
         t = mc.Target(dict(DM, mode='velocity', id=3))
@@ -77,6 +100,11 @@ class FrameTests(unittest.TestCase):
             t.special('clearError')
         self.assertEqual(mc.Target(dict(profile='gm6020', id=2)).setpoint(dict(raw=1))[0], 0x1FF)
         self.assertEqual(mc.Target(dict(profile='gm6020', id=5)).setpoint(dict(raw=1))[0], 0x2FF)
+        gm6020 = mc.Target(dict(profile='gm6020', id=1))
+        self.assertEqual(gm6020.setpoint(dict(raw=-25000))[1][:2], struct.pack('>h', -25000))
+        for raw in (25001, -25001, 30000):
+            with self.assertRaises(ValueError):
+                gm6020.setpoint(dict(raw=raw))
 
     def test_guard_packets(self):
         p = mc.guard_arm(0, 2, 0x201, b'\xff' * 7 + b'\xfd', 9)
@@ -157,11 +185,32 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(last['armed'] or last['stopSent'])
         self.assertIn('看门狗', last['message'])
 
+    async def test_arm_waits_for_previous_stop_frame(self):
+        self.transport.busy_arms = 2
+        await self.arm()
+        self.assertEqual(len(self.transport.guards(mc.GUARD_ARM)), 3)
+        self.assertTrue(self.channel.control)
+        self.transport.busy_arms = 1000
+        await self.command('motorControl', dict(op='arm', key='k', target=dict(DM, id=2)))
+        self.assertIsNone(self.channel.control)
+        self.assertIn('停止帧尚未发送完成', self.errors()[-1])
+
     async def test_device_trip_and_disable_developer_mode(self):
         await self.arm()
         self.channel.receive(packet(mc.GUARD_EVENT, 1, 0, x=1))
         self.assertIsNone(self.channel.control)
-        self.assertTrue(self.control_events()[-1]['tripped'])
+        trip = self.control_events()[-1]
+        self.assertTrue(trip['tripped'])
+        self.assertIn('等待发送结果', trip['message'])
+        self.assertNotIn('已自动发送', trip['message'])
+        done = bytearray(packet(mc.GUARD_EVENT, mc.GUARD_DONE, 0, x=1))
+        done[6], done[7] = 1, 0
+        self.channel.receive(bytes(done))
+        self.assertIn('1 帧收到 CAN ACK', self.control_events()[-1]['message'])
+        self.assertFalse(self.control_events()[-1]['stopFailed'])
+        done[6], done[7] = 0, 1
+        self.channel.receive(bytes(done))
+        self.assertTrue(self.control_events()[-1]['stopFailed'])
         self.assertFalse([p for p in self.channel.controls if p[0][1] == mc.GUARD_EVENT])
         await self.command('motorControl', dict(op='arm', key='k', target=DM))
         await self.command('developerMode', False)

@@ -19,7 +19,10 @@ GUARD_REASONS = {
     2: '设备端看门狗：与上位机的连接已断开',
     3: '已按停止命令停止',
     4: '设备已切换到 UART 数据',
+    5: '上一台电机的停止帧尚未发送完成',
 }
+GUARD_OK, GUARD_TRIPPED, GUARD_REJECTED, GUARD_DONE = 0, 1, 2, 3
+GUARD_REASON_BUSY = 5
 
 DM_MODE_OFFSETS = {'mit': 0, 'posvel': 0x100, 'velocity': 0x200}
 DM_MODE_NAMES = {'mit': 'MIT', 'posvel': '位置速度', 'velocity': '速度'}
@@ -29,7 +32,9 @@ DM_SPECIAL = {'enable': 0xFC, 'disable': 0xFD, 'setZero': 0xFE, 'clearError': 0x
 DJI_PROFILES = {
     'c620': dict(groups=(0x200, 0x1FF), limit=16384, max_id=8),
     'c610': dict(groups=(0x200, 0x1FF), limit=10000, max_id=8),
-    'gm6020': dict(groups=(0x1FF, 0x2FF), limit=30000, max_id=7),
+    # Voltage mode only. Manual v1.4 (2023.10) narrows v1.2's ±30000 to ±25000;
+    # current mode uses other identifiers and is not offered.
+    'gm6020': dict(groups=(0x1FF, 0x2FF), limit=25000, max_id=7),
 }
 STREAM_HZ = (1, 100)
 
@@ -60,8 +65,14 @@ def _number(values, key, low, high, label):
 
 
 def _to_uint(value, limit_low, limit_high, bits):
+    # Truncate like the official float_to_uint (SocketCAN / STM32 routines).
     span = limit_high - limit_low
-    return int(round((value - limit_low) * ((1 << bits) - 1) / span))
+    return int((value - limit_low) * ((1 << bits) - 1) / span)
+
+
+def is_dm_special(data):
+    """FF×7 followed by FB/FC/FD/FE: clear error, enable, disable, set zero."""
+    return len(data) == 8 and data[:7] == b'\xff' * 7 and data[7] in (0xFB, 0xFC, 0xFD, 0xFE)
 
 
 class Target:
@@ -132,5 +143,10 @@ class Target:
         kp = _to_uint(_number(values, 'kp', 0, DM_KP_MAX, 'Kp'), 0, DM_KP_MAX, 12)
         kd = _to_uint(_number(values, 'kd', 0, DM_KD_MAX, 'Kd'), 0, DM_KD_MAX, 12)
         t = _to_uint(_number(values, 't', -self.t_max, self.t_max, '扭矩'), -self.t_max, self.t_max, 12)
-        return self.command_id, bytes([p >> 8, p & 0xFF, v >> 4, ((v & 0xF) << 4) | (kp >> 8), kp & 0xFF,
-                                       kd >> 4, ((kd & 0xF) << 4) | (t >> 8), t & 0xFF])
+        data = bytes([p >> 8, p & 0xFF, v >> 4, ((v & 0xF) << 4) | (kp >> 8), kp & 0xFF,
+                      kd >> 4, ((kd & 0xF) << 4) | (t >> 8), t & 0xFF])
+        # Extreme setpoints can pack into a special command (e.g. set zero);
+        # those only go out through their explicit buttons.
+        if is_dm_special(data):
+            raise ValueError('该给定的编码与达妙特殊指令（使能 / 失能 / 清错 / 设零）相同，已拒绝；请把任一数值稍微调小')
+        return self.command_id, data

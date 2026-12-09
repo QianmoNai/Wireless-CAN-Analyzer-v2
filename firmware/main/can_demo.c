@@ -384,7 +384,7 @@ void app_main(void)
                 dual_link_can_tx_failed();
             report_tx(&active, success,result.errors,active_query==0&&!active_dual);
             if(active_query){poll_result(&polls,active_query,success,result.errors,esp_timer_get_time());active_query=0;}
-            if(active_guard){if(!success)ble_bridge_guard_failed(&guard_frame);active_guard=false;}
+            if(active_guard){ble_bridge_guard_result(&guard_frame,success);active_guard=false;}
             else if (pulse) {
                 if (success) pulse_sent++; else pulse_failed++;
                 if (final_frame) {
@@ -394,10 +394,42 @@ void app_main(void)
                 } else if (!success) ending = 4;
             }
         }
-        // Switching the data lane to UART first flushes armed motor-guard stop
-        // frames on CAN; a recovering port cannot hold the UART lane hostage.
+        unsigned bus_state = TWAI_ERROR_ACTIVE;
+        for (unsigned i = 0; i < CAN_NODE_COUNT; ++i) {
+            twai_node_status_t status;
+            ESP_ERROR_CHECK(twai_node_get_info(nodes[i], &status, NULL));
+            if (status.state > bus_state) bus_state = status.state;
+            bool off = status.state == TWAI_ERROR_BUS_OFF;
+            if (off && !port_recovering[i]) {
+                ESP_LOGW(TAG, "CAN%u bus-off: starting recovery", i + 1);
+                ESP_ERROR_CHECK(twai_node_recover(nodes[i]));
+            } else if (!off && port_recovering[i]) {
+                ESP_LOGI(TAG, "CAN%u recovered", i + 1);
+            }
+            port_recovering[i] = off;
+        }
+        // Port state is refreshed in UART mode too, so motor-guard stop frames
+        // are scheduled per channel: a recovering port holds only its own.
+        unsigned guard_ready=0;
+        // Single-port boards map a CAN2 request onto CAN1, like command 0x10.
+        for(unsigned i=0;i<2;i++)if(!port_recovering[i<CAN_NODE_COUNT?i:0])guard_ready|=1u<<i;
         if(uart_bridge_selected())ble_bridge_guard_trip(MOTOR_GUARD_REASON_UART);
-        if(uart_bridge_selected() && !(ble_bridge_guard_pending() && !port_recovering[0] && !port_recovering[CAN_NODE_COUNT-1])) {
+        // Lease expiry and link loss are checked every iteration, independent
+        // of an outstanding CAN TX completion.
+        bool guard_flush=false;
+        ble_bridge_guard_poll(now,ble_bridge_connected()&&!uart_bridge_selected(),&guard_flush);
+        if(guard_flush){
+            // A setpoint queued before the trip must not follow the stop frame.
+            bridge_packet_t discarded;fd_count=0;
+            while(xQueueReceive(command_queue,&discarded,0)==pdTRUE){
+                if(discarded.bytes[1]==0x12)publish_config(bitrate,1,wire_u32(discarded.bytes+16));
+                else if(discarded.bytes[1]==0x10)report_tx(&discarded,false,POLL_ERR_DRIVER,true);
+            }
+            if(pulse)ending=3;
+        }
+        // Switching the data lane to UART first sends the stop frames that
+        // can go out on a healthy port.
+        if(uart_bridge_selected() && !ble_bridge_guard_pending_ready(guard_ready)) {
             fd_count = 0;
             if(now>=next_status){
                 bridge_packet_t identity;
@@ -439,20 +471,6 @@ void app_main(void)
             if (pulse) ending = 3;
             else ble_bridge_set_motor_busy(false);
         }
-        unsigned bus_state = TWAI_ERROR_ACTIVE;
-        for (unsigned i = 0; i < CAN_NODE_COUNT; ++i) {
-            twai_node_status_t status;
-            ESP_ERROR_CHECK(twai_node_get_info(nodes[i], &status, NULL));
-            if (status.state > bus_state) bus_state = status.state;
-            bool off = status.state == TWAI_ERROR_BUS_OFF;
-            if (off && !port_recovering[i]) {
-                ESP_LOGW(TAG, "CAN%u bus-off: starting recovery", i + 1);
-                ESP_ERROR_CHECK(twai_node_recover(nodes[i]));
-            } else if (!off && port_recovering[i]) {
-                ESP_LOGI(TAG, "CAN%u recovered", i + 1);
-            }
-            port_recovering[i] = off;
-        }
         /* Built-in polls, pulses and demos use CAN1. */
         bool recovering = port_recovering[0];
         if (recovering) {
@@ -473,23 +491,10 @@ void app_main(void)
         if (!pending) {
             bridge_packet_t command;
             bool have_frame = false;active_dual=false;fd_tx_active=false;active_guard=false;
-            unsigned guard_ready=0;
-            // Single-port boards map a CAN2 request onto CAN1, like command 0x10.
-            for(unsigned i=0;i<2;i++)if(!port_recovering[i<CAN_NODE_COUNT?i:0])guard_ready|=1u<<i;
             bool waiting_dual_retry=dual_retry.waiting;
             bool retry_dual=dual_can_retry_take(&dual_retry,(uint32_t)now,!recovering&&!pulse&&network_dual_mode()&&dual_link_connected(),dual_link_generation());
             if(waiting_dual_retry&&!retry_dual)dual_link_can_tx_failed();
-            bool guard_flush=false;
-            bool guard_tx=ble_bridge_guard_take(now,ble_bridge_connected()&&!uart_bridge_selected(),guard_ready,&guard_frame,&guard_flush);
-            if(guard_flush){
-                // A setpoint queued before the trip must not follow the stop frame.
-                bridge_packet_t discarded;fd_count=0;
-                while(xQueueReceive(command_queue,&discarded,0)==pdTRUE){
-                    if(discarded.bytes[1]==0x12)publish_config(bitrate,1,wire_u32(discarded.bytes+16));
-                    else if(discarded.bytes[1]==0x10)report_tx(&discarded,false,POLL_ERR_DRIVER,true);
-                }
-                if(pulse)ending=3;
-            }
+            bool guard_tx=ble_bridge_guard_take(guard_ready,&guard_frame);
             if(guard_tx) {
                 // Motor-guard stop frames outrank every other transmission.
                 if(retry_dual){dual_retry.waiting=false;dual_link_can_tx_failed();}
@@ -599,7 +604,7 @@ void app_main(void)
                     atomic_store(&inflight_frame_bits,0);
                     report_tx(&active, false,POLL_ERR_DRIVER,active_query==0&&!active_dual);
                     if(active_query){poll_result(&polls,active_query,false,POLL_ERR_DRIVER,esp_timer_get_time());active_query=0;}
-                    if(active_guard){ble_bridge_guard_failed(&guard_frame);active_guard=false;}
+                    if(active_guard){ble_bridge_guard_result(&guard_frame,false);active_guard=false;}
                     else if (pulse) {
                         pulse_failed++;
                         if (final_frame) {

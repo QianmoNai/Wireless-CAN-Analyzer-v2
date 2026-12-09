@@ -1,4 +1,4 @@
-// Pure motor-guard state machine: command validation, lease, trips and retry.
+// Pure motor-guard state machine: command validation, lease, trips, retry and reports.
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -29,37 +29,50 @@ int main(void){
     // Arm CAN2 slot 1; renewals extend the lease.
     assert(command(&g,MOTOR_GUARD_OP_ARM,0x11,0x205,0xab,8,1000,true,r));
     assert(r[2]==MOTOR_GUARD_OK&&r[3]==2&&u32(r+8)==MOTOR_GUARD_TIMEOUT_MS&&u32(r+16)==8);
-    assert(!motor_guard_take(&g,1299,true,3,&f));
+    motor_guard_check(&g,1299,true);assert(motor_guard_armed(&g));
     assert(command(&g,MOTOR_GUARD_OP_RENEW,0,0,0,0,1250,true,r)&&r[2]==MOTOR_GUARD_OK);
-    assert(!motor_guard_take(&g,1549,true,3,&f)&&motor_guard_armed(&g));
-    // Expiry trips once; a recovering channel keeps the frame pending.
-    assert(!motor_guard_take(&g,1550,true,1,&f)&&!motor_guard_armed(&g)&&motor_guard_pending(&g));
+    motor_guard_check(&g,1549,true);assert(motor_guard_armed(&g));
+    // A late renewal trips instead of extending, even before the owner checks.
+    assert(command(&g,MOTOR_GUARD_OP_RENEW,0,0,0,9,1600,true,r)&&r[2]==MOTOR_GUARD_TRIPPED&&r[4]==MOTOR_GUARD_REASON_TIMEOUT);
+    assert(!motor_guard_armed(&g)&&motor_guard_busy(&g));
     assert(motor_guard_report(&g,r)&&r[2]==MOTOR_GUARD_TRIPPED&&r[4]==MOTOR_GUARD_REASON_TIMEOUT&&r[5]==1&&!u32(r+16));
     assert(!motor_guard_report(&g,r));
     assert(motor_guard_take_flush(&g)&&!motor_guard_take_flush(&g));
-    assert(motor_guard_take(&g,1560,true,2,&f)&&f.slot==1&&f.channel==1&&f.id==0x205&&f.attempts==1&&f.data[7]==0xab);
-    // Failed TX retries up to MOTOR_GUARD_ATTEMPTS in total.
-    motor_guard_failed(&g,&f);assert(motor_guard_take(&g,1570,true,3,&f)&&f.attempts==2);
-    motor_guard_failed(&g,&f);assert(motor_guard_take(&g,1580,true,3,&f)&&f.attempts==3);
-    motor_guard_failed(&g,&f);assert(!motor_guard_pending(&g)&&!motor_guard_take(&g,1590,true,3,&f));
-    // A renewal after expiry reports the trip instead of silently re-arming.
-    assert(command(&g,MOTOR_GUARD_OP_RENEW,0,0,0,9,1600,true,r)&&r[2]==MOTOR_GUARD_TRIPPED&&r[4]==MOTOR_GUARD_REASON_TIMEOUT);
-    // Link loss trips every armed slot, even before the deadline.
-    assert(command(&g,MOTOR_GUARD_OP_ARM,0,0x101,0x11,10,2000,true,r));
-    assert(command(&g,MOTOR_GUARD_OP_ARM,2,0x102,0x22,11,2000,true,r)&&r[3]==5);
-    assert(motor_guard_take(&g,2001,false,3,&f)&&f.id==0x101);
-    assert(motor_guard_report(&g,r)&&r[4]==MOTOR_GUARD_REASON_LINK&&r[3]==0);
-    assert(motor_guard_take(&g,2002,false,3,&f)&&f.id==0x102&&!motor_guard_pending(&g));
-    // Host stop replies once with reason STOP and leaves no async report.
-    assert(command(&g,MOTOR_GUARD_OP_ARM,3,0x103,0x33,12,3000,true,r));
-    assert(command(&g,MOTOR_GUARD_OP_STOP,0,0,0,13,3001,true,r)&&r[2]==MOTOR_GUARD_OK&&r[4]==MOTOR_GUARD_REASON_STOP&&r[5]==1);
+    // A recovering channel keeps the frame pending; only its own channel counts.
+    assert(!motor_guard_pending_ready(&g,1)&&motor_guard_pending_ready(&g,2));
+    assert(!motor_guard_take(&g,1,&f)&&motor_guard_busy(&g));
+    assert(motor_guard_take(&g,2,&f)&&f.slot==1&&f.channel==1&&f.id==0x205&&f.attempts==1&&f.data[7]==0xab);
+    // While the old stop frame is in flight, arming that slot is refused.
+    assert(command(&g,MOTOR_GUARD_OP_ARM,0x01,0x301,0x55,10,1610,true,r)&&r[2]==MOTOR_GUARD_REJECTED&&r[4]==MOTOR_GUARD_REASON_BUSY);
+    // Failed TX retries up to MOTOR_GUARD_ATTEMPTS in total, then reports done.
+    motor_guard_result(&g,&f,false);assert(!motor_guard_report(&g,r));
+    assert(command(&g,MOTOR_GUARD_OP_ARM,0x01,0x301,0x55,11,1615,true,r)&&r[4]==MOTOR_GUARD_REASON_BUSY); // pending again
+    assert(motor_guard_take(&g,3,&f)&&f.attempts==2);motor_guard_result(&g,&f,false);
+    assert(motor_guard_take(&g,3,&f)&&f.attempts==3);motor_guard_result(&g,&f,false);
+    assert(!motor_guard_busy(&g)&&!motor_guard_take(&g,3,&f));
+    assert(motor_guard_report(&g,r)&&r[2]==MOTOR_GUARD_DONE&&r[6]==0&&r[7]==1&&!motor_guard_report(&g,r));
+    // The slot is free again; link loss trips every armed slot before the deadline.
+    assert(command(&g,MOTOR_GUARD_OP_ARM,0,0x101,0x11,12,2000,true,r)&&r[2]==MOTOR_GUARD_OK);
+    assert(command(&g,MOTOR_GUARD_OP_ARM,2,0x102,0x22,13,2000,true,r)&&r[3]==5);
+    motor_guard_check(&g,2001,false);
+    assert(motor_guard_report(&g,r)&&r[4]==MOTOR_GUARD_REASON_LINK&&r[3]==0&&r[5]==2);
+    assert(motor_guard_take(&g,3,&f)&&f.id==0x101);motor_guard_result(&g,&f,true);
+    assert(!motor_guard_report(&g,r)); // one frame still pending
+    assert(motor_guard_take(&g,3,&f)&&f.id==0x102);motor_guard_result(&g,&f,true);
+    assert(motor_guard_report(&g,r)&&r[2]==MOTOR_GUARD_DONE&&r[4]==MOTOR_GUARD_REASON_LINK&&r[6]==2&&r[7]==0);
+    motor_guard_result(&g,&f,false);assert(!motor_guard_busy(&g)&&!motor_guard_report(&g,r)); // stale result ignored
+    // Host stop replies with reason STOP; only the completion follows.
+    assert(command(&g,MOTOR_GUARD_OP_ARM,3,0x103,0x33,14,3000,true,r));
+    assert(command(&g,MOTOR_GUARD_OP_STOP,0,0,0,15,3001,true,r)&&r[2]==MOTOR_GUARD_OK&&r[4]==MOTOR_GUARD_REASON_STOP&&r[5]==1);
     assert(!motor_guard_report(&g,r));
-    assert(motor_guard_take(&g,3002,true,3,&f)&&f.id==0x103);
-    // A frame failing after the slot was re-armed is not resent.
-    assert(command(&g,MOTOR_GUARD_OP_ARM,3,0x104,0x44,14,3003,true,r));
-    motor_guard_failed(&g,&f);assert(!motor_guard_pending(&g)&&motor_guard_armed(&g));
+    assert(motor_guard_take(&g,3,&f)&&f.id==0x103);motor_guard_result(&g,&f,true);
+    assert(motor_guard_report(&g,r)&&r[2]==MOTOR_GUARD_DONE&&r[6]==1);
+    // An expired lease is tripped by a later arm of another slot, not extended.
+    assert(command(&g,MOTOR_GUARD_OP_ARM,0,0x104,0x44,16,4000,true,r));
+    assert(command(&g,MOTOR_GUARD_OP_ARM,1,0x105,0x45,17,4400,true,r)&&r[2]==MOTOR_GUARD_OK&&r[3]==2);
+    assert(motor_guard_take(&g,3,&f)&&f.id==0x104);
     // Explicit trip (UART switch) with nothing armed does nothing.
     motor_guard_init(&g);assert(!motor_guard_trip(&g,MOTOR_GUARD_REASON_UART)&&!motor_guard_report(&g,r));
-    puts("PASS: motor guard validation, lease renewal/expiry, link/stop/UART trips, recovering-channel hold and bounded stop retry.");
+    puts("PASS: motor guard validation, late-renew expiry, link/stop/UART trips, per-channel hold, busy-slot arm refusal, bounded retry and completion reports.");
     return 0;
 }

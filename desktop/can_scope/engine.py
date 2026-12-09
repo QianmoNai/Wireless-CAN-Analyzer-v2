@@ -27,6 +27,7 @@ CONTROL_TICK = .005
 GUARD_RENEW_SECONDS = .1
 CONTROL_UI_TIMEOUT = 3.0  # hidden Chromium pages throttle timers to ~1 Hz
 CONTROL_STOP_TIMEOUT = .5
+GUARD_BUSY_WAIT = 2.0
 
 
 @dataclass
@@ -860,10 +861,8 @@ class Channel:
         if waiter and not waiter.done():
             waiter.set_result(p)
         if kind == mc.GUARD_EVENT:
-            if not u32(p, 16) and p[2] == 1 and self.control:
-                self.control = None
-                self.emit('motorControl', dict(armed=False, tripped=True,
-                    message=(mc.GUARD_REASONS.get(p[4]) or '设备端看门狗已触发')+'，已自动发送停止帧'))
+            if not u32(p, 16):
+                self.guard_report(p)
             return
         if kind == 21:
             previous_uart = self.uart
@@ -1135,6 +1134,23 @@ class Channel:
             if name == 'motorControl' and isinstance(args[0], dict) and args[0].get('op') == 'arm' and not self.control:
                 self.emit('motorControl', dict(armed=False, message='未接管：'+(str(exc) or type(exc).__name__)))
 
+    def guard_report(self, p):
+        """Asynchronous guard events: a trip, then the stop frames' CAN result."""
+        reason = mc.GUARD_REASONS.get(p[4]) or '设备端看门狗已触发'
+        if p[2] == mc.GUARD_TRIPPED and self.control:
+            dji = self.control['target'].family == 'dji'
+            self.control = None
+            self.emit('motorControl', dict(armed=False, tripped=True,
+                message=reason + '；保护已触发，设备正在发送' + ('零给定' if dji else '失能') + '帧，等待发送结果'))
+        elif p[2] == mc.GUARD_DONE:
+            sent, failed = p[6], p[7]
+            message = (f'设备端停止帧：{sent} 帧收到 CAN ACK' if sent else '设备端停止帧未收到 CAN ACK') + \
+                (f'，{failed} 帧重试后仍失败，请立即断开电机电源' if failed else '') + \
+                '（ACK 只说明总线有节点应答，大疆零给定也不代表转子已停转）'
+            control = self.control
+            self.emit('motorControl', dict(armed=control is not None, key=control['key'] if control else '',
+                                           info=True, stopFailed=bool(failed or not sent), message=message))
+
     async def control_write(self, identifier, data):
         target = self.control['target']
         # Token 0: these frames never enter the manual-send result table.
@@ -1153,12 +1169,19 @@ class Channel:
         if self.control:
             await self.control_release('已切换控制对象')
         stop_id, stop_data = target.stop_frame()
-        token = self.next_token()
-        try:
-            reply = await self.acknowledge(mc.guard_arm(0, target.channel, stop_id, stop_data, token),
-                                           mc.GUARD_EVENT, token, timeout=1)
-        except Exception:
-            raise ValueError('设备未确认断线保护（看门狗），未发送任何电机指令；请升级到支持开发者模式的固件') from None
+        deadline = time.monotonic() + GUARD_BUSY_WAIT
+        while True:
+            token = self.next_token()
+            try:
+                reply = await self.acknowledge(mc.guard_arm(0, target.channel, stop_id, stop_data, token),
+                                               mc.GUARD_EVENT, token, timeout=1)
+            except Exception:
+                raise ValueError('设备未确认断线保护（看门狗），未发送任何电机指令；请升级到支持开发者模式的固件') from None
+            # The previous motor's stop frame has not finished on CAN yet: the
+            # device keeps it, and the new arm waits rather than replacing it.
+            if reply[2] != mc.GUARD_REJECTED or reply[4] != mc.GUARD_REASON_BUSY or time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(.05)
         if reply[2] != 0:
             raise ValueError('设备拒绝启用断线保护：' + (mc.GUARD_REASONS.get(reply[4]) or f'状态 {reply[2]}'))
         now = time.monotonic()
@@ -1189,7 +1212,7 @@ class Channel:
             except Exception:
                 pass
         if sent:
-            message += '，已发送停止 / 失能指令'
+            message += '，已发出停止 / 失能指令' + ('（零给定，不代表转子已停转）' if target.family == 'dji' else '')
         else:
             message += f'；上位机未能发出停止指令，设备端看门狗会在 {mc.GUARD_TIMEOUT_MS} ms 内自动发送停止帧'
         self.emit('motorControl', dict(armed=False, stopSent=sent, message=message))

@@ -4,7 +4,7 @@
 (() => {
  let developer=false,armed=false,armedKey='',keepalive=0;
  const MOTOR_CONTROL_KEEPALIVE_MS=250;
- const DJI_CONTROL={c620:16384,c610:10000,gm6020:30000};
+ const DJI_CONTROL={c620:16384,c610:10000,gm6020:25000}; // GM6020: voltage mode, manual v1.4 range
  const DM_CONTROL_MODES={mit:'MIT',posvel:'位置速度',velocity:'速度'};
  const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -37,7 +37,7 @@
   if(p.family==='dji'){
    const limit=DJI_CONTROL[c.profile];
    box.innerHTML=field('mcRaw',esc(p.unit||'给定 raw')+'（±'+limit+'）',0,1);
-   setFrameText($('motorControlNote'),'CAN'+c.canPort+' · 组 ID 0x'+(c.id<=4?p.groups[0]:p.groups[1]).toString(16).toUpperCase()+'，同组其他电机给定为 0；停止 = 整组发送 0。');
+   setFrameText($('motorControlNote'),'CAN'+c.canPort+' · 组 ID 0x'+(c.id<=4?p.groups[0]:p.groups[1]).toString(16).toUpperCase()+'，同组其他电机给定为 0；停止 = 整组发送 0（零给定，不代表转子已停转）。'+(c.profile==='gm6020'?' 仅支持电压模式（±25000，手册 v1.4），电流模式未提供。':''));
   }else{
    const l=c.limits,mode=c.mode;
    let html='';
@@ -45,7 +45,7 @@
    else if(mode==='posvel')html=field('mcP','位置 rad（±'+l.p+'）',0,0.01)+field('mcV','速度上限 rad/s（0–'+l.v+'）',1,0.01);
    else html=field('mcV','速度 rad/s（±'+l.v+'）',0,0.01);
    box.innerHTML=html;
-   setFrameText($('motorControlNote'),'CAN'+c.canPort+' · '+DM_CONTROL_MODES[mode]+'模式 · 控制 ID 0x'+(c.id+Motors.modes[mode].offset).toString(16).toUpperCase().padStart(3,'0')+'；接管时发送使能，停止 = 失能（FF×7 FD）。驱动器内的控制模式需与此一致。');
+   setFrameText($('motorControlNote'),'CAN'+c.canPort+' · '+DM_CONTROL_MODES[mode]+'模式 · 控制 ID 0x'+(c.id+Motors.modes[mode].offset).toString(16).toUpperCase().padStart(3,'0')+'；接管时发送使能，停止 = 失能（FF×7 FD）。特殊指令按达妙官方 STM32 例程发往模式偏移 ID；驱动器内的控制模式需与此一致，只认基础 ID 的旧驱动固件请勿使用。');
   }
  }
  function refreshTargets(){
@@ -115,7 +115,8 @@
   }
   if(type==='motorControl'){
    setArmed(!!d.armed);if(d.armed&&d.key)armedKey=d.key;
-   status(d.message||'',d.armed?'success':d.tripped||d.stopSent===false?'failed':'unknown');
+   status(d.message||'',d.info?(d.stopFailed?'failed':'unknown'):d.armed?'success':d.tripped||d.stopSent===false?'failed':'unknown');
+   if(d.info&&d.stopFailed)toast(d.message);
    if(d.tripped)toast(d.message);
    return;
   }
