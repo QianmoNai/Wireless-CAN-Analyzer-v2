@@ -306,6 +306,8 @@ class Channel:
             await self.disconnect('已切换连接方式')
             self.mode = args[0]
             self.persist()
+            # disconnect() reported the old mode; publish the new one too.
+            self.state('idle', '已切换连接方式')
             self.network_state()
         elif name == 'disconnect':
             await self.disconnect()

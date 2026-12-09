@@ -94,7 +94,12 @@ def plan(table, image_size):
     for (_, end, first), (offset, _, second) in zip(spans, spans[1:]):
         if offset < end:
             raise ValueError(f'设备分区 {first} 与 {second} 重叠，已停止烧录')
-    apps = {subtype: (label, offset, size) for label, kind, subtype, offset, size, _ in entries if kind == 0}
+    apps = {}
+    for label, kind, subtype, offset, size, _ in entries:
+        if kind == 0 and subtype in (0x00, 0x10):
+            if subtype in apps:
+                raise ValueError(f'设备分区表含重复的 {"factory" if subtype == 0 else "ota_0"} 分区，已停止烧录')
+            apps[subtype] = (label, offset, size)
     target = apps.get(0x00) or apps.get(0x10)
     if target is None:
         raise ValueError('设备分区表中没有 factory 或 ota_0 应用分区')
@@ -182,6 +187,7 @@ def _flash_locked(port, image, progress, state, check):
         state.phase = 'connect'
         progress('正在让设备进入 ROM 下载模式')
         with cmds.detect_chip(port, BAUD, 'default-reset') as esp:
+            check()
             if esp.CHIP_NAME != 'ESP32-C5':
                 raise ValueError(f'检测到 {esp.CHIP_NAME}，此镜像只适用于 ESP32-C5 v2mini')
             esp = cmds.run_stub(esp)

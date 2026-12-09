@@ -432,7 +432,7 @@ class OtaUiTests(unittest.TestCase):
         for error,retired in [('',True),('close failed',True),('OTA guard',False)]:
             with self.subTest(error=error):
                 window=SimpleNamespace(removing_slot=1,views={1:Mock()},ota_requests={1:7},
-                    save_slots=Mock(side_effect=OSError('save failed')),runtime=Mock(),channel_states={},
+                    save_slots=Mock(side_effect=OSError('save failed')),runtime=Mock(),channel_states={},channel_modes={},
                     tabs=Mock(),refresh_connection_status=Mock(),update_channel_actions=Mock())
                 with patch.object(app.QMessageBox,'warning'):
                     app.Window.channel_removed(window,1,error,retired)
