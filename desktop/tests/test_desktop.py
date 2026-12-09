@@ -1078,5 +1078,65 @@ class BleTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError,'不完整'):
                 await transport.provision(1,'','',statuses.append,networks.extend)
 
+    async def test_network_att_insufficient_resources_retries_only_safe_requests(self):
+        from can_scope import transports
+        status=lambda busy: json.dumps(dict(id='0123456789ab',fp='11'*32,token='22'*32,state=2,error=0,busy=busy)).encode()
+        page=json.dumps(dict(scan=[['4c6162',-40,3,6]],total=1,offset=0)).encode()
+        busy_error=lambda: Exception('Operation failed with ATT error: 0x11 (Insufficient Resources)')
+        class FakeClient:
+            is_connected=True
+            def __init__(self, fail_writes=(), fail_reads=0, scan_accepted=True):
+                self.writes=[];self.fail_writes=list(fail_writes);self.fail_reads=fail_reads
+                self.scan_accepted=scan_accepted;self.scanning=False;self.polls=0
+            async def write_gatt_char(self, uuid, p, response):
+                self.writes.append(bytes(p))
+                if self.fail_writes and self.fail_writes[0]==p[0]:
+                    self.fail_writes.pop(0)
+                    if p[0]==2 and self.scan_accepted: self.scanning=True
+                    raise busy_error()
+                if p[0]==2: self.scanning=True
+            async def read_gatt_char(self, uuid):
+                if self.fail_reads:
+                    self.fail_reads-=1;raise busy_error()
+                if self.writes[-1][0]==7: return bytearray(page)
+                if self.scanning:
+                    self.polls+=1
+                    if self.polls>1: self.scanning=False
+                    return bytearray(status(True))
+                return bytearray(status(False))
+        transport=BleTransport(lambda _:None,lambda _:None)
+        with patch.object(transports,'NETWORK_BUSY_RETRY_DELAY',0), patch.object(transports,'NETWORK_READ_RETRY_DELAY',0), \
+                patch.object(transports.asyncio,'sleep',AsyncMock()):
+            # STATUS write, page-select write and reads recover from 0x11.
+            transport.client=FakeClient(fail_writes=(1,7),fail_reads=2)
+            networks=[]
+            await transport.provision(2,'','',lambda _:None,networks.extend)
+            self.assertEqual(networks,[['4c6162',-40,3,6]])
+            self.assertEqual([w[0] for w in transport.client.writes].count(2),1)
+            # SCAN accepted but answered 0x11: confirm via STATUS, never resend SCAN.
+            transport.client=FakeClient(fail_writes=(2,))
+            networks=[]
+            await transport.provision(2,'','',lambda _:None,networks.extend)
+            self.assertEqual([w[0] for w in transport.client.writes].count(2),1)
+            self.assertEqual(networks,[['4c6162',-40,3,6]])
+            # SCAN rejected with 0x11 and device idle: SCAN is repeated.
+            transport.client=FakeClient(fail_writes=(2,),scan_accepted=False)
+            networks=[]
+            await transport.provision(2,'','',lambda _:None,networks.extend)
+            self.assertEqual([w[0] for w in transport.client.writes].count(2),2)
+            self.assertEqual(networks,[['4c6162',-40,3,6]])
+            # APPLY credentials are never retried.
+            transport.client=FakeClient(fail_writes=(3,))
+            with self.assertRaisesRegex(Exception,'0x11'):
+                await transport.provision(5,'Lab','12345678',lambda _:None,lambda _:None)
+            self.assertEqual([w[0] for w in transport.client.writes],[3])
+            # Persistent 0x11 on STATUS gives up after the bounded attempts.
+            transport.client=FakeClient(fail_writes=(1,)*transports.NETWORK_BUSY_ATTEMPTS)
+            with self.assertRaisesRegex(Exception,'0x11'):
+                await transport.provision(1,'','',lambda _:None,lambda _:None)
+            self.assertEqual(len(transport.client.writes),transports.NETWORK_BUSY_ATTEMPTS)
+            self.assertFalse(transports.att_insufficient_resources(Exception('ATT error: 0x0e')))
+            self.assertTrue(transports.att_insufficient_resources(Exception('Protocol Error 0x11: Insufficient Resources')))
+
 if __name__ == '__main__':
     unittest.main()

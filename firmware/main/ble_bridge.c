@@ -316,7 +316,12 @@ static void network_snapshot_clear(void){memset(network_snapshot,0,sizeof(networ
 static int network_access(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ctx,void *arg){
     if(ctx->op==BLE_GATT_ACCESS_OP_READ_CHR){
         if(ctx->offset==0||!network_snapshot_len){network_snapshot_clear();network_snapshot_len=network_config_read(network_snapshot,sizeof(network_snapshot));}
-        return network_snapshot_len&&os_mbuf_append(ctx->om,network_snapshot,network_snapshot_len)==0?0:BLE_ATT_ERR_INSUFFICIENT_RES;
+        /* NimBLE sends at most ATT_MTU-1 bytes from ctx->offset and drops the
+         * rest. Append only that window so a 400+ byte status does not borrow
+         * extra mbufs while a finishing Wi-Fi scan already strains the pool. */
+        size_t n=network_snapshot_len;uint16_t mtu=ble_att_mtu(conn);
+        if(mtu>1&&(size_t)ctx->offset+mtu-1<n)n=(size_t)ctx->offset+mtu-1;
+        return n&&os_mbuf_append(ctx->om,network_snapshot,n)==0?0:BLE_ATT_ERR_INSUFFICIENT_RES;
     }
     if(ctx->op!=BLE_GATT_ACCESS_OP_WRITE_CHR)return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
     network_snapshot_clear();

@@ -11,7 +11,12 @@ final class WifiProvisioner {
  private final Handler handler;private final Listener listener;
  private final ArrayDeque<byte[]> commands=new ArrayDeque<>();
  private final JSONArray networks=new JSONArray();
- private final int operation;private boolean active=true,waitingRead;private long deadline;private int page,tornReads;
+ private final int operation;private boolean active=true,waitingRead,confirmScan;private long deadline;private int page,tornReads,busyRetries,scanRetries;
+ // ATT 0x11 Insufficient Resources: the device had no buffer for the request,
+ // typically while a Wi-Fi scan is finishing. Only side-effect-free requests
+ // (reads, STATUS, scan-page select) are repeated; SCAN is confirmed first.
+ private static final int ATT_INSUFFICIENT_RESOURCES=17,BUSY_ATTEMPTS=6;
+ private boolean retryBusy(int status,Runnable retry){if(status!=ATT_INSUFFICIENT_RESOURCES||++busyRetries>=BUSY_ATTEMPTS)return false;handler.postDelayed(()->{if(active)retry.run();},200L*busyRetries);return true;}
  WifiProvisioner(BluetoothGatt g,BluetoothGattCharacteristic c,Handler h,Listener l,int op,String ssid,String password){
   if(op!=1&&op!=2&&op!=5&&op!=6)throw new IllegalArgumentException("未知配网操作");
   gatt=g;characteristic=c;handler=h;listener=l;operation=op;
@@ -26,10 +31,17 @@ final class WifiProvisioner {
  void start(){deadline=SystemClock.elapsedRealtime()+35000;handler.post(watchdog);writeNext();}
  private final Runnable watchdog=new Runnable(){public void run(){if(!active)return;if(SystemClock.elapsedRealtime()>deadline){finish("操作超时，请确认设备连接状态");return;}handler.postDelayed(this,500);}};
  private void writeNext(){if(!active)return;byte[] p=commands.peek();if(p==null){read();return;}try{boolean ok;if(Build.VERSION.SDK_INT>=33)ok=gatt.writeCharacteristic(characteristic,p,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)==BluetoothStatusCodes.SUCCESS;else{characteristic.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);characteristic.setValue(p);ok=gatt.writeCharacteristic(characteristic);}if(!ok)finish("蓝牙繁忙，请重试 Wi-Fi 配置");}catch(Exception e){finish("无法发送 Wi-Fi 配置");}}
- void written(int status){if(!active)return;if(status!=0){finish("设备拒绝配网请求（"+status+"），请检查连接并确认已更新固件");return;}byte[] p=commands.poll();if(p!=null)Arrays.fill(p,(byte)0);writeNext();}
+ void written(int status){if(!active)return;
+  if(status!=0){byte[] head=commands.peek();
+   if(head!=null&&(head[0]==1||head[0]==7)&&retryBusy(status,this::writeNext))return;
+   // SCAN may have been accepted before NimBLE ran out of buffers: ask STATUS, never start a second scan blindly.
+   if(head!=null&&head[0]==2&&++scanRetries<BUSY_ATTEMPTS&&retryBusy(status,()->{commands.poll();confirmScan=true;commands.add(packet(1));writeNext();}))return;
+  }
+  if(status==0)busyRetries=0;
+  if(status!=0){finish("设备拒绝配网请求（"+status+"），请检查连接并确认已更新固件");return;}byte[] p=commands.poll();if(p!=null)Arrays.fill(p,(byte)0);writeNext();}
  private void read(){try{waitingRead=true;if(!gatt.readCharacteristic(characteristic))finish("读取网络状态失败，请重试");}catch(Exception e){finish("读取网络状态失败");}}
  void readResult(int status,byte[] value){
-  if(!active||!waitingRead)return;waitingRead=false;if(status!=0){finish("读取网络状态失败（"+status+"），请检查连接并确认已更新固件");return;}
+  if(!active||!waitingRead)return;waitingRead=false;if(status!=0&&retryBusy(status,this::read))return;if(status==0)busyRetries=0;if(status!=0){finish("读取网络状态失败（"+status+"），请检查连接并确认已更新固件");return;}
   JSONObject data;
   // The NETWORK JSON spans a Read plus Read Blob (MTU 247). Older firmware
   // regenerates it per blob, so busy/state changing in between can tear it.
@@ -38,6 +50,7 @@ final class WifiProvisioner {
   catch(JSONException e){if(++tornReads<4){handler.postDelayed(()->{if(active)read();},150);return;}finish("设备返回的 Wi-Fi 数据不完整，请靠近设备后重试或更新固件");return;}
   try{
    if(data.has("scan")){JSONArray rows=data.getJSONArray("scan");for(int i=0;i<rows.length();i++)networks.put(rows.get(i));page+=rows.length();if(page<data.optInt("total")&&rows.length()>0){byte[] p=packet(7);p[2]=(byte)page;commands.add(p);writeNext();}else{listener.networks(networks);finish("扫描完成，请选择 Wi-Fi");}return;}
+   if(confirmScan){confirmScan=false;if(!data.optBoolean("busy")){commands.add(packet(2));writeNext();return;}}
    listener.status(data);
    if(data.optBoolean("busy")){handler.postDelayed(()->{if(active){commands.add(packet(1));writeNext();}},700);return;}
    if(operation==2&&data.optInt("error")==0){commands.add(packet(7));writeNext();return;}
