@@ -304,9 +304,22 @@ static int access_cb(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ct
     if(network_wifi_mode()||network_dual_mode()||network_usb_mode())return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
     return ble_bridge_command(packet);
 }
+/* NimBLE calls the access callback again for every ATT Read Blob and trims
+ * the regenerated value to the requested offset. The NETWORK JSON is longer
+ * than one ATT payload (MTU 247 → 244 bytes), and busy/state can change between
+ * the Read and the following Read Blob, so a long read could stitch two
+ * different snapshots into invalid JSON (e.g. "Unterminated string"). Serve
+ * every Read Blob from the snapshot taken by the offset-0 Read instead. */
+static char network_snapshot[512];
+static size_t network_snapshot_len;
+static void network_snapshot_clear(void){memset(network_snapshot,0,sizeof(network_snapshot));network_snapshot_len=0;}
 static int network_access(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ctx,void *arg){
-    if(ctx->op==BLE_GATT_ACCESS_OP_READ_CHR){char json[512];size_t n=network_config_read(json,sizeof(json));return n&&os_mbuf_append(ctx->om,json,n)==0?0:BLE_ATT_ERR_INSUFFICIENT_RES;}
+    if(ctx->op==BLE_GATT_ACCESS_OP_READ_CHR){
+        if(ctx->offset==0||!network_snapshot_len){network_snapshot_clear();network_snapshot_len=network_config_read(network_snapshot,sizeof(network_snapshot));}
+        return network_snapshot_len&&os_mbuf_append(ctx->om,network_snapshot,network_snapshot_len)==0?0:BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
     if(ctx->op!=BLE_GATT_ACCESS_OP_WRITE_CHR)return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+    network_snapshot_clear();
     uint8_t packet[20];if(OS_MBUF_PKTLEN(ctx->om)!=20||ble_hs_mbuf_to_flat(ctx->om,packet,20,NULL))return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     return network_config_write(packet);
 }
@@ -386,7 +399,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         atomic_store(&subscribed, false);
         atomic_store(&batch_subscribed, false);atomic_store(&legacy_subscribed, false);
         if(!network_wifi_mode()&&!network_usb_mode())ble_bridge_reset_session();
-        network_config_disconnect();
+        network_config_disconnect();network_snapshot_clear();
         atomic_store(&connection, BLE_HS_CONN_HANDLE_NONE);
         ESP_LOGI(TAG, "Phone disconnected; advertising again");
         advertise();
@@ -480,7 +493,7 @@ static void on_reset(int reason)
 #endif
     atomic_fetch_add(&ble_generation,1);wake_notify();
     if(!network_wifi_mode()&&!network_usb_mode())ble_bridge_reset_session();
-    network_config_disconnect();
+    network_config_disconnect();network_snapshot_clear();
     atomic_store(&subscribed, false);
     atomic_store(&batch_subscribed, false);atomic_store(&legacy_subscribed, false);
     atomic_store(&connection, BLE_HS_CONN_HANDLE_NONE);

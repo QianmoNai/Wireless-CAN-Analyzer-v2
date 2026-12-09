@@ -11,7 +11,7 @@ final class WifiProvisioner {
  private final Handler handler;private final Listener listener;
  private final ArrayDeque<byte[]> commands=new ArrayDeque<>();
  private final JSONArray networks=new JSONArray();
- private final int operation;private boolean active=true,waitingRead;private long deadline;private int page;
+ private final int operation;private boolean active=true,waitingRead;private long deadline;private int page,tornReads;
  WifiProvisioner(BluetoothGatt g,BluetoothGattCharacteristic c,Handler h,Listener l,int op,String ssid,String password){
   if(op!=1&&op!=2&&op!=5&&op!=6)throw new IllegalArgumentException("未知配网操作");
   gatt=g;characteristic=c;handler=h;listener=l;operation=op;
@@ -30,7 +30,13 @@ final class WifiProvisioner {
  private void read(){try{waitingRead=true;if(!gatt.readCharacteristic(characteristic))finish("读取网络状态失败，请重试");}catch(Exception e){finish("读取网络状态失败");}}
  void readResult(int status,byte[] value){
   if(!active||!waitingRead)return;waitingRead=false;if(status!=0){finish("读取网络状态失败（"+status+"），请检查连接并确认已更新固件");return;}
-  try{JSONObject data=new JSONObject(new String(value,StandardCharsets.UTF_8));
+  JSONObject data;
+  // The NETWORK JSON spans a Read plus Read Blob (MTU 247). Older firmware
+  // regenerates it per blob, so busy/state changing in between can tear it.
+  // Reading has no side effects; re-read the same status/scan page.
+  try{data=new JSONObject(new String(value==null?new byte[0]:value,StandardCharsets.UTF_8));tornReads=0;}
+  catch(JSONException e){if(++tornReads<4){handler.postDelayed(()->{if(active)read();},150);return;}finish("设备返回的 Wi-Fi 数据不完整，请靠近设备后重试或更新固件");return;}
+  try{
    if(data.has("scan")){JSONArray rows=data.getJSONArray("scan");for(int i=0;i<rows.length();i++)networks.put(rows.get(i));page+=rows.length();if(page<data.optInt("total")&&rows.length()>0){byte[] p=packet(7);p[2]=(byte)page;commands.add(p);writeNext();}else{listener.networks(networks);finish("扫描完成，请选择 Wi-Fi");}return;}
    listener.status(data);
    if(data.optBoolean("busy")){handler.postDelayed(()->{if(active){commands.add(packet(1));writeNext();}},700);return;}

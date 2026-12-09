@@ -16,6 +16,8 @@ _MONOTONIC_MS_MAX = (2**63-1)//1000
 BLE_CONNECT_TIMEOUT = 20
 BLE_NOTIFY_TIMEOUT = 8
 BLE_CLOSE_TIMEOUT = 3
+NETWORK_READ_ATTEMPTS = 4
+NETWORK_READ_RETRY_DELAY = .15
 _DIAGNOSTIC_INTS = (
     ('attempt_id', 0, 2**32-1), ('attempt_ms', 0, _MONOTONIC_MS_MAX),
     ('sta_start_ms', -1, _MONOTONIC_MS_MAX+2**32-1),
@@ -356,6 +358,30 @@ class BleTransport:
                 raise ConnectionError('当前目标没有已确认的蓝牙绑定；不会自动配对')
         self.provision_authenticated = True
 
+    async def read_network_json(self, attempts=NETWORK_READ_ATTEMPTS):
+        """Read one NETWORK JSON value, re-reading a torn long read.
+
+        The status/scan JSON is longer than one ATT payload, so the OS performs
+        a Read followed by Read Blob requests. Firmware before the snapshot fix
+        regenerates the value for every Read Blob; if ``busy`` or ``state``
+        changes in between, the stitched value is invalid JSON (for example
+        "Unterminated string"). Reading NETWORK has no side effects and the
+        selected status/scan page stays the same, so a fresh read is safe.
+        """
+        for attempt in range(attempts):
+            raw = bytes(await self.client.read_gatt_char(NETWORK))
+            try:
+                value = json.loads(raw.decode('utf8'))
+            except ValueError:
+                if attempt + 1 >= attempts:
+                    raise ValueError('设备返回的 Wi-Fi 数据不完整（%d 字节），已重试 %d 次；请靠近设备后重试或更新固件'
+                                     % (len(raw), attempts)) from None
+                await asyncio.sleep(NETWORK_READ_RETRY_DELAY)
+                continue
+            if not isinstance(value, dict):
+                raise ValueError('设备返回的 Wi-Fi 数据格式无效')
+            return value
+
     async def provision(self, operation, ssid, password, status, networks, *, pair=False, handoff=False):
         """Configure the connected device directly over NETWORK GATT."""
         commands = []
@@ -389,7 +415,7 @@ class BleTransport:
                     await asyncio.wait_for(self.wifi_disconnected.wait(), 5)
                 return
             for _ in range(50):
-                value = json.loads(bytes(await self.client.read_gatt_char(NETWORK)).decode('utf8'))
+                value = await self.read_network_json()
                 status(value)
                 if not value.get('busy'):
                     break
@@ -403,7 +429,7 @@ class BleTransport:
                 rows = []
                 for _ in range(16):
                     await self.client.write_gatt_char(NETWORK, bytes([7, 0, len(rows)]) + bytes(17), response=True)
-                    page = json.loads(bytes(await self.client.read_gatt_char(NETWORK)).decode('utf8'))
+                    page = await self.read_network_json()
                     batch = page.get('scan', [])
                     rows.extend(batch)
                     if not batch or len(rows) >= page.get('total', 0):

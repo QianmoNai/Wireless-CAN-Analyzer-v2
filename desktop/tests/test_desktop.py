@@ -1049,5 +1049,34 @@ class BleTests(unittest.IsolatedAsyncioTestCase):
             await transport.close()
             self.assertFalse(client.is_connected)
 
+    async def test_network_read_retries_torn_long_read(self):
+        import types
+        from can_scope import transports
+        status=json.dumps(dict(id='0123456789ab',fp='11'*32,token='22'*32,state=2,error=0,busy=False)).encode()
+        page=json.dumps(dict(scan=[['4c6162',-40,3,6]],total=1,offset=0)).encode()
+        class FakeClient:
+            is_connected=True
+            def __init__(self): self.writes=[];self.torn={1:1,7:1}
+            async def write_gatt_char(self, uuid, p, response): self.writes.append(bytes(p))
+            async def read_gatt_char(self, uuid):
+                op=self.writes[-1][0];value=page if op==7 else status
+                if self.torn.get(op):
+                    self.torn[op]-=1
+                    return bytearray(value[:len(value)-30])
+                return bytearray(value)
+        transport=BleTransport(lambda _:None,lambda _:None)
+        transport.client=FakeClient()
+        statuses=[];networks=[]
+        with patch.object(transports,'NETWORK_READ_RETRY_DELAY',0):
+            await transport.provision(2,'','',statuses.append,networks.extend)
+        self.assertEqual(statuses[-1]['state'],2)
+        self.assertEqual(networks,[['4c6162',-40,3,6]])
+        class Broken(FakeClient):
+            async def read_gatt_char(self, uuid): return bytearray(status[:-30])
+        transport.client=Broken()
+        with patch.object(transports,'NETWORK_READ_RETRY_DELAY',0):
+            with self.assertRaisesRegex(ValueError,'不完整'):
+                await transport.provision(1,'','',statuses.append,networks.extend)
+
 if __name__ == '__main__':
     unittest.main()
