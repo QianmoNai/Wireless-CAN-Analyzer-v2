@@ -860,12 +860,15 @@ class Window(QMainWindow):
         if slot in self.ota_requests:
             self.statusBar().showMessage('该设备正在升级，请等待结果')
             return
-        def connected():
-            state = self.channel_states.get(slot, {})
-            return state.get('transport') == 'usb' and state.get('value') == 'ready'
-        if not connected():
+        def usb_mode():
+            # A ready session is not required: after an interrupted flash the
+            # application may not start, but the ROM loader still answers on
+            # the port this channel last connected to.
+            return self.channel_states.get(slot, {}).get('transport') == 'usb'
+        if not usb_mode():
             QMessageBox.information(self, title, '请先通过 USB直连 连接要烧录的分析仪，再把 .bin 固件拖入窗口。')
             return
+        ready = self.channel_states[slot].get('value') == 'ready'
         if not path:
             path, _ = QFileDialog.getOpenFileName(self, '选择 v2mini 应用固件', '', 'ESP32-C5 应用镜像 (*.bin)')
             if not path:
@@ -880,10 +883,11 @@ class Window(QMainWindow):
         if self.confirm_action(title,
                 f'通过 USB 将 {Path(path).name} 烧录到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
                 f'\n构建 SHA：{metadata["build"][:16]}…\n大小：{metadata["size"]} 字节'
-                '\n采集会断开，设备将进入 ROM 下载模式；写入期间请勿拔线。'
-                '\n镜像写入首个启动分区并经 MD5 校验，设置（NVS）保留。', '开始烧录'):
+                + ('\n采集会断开，设备将进入 ROM 下载模式；写入期间请勿拔线。' if ready else
+                   '\n设备当前未连接：将按上次连接的 USB 设备身份进入 ROM 下载模式（可用于救回无法启动的设备）；写入期间请勿拔线。')
+                + '\n镜像写入首个启动分区并经 MD5 校验，设置（NVS）保留。', '开始烧录'):
             if (self.closing or self.views.get(slot) is not view or self.removing_slot == slot
-                    or slot in self.ota_requests or not connected()):
+                    or slot in self.ota_requests or not usb_mode()):
                 return
             self.ota_sequence += 1
             self.ota_requests[slot] = self.ota_sequence

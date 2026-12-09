@@ -444,20 +444,25 @@ class Channel:
                 if self.ota_state is state and not state.outcome:
                     self.emit('otaProgress', dict(state.payload(), message=message, operation=operation))
             try:
-                if not self.ready or self.mode != 'usb' or not self.transport:
-                    raise ValueError('请先通过 USB直连 连接需要烧录的分析仪')
+                if self.mode != 'usb':
+                    raise ValueError('请先把该设备切换到 USB直连')
                 if type(args[0]) is not bytes:
                     raise ValueError('固件镜像参数无效')
                 image = validate_image(args[0])
                 state.target_build = image[176:208].hex()
-                port = self.transport.port.port if self.transport.port else self.saved.get('usb_port', '')
+                # Recovery does not need an application session: a device whose
+                # application no longer starts still answers the ROM loader.
+                # Use only the port this channel last connected to.
+                transport_port = getattr(getattr(self.transport, 'port', None), 'port', '') if self.ready else ''
+                port = transport_port or self.saved.get('usb_port', '')
                 identity = self.saved.get('usb_identity')
-                progress('镜像预检通过，正在暂停采集')
+                if not port and identity is None:
+                    raise ValueError('该设备还没有通过 USB直连 连接过，请先扫描连接一次')
+                progress('镜像预检通过，正在暂停采集' if self.ready else '设备未连接，按上次连接的 USB 设备进入下载模式')
                 await self.disconnect('已暂停采集，准备 USB 烧录')
                 if identity is not None:
                     port = await resolve_usb(identity)
-                if not port:
-                    raise ValueError('未找到设备 USB 端口，请重新扫描连接')
+                progress('USB 端口：' + port)
                 await usb_install(port, image, progress, state)
             except asyncio.CancelledError:
                 state.cancelled()
