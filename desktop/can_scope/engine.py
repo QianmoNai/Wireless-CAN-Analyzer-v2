@@ -10,6 +10,8 @@ from .transports import BleTransport, LanTransport, scan_ble, discover
 from .usb_transport import UsbTransport, scan_usb, usb_identity, resolve_usb
 from .polling_status import message as polling_message
 
+FIRMWARE_COMMANDS = ('firmwareUpdate', 'usbFlash')
+
 
 UART_ACK_TIMEOUT = 3.0
 RX_BATCH_BYTES = 16 * 1024
@@ -120,10 +122,11 @@ class Channel:
         self.emit('networkMode', dict(mode=self.mode, busy=self.busy, paired=False,
                                       authenticated=False, ip=self.saved.get('ip', '')))
 
-    def ota_not_started(self, args, message):
+    def ota_not_started(self, args, message, name='firmwareUpdate'):
         from .firmware_update import OtaState
-        state = OtaState()
-        state.finish('cancelled_before_commit', message+'；本次未提交启动切换')
+        from .usb_flash import UsbFlashState
+        state = UsbFlashState() if name == 'usbFlash' else OtaState()
+        state.finish('cancelled_before_commit', message+('；本次未写入设备' if name == 'usbFlash' else '；本次未提交启动切换'))
         self.emit('otaResult', dict(state.payload(), operation=args[1] if len(args)>1 else 0))
 
     UI_NOTIFICATIONS = ('dashboard', 'setMonitorVisible', 'setChannelVisible', 'showDetail', 'leaveDetail')
@@ -186,8 +189,8 @@ class Channel:
             self.ota_ui_dirty |= changed
             return
         if (self.updating_firmware or self.ota_queued) and name not in ('disconnect', 'delivered', 'networkState'):
-            if name == 'firmwareUpdate':
-                self.ota_not_started(args, '已有固件升级任务，本次未开始')
+            if name in FIRMWARE_COMMANDS:
+                self.ota_not_started(args, '已有固件升级任务，本次未开始', name)
                 return
             self.emit('error', dict(message='固件升级进行中，请等待完成'))
             return
@@ -226,16 +229,16 @@ class Channel:
                 self.current.cancel()
             while not self.commands.empty():
                 queued_name, queued_args, _ = self.commands.get_nowait()
-                if queued_name == 'firmwareUpdate':
-                    self.ota_not_started(queued_args, '已取消排队的升级')
+                if queued_name in FIRMWARE_COMMANDS:
+                    self.ota_not_started(queued_args, '已取消排队的升级', queued_name)
             self.ota_queued = False
             self.enqueue(name, args)
             return
-        if name == 'firmwareUpdate':
+        if name in FIRMWARE_COMMANDS:
             self.ota_queued = True
-        if not self.enqueue(name, args) and name == 'firmwareUpdate':
+        if not self.enqueue(name, args) and name in FIRMWARE_COMMANDS:
             self.ota_queued = False
-            self.ota_not_started(args, '命令队列已满，升级未开始')
+            self.ota_not_started(args, '命令队列已满，升级未开始', name)
 
     def enqueue(self, name, args):
         try:
@@ -253,9 +256,9 @@ class Channel:
         while not self.closed:
             name, args, epoch = await self.commands.get()
             if epoch != self.epoch and name not in ('disconnect', 'connectionMode'):
-                if name == 'firmwareUpdate':
+                if name in FIRMWARE_COMMANDS:
                     self.ota_queued = False
-                    self.ota_not_started(args, '连接已变化，升级未开始')
+                    self.ota_not_started(args, '连接已变化，升级未开始', name)
                 continue
             started = False
             async def run_command():
@@ -266,9 +269,9 @@ class Channel:
             try:
                 await self.current
             except asyncio.CancelledError:
-                if name == 'firmwareUpdate' and not started:
+                if name in FIRMWARE_COMMANDS and not started:
                     self.ota_queued = False
-                    self.ota_not_started(args, '已取消尚未启动的升级')
+                    self.ota_not_started(args, '已取消尚未启动的升级', name)
                 if self.closed:
                     return
             except Exception as e:
@@ -428,6 +431,54 @@ class Channel:
                 self.updating_firmware = False
                 self.emit('otaResult', dict(state.payload(), operation=operation))
                 self.reconcile_ota_ui()
+        elif name == 'usbFlash':
+            from .firmware_update import validate_image
+            from .usb_flash import install as usb_install, UsbFlashState
+            if self.updating_firmware:
+                raise ValueError('固件升级进行中')
+            self.ota_queued = False
+            self.updating_firmware = True
+            state = self.ota_state = UsbFlashState()
+            operation = args[1] if len(args) > 1 else 0
+            def progress(message):
+                if self.ota_state is state and not state.outcome:
+                    self.emit('otaProgress', dict(state.payload(), message=message, operation=operation))
+            try:
+                if self.mode != 'usb':
+                    raise ValueError('请先把该设备切换到 USB直连')
+                if type(args[0]) is not bytes:
+                    raise ValueError('固件镜像参数无效')
+                image = validate_image(args[0])
+                state.target_build = image[176:208].hex()
+                # Recovery does not need an application session: a device whose
+                # application no longer starts still answers the ROM loader.
+                # Use only the port this channel last connected to.
+                transport_port = getattr(getattr(self.transport, 'port', None), 'port', '') if self.ready else ''
+                port = transport_port or self.saved.get('usb_port', '')
+                identity = self.saved.get('usb_identity')
+                if not port and identity is None:
+                    raise ValueError('该设备还没有通过 USB直连 连接过，请先扫描连接一次')
+                progress('镜像预检通过，正在暂停采集' if self.ready else '设备未连接，按上次连接的 USB 设备进入下载模式')
+                await self.disconnect('已暂停采集，准备 USB 烧录')
+                if identity is not None:
+                    port = await resolve_usb(identity)
+                progress('USB 端口：' + port)
+                await usb_install(port, image, progress, state)
+            except asyncio.CancelledError:
+                state.cancelled()
+                raise
+            except Exception as exc:
+                state.failed(exc)
+            finally:
+                self.updating_firmware = False
+                self.emit('otaResult', dict(state.payload(), operation=operation))
+                self.reconcile_ota_ui()
+            if state.outcome == 'verified' and not self.closed:
+                # Give the restarted chip time to re-enumerate, then reuse the
+                # identity-checked reconnect path. Its HELLO proves the new
+                # application runs; it never resends commands.
+                await asyncio.sleep(2)
+                self.enqueue('reconnect', [])
         elif name == 'deviceSettings':
             if len(args) != 1 or not isinstance(args[0], dict) or set(args[0]) - {'network', 'data', 'baud'}:
                 raise ValueError('设备设置参数无效')

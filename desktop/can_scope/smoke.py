@@ -255,9 +255,12 @@ def run(app, window, output):
         if finished:
             return
         finished = True
+        from .usb_flash import flasher_available
+        checks['usbFlasher'] = flasher_available()
         report=dict(ready=sorted(window.ready),js_errors=window.js_errors,checks=checks)
         output.with_suffix('.json').write_text(json.dumps(report,ensure_ascii=False,indent=2), encoding='utf-8')
         ok=(not window.js_errors and checks.get('isolated') and checks.get('overview',{}).get('cards')==1 and checks.get('detail',{}).get('samples')==50 and checks.get('detail',{}).get('connectionHidden') and checks.get('detail',{}).get('toolsHidden') and checks.get('detail',{}).get('sampleCompact') and checks.get('live',{}).get('visible'))
+        ok=ok and checks.get('usbFlasher') is True
         ok=ok and checks.get('overview',{}).get('version')==__version__ and ('Desktop '+__version__+' ·') in checks.get('overview',{}).get('versionLabel','')
         settings = checks.get('appSettings', {})
         ok=ok and all(settings.get(key) for key in ('visible', 'localControls', 'deviceControls'))

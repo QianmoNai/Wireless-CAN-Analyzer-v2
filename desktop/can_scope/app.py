@@ -286,6 +286,18 @@ def script(name, source, point):
     return item
 
 
+def dropped_firmware(mime):
+    """Return the one local .bin path being dragged, else None."""
+    if mime is None or not mime.hasUrls():
+        return None
+    urls = mime.urls()
+    if len(urls) != 1 or not urls[0].isLocalFile():
+        return None
+    # Native separators: QUrl yields forward slashes on Windows.
+    path = Path(urls[0].toLocalFile())
+    return str(path) if path.suffix.lower() == '.bin' and path.is_file() else None
+
+
 class Window(QMainWindow):
     csv_finished = Signal(int, object, str, str)
     def __init__(self, folder, smoke=False, diagnostic_log=None):
@@ -343,11 +355,15 @@ class Window(QMainWindow):
         menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(menu_button)
         menu.addAction('Wi-Fi 固件升级…', self.update_firmware)
+        menu.addAction('USB 有线烧录…', self.flash_usb)
         menu.addAction('断开所有设备', self.disconnect_all_channels)
         menu_button.setMenu(menu)
         toolbar.addSeparator()
         toolbar.addWidget(menu_button)
         self.statusBar().showMessage('就绪')
+        # Dropped .bin files are handled natively before the web page sees
+        # them, so the page never receives local file contents.
+        self.setAcceptDrops(True)
         self._ios_theme_mode = 'auto'
         self._ios_theme_name = None
         self._ios_theme_accent = '#65E6CB'
@@ -696,6 +712,7 @@ class Window(QMainWindow):
         page.scripts().insert(script('native', bootstrap, QWebEngineScript.InjectionPoint.DocumentCreation))
         page.scripts().insert(script('desktop', (SOURCE/'desktop.js').read_text('utf8'), QWebEngineScript.InjectionPoint.DocumentReady))
         self.views[slot] = view
+        self.watch_drops(view)
         tab_index = sorted(self.views).index(slot)
         self.tabs.insertTab(tab_index, view, f'设备 {slot}')
         self.update_channel_actions()
@@ -737,7 +754,15 @@ class Window(QMainWindow):
         for slot in self.ready:
             self.deliver(slot, 'themeAppearance', json.dumps(appearance))
 
+    def watch_drops(self, view):
+        # Chromium's render widget accepts drops itself, so filter the view and
+        # every child widget it has created by now.
+        for widget in (view, *view.findChildren(QWidget)):
+            widget.installEventFilter(self)
+
     def loaded(self, slot, ok):
+        if slot in self.views:
+            self.watch_drops(self.views[slot])
         if ok:
             self.ready.add(slot)
             self.deliver(slot, 'theme', json.dumps({'mode': self._ios_theme_mode}))
@@ -761,7 +786,7 @@ class Window(QMainWindow):
             self.statusBar().showMessage(message)
             if kind == 'otaResult':
                 show = QMessageBox.information if result['ok'] else QMessageBox.warning
-                show(self, 'Wi-Fi 固件升级', message)
+                show(self, 'USB 有线烧录' if result.get('route') == 'usb' else 'Wi-Fi 固件升级', message)
             return
         if slot not in self.ready:
             return
@@ -784,7 +809,92 @@ class Window(QMainWindow):
         elif kind == 'error':
             self.statusBar().showMessage(json.loads(payload)['message'], 8000)
 
-    def update_firmware(self):
+    DROP_EVENTS = (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop)
+
+    def eventFilter(self, watched, event):
+        if event.type() in self.DROP_EVENTS and self.handle_drop(event):
+            return True
+        return super().eventFilter(watched, event)
+
+    def dragEnterEvent(self, event):
+        if not self.handle_drop(event):
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if not self.handle_drop(event):
+            super().dragMoveEvent(event)
+
+    def dropEvent(self, event):
+        if not self.handle_drop(event):
+            super().dropEvent(event)
+
+    def handle_drop(self, event):
+        """Accept exactly one local .bin; other drags keep their default path."""
+        path = None if self.closing else dropped_firmware(event.mimeData())
+        if path is None:
+            return False
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        if event.type() == QEvent.Type.DragEnter:
+            self.statusBar().showMessage('松开以烧录固件：' + Path(path).name, 3000)
+        elif event.type() == QEvent.Type.Drop:
+            # Leave the drag-and-drop loop before opening dialogs.
+            QTimer.singleShot(0, lambda: self.firmware_dropped(path))
+        return True
+
+    def firmware_dropped(self, path):
+        if self.closing:
+            return
+        state = self.channel_states.get(self.current_slot(), {})
+        if state.get('value') == 'ready' and state.get('transport') == 'wifi':
+            self.update_firmware(path)
+        else:
+            self.flash_usb(path)
+
+    def flash_usb(self, path=None):
+        title = 'USB 有线烧录'
+        slot = self.current_slot()
+        if slot not in self.views or self.removing_slot == slot or self.closing:
+            return
+        view = self.views[slot]
+        if slot in self.ota_requests:
+            self.statusBar().showMessage('该设备正在升级，请等待结果')
+            return
+        def usb_mode():
+            # A ready session is not required: after an interrupted flash the
+            # application may not start, but the ROM loader still answers on
+            # the port this channel last connected to.
+            return self.channel_states.get(slot, {}).get('transport') == 'usb'
+        if not usb_mode():
+            QMessageBox.information(self, title, '请先通过 USB直连 连接要烧录的分析仪，再把 .bin 固件拖入窗口。')
+            return
+        ready = self.channel_states[slot].get('value') == 'ready'
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, '选择 v2mini 应用固件', '', 'ESP32-C5 应用镜像 (*.bin)')
+            if not path:
+                return
+        from .firmware_update import read_image, image_metadata
+        try:
+            image = read_image(path)
+            metadata = image_metadata(image)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, title, str(exc))
+            return
+        if self.confirm_action(title,
+                f'通过 USB 将 {Path(path).name} 烧录到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
+                f'\n构建 SHA：{metadata["build"][:16]}…\n大小：{metadata["size"]} 字节'
+                + ('\n采集会断开，设备将进入 ROM 下载模式；写入期间请勿拔线。' if ready else
+                   '\n设备当前未连接：将按上次连接的 USB 设备身份进入 ROM 下载模式（可用于救回无法启动的设备）；写入期间请勿拔线。')
+                + '\n镜像写入首个启动分区并经 MD5 校验，设置（NVS）保留。', '开始烧录'):
+            if (self.closing or self.views.get(slot) is not view or self.removing_slot == slot
+                    or slot in self.ota_requests or not usb_mode()):
+                return
+            self.ota_sequence += 1
+            self.ota_requests[slot] = self.ota_sequence
+            # Send the confirmed snapshot, not whatever the file holds later.
+            self.runtime.call(slot, 'usbFlash', [image, self.ota_sequence])
+
+    def update_firmware(self, path=None):
         slot = self.current_slot()
         if slot not in self.views or self.removing_slot == slot or self.closing:
             return
@@ -796,9 +906,10 @@ class Window(QMainWindow):
         if state.get('transport') != 'wifi' or state.get('value') != 'ready':
             QMessageBox.information(self, 'Wi-Fi 固件升级', '请先通过 Wi-Fi 连接要升级的分析仪。')
             return
-        path, _ = QFileDialog.getOpenFileName(self, '选择 v2mini 应用固件', '', 'ESP32-C5 应用镜像 (*.bin)')
         if not path:
-            return
+            path, _ = QFileDialog.getOpenFileName(self, '选择 v2mini 应用固件', '', 'ESP32-C5 应用镜像 (*.bin)')
+            if not path:
+                return
         from .firmware_update import read_image, image_metadata
         try:
             image = read_image(path)

@@ -19,6 +19,9 @@ void ble_store_config_init(void);
 #endif
 #include "ble_diagnostics.h"
 #include "esp_heap_caps.h"
+#if CONFIG_IDF_TARGET_ESP32C5
+#include "freertos/idf_additions.h"
+#endif
 #include "esp_timer.h"
 #include <stdatomic.h>
 #include <string.h>
@@ -833,7 +836,10 @@ void ble_bridge_init(QueueHandle_t commands, QueueHandle_t queries)
     ack_notify_queue = xQueueCreate(16, sizeof(notify_item_t));
     // Absorb transient radio stalls; control and ACK queues remain independent.
 #if CONFIG_IDF_TARGET_ESP32C5
-    notify_queue = xQueueCreate(512, sizeof(notify_item_t));
+    // This CPU-only queue can use RTC RAM. Leave DMA-capable SRAM available
+    // for BLE connection setup while the UART driver's RX ring is allocated.
+    notify_queue = xQueueCreateWithCaps(512, sizeof(notify_item_t), MALLOC_CAP_RTCRAM | MALLOC_CAP_8BIT);
+    if (!notify_queue) notify_queue = xQueueCreate(512, sizeof(notify_item_t));
 #else
     notify_queue = xQueueCreate(256, sizeof(notify_item_t));
 #endif
