@@ -16,20 +16,38 @@ _MONOTONIC_MS_MAX = (2**63-1)//1000
 BLE_CONNECT_TIMEOUT = 20
 BLE_NOTIFY_TIMEOUT = 8
 BLE_CLOSE_TIMEOUT = 3
-NETWORK_READ_ATTEMPTS = 4
+NETWORK_READ_ATTEMPTS = 6
 NETWORK_READ_RETRY_DELAY = .15
 # ATT 0x11 (Insufficient Resources): the device could not allocate a buffer
 # for this request, typically while a Wi-Fi scan is finishing and the radio /
 # heap are under pressure. Only side-effect-free NETWORK requests are retried.
 NETWORK_BUSY_ATTEMPTS = 6
 NETWORK_BUSY_RETRY_DELAY = .2
+ATT_INSUFFICIENT_RESOURCES = 0x11
+# Text fallback for backends that only expose a message. Bleak 3 spells the
+# code name in the singular ("Insufficient Resource").
 _ATT_INSUFFICIENT_RESOURCES = re.compile(
-    r'0x11\b|insufficient[ _]resources|CBATTErrorDomain Code=17\b', re.I)
+    r'0x11\b|insufficient[ _]resources?\b|CBATTErrorDomain Code=17\b', re.I)
 
 
 def att_insufficient_resources(exc):
-    """True when a bleak error is the ATT 0x11 Insufficient Resources code."""
-    return bool(_ATT_INSUFFICIENT_RESOURCES.search(str(exc)))
+    """True when a bleak error is the ATT 0x11 Insufficient Resources code.
+
+    Bleak 3 raises ``BleakGATTProtocolError`` whose ``code`` is the numeric
+    ATT error; trust that number first and fall back to message matching.
+    """
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if type(exc).__name__ == 'BleakGATTProtocolError':
+            try:
+                return int(exc.code) == ATT_INSUFFICIENT_RESOURCES
+            except (TypeError, ValueError, AttributeError, IndexError):
+                pass
+        if _ATT_INSUFFICIENT_RESOURCES.search(str(exc)):
+            return True
+        exc = exc.__cause__
+    return False
 _DIAGNOSTIC_INTS = (
     ('attempt_id', 0, 2**32-1), ('attempt_ms', 0, _MONOTONIC_MS_MAX),
     ('sta_start_ms', -1, _MONOTONIC_MS_MAX+2**32-1),
@@ -429,7 +447,7 @@ class BleTransport:
                 if attempt + 1 >= attempts:
                     raise ValueError('设备返回的 Wi-Fi 数据不完整（%d 字节），已重试 %d 次；请靠近设备后重试或更新固件'
                                      % (len(raw), attempts)) from None
-                await asyncio.sleep(NETWORK_READ_RETRY_DELAY)
+                await asyncio.sleep(NETWORK_READ_RETRY_DELAY * (attempt + 1))
                 continue
             if not isinstance(value, dict):
                 raise ValueError('设备返回的 Wi-Fi 数据格式无效')

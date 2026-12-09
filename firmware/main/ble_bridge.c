@@ -9,6 +9,7 @@
 void ble_store_config_init(void);
 #include "home_status.h"
 #include "ack_delivery.h"
+#include "network_read.h"
 #include "notify_resource.h"
 #include "notify_schedule.h"
 #include "ble_connection_policy.h"
@@ -304,24 +305,25 @@ static int access_cb(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ct
     if(network_wifi_mode()||network_dual_mode()||network_usb_mode())return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
     return ble_bridge_command(packet);
 }
-/* NimBLE calls the access callback again for every ATT Read Blob and trims
- * the regenerated value to the requested offset. The NETWORK JSON is longer
- * than one ATT payload (MTU 247 → 244 bytes), and busy/state can change between
- * the Read and the following Read Blob, so a long read could stitch two
- * different snapshots into invalid JSON (e.g. "Unterminated string"). Serve
- * every Read Blob from the snapshot taken by the offset-0 Read instead. */
-static char network_snapshot[512];
-static size_t network_snapshot_len;
-static void network_snapshot_clear(void){memset(network_snapshot,0,sizeof(network_snapshot));network_snapshot_len=0;}
+static network_read_cache_t network_snapshot;
+static void network_snapshot_clear(void){network_read_clear(&network_snapshot);}
+static size_t network_read_snapshot(void *context,char *out,size_t size){(void)context;return network_config_read(out,size);}
+static bool network_read_append(void *context,const char *data,size_t size){
+    return os_mbuf_append(((struct ble_gatt_access_ctxt *)context)->om,data,size)==0;
+}
+static bool network_read_reserve(void *context,size_t bytes){
+    (void)context;
+    struct os_mbuf *probe=os_msys_get_pkthdr(0,0);
+    if(!probe)return false;
+    static const uint8_t filler[64];bool ok=true;
+    for(size_t left=bytes;left&&ok;){size_t k=left<sizeof(filler)?left:sizeof(filler);ok=os_mbuf_append(probe,filler,k)==0;left-=k;}
+    os_mbuf_free_chain(probe);
+    return ok;
+}
 static int network_access(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ctx,void *arg){
     if(ctx->op==BLE_GATT_ACCESS_OP_READ_CHR){
-        if(ctx->offset==0||!network_snapshot_len){network_snapshot_clear();network_snapshot_len=network_config_read(network_snapshot,sizeof(network_snapshot));}
-        /* NimBLE sends at most ATT_MTU-1 bytes from ctx->offset and drops the
-         * rest. Append only that window so a 400+ byte status does not borrow
-         * extra mbufs while a finishing Wi-Fi scan already strains the pool. */
-        size_t n=network_snapshot_len;uint16_t mtu=ble_att_mtu(conn);
-        if(mtu>1&&(size_t)ctx->offset+mtu-1<n)n=(size_t)ctx->offset+mtu-1;
-        return n&&os_mbuf_append(ctx->om,network_snapshot,n)==0?0:BLE_ATT_ERR_INSUFFICIENT_RES;
+        static const network_read_ops_t ops={.snapshot=network_read_snapshot,.append=network_read_append,.reserve=network_read_reserve};
+        return network_read_serve(&network_snapshot,ctx->offset,ble_att_mtu(conn),&ops,ctx)?BLE_ATT_ERR_INSUFFICIENT_RES:0;
     }
     if(ctx->op!=BLE_GATT_ACCESS_OP_WRITE_CHR)return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
     network_snapshot_clear();

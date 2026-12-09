@@ -1138,5 +1138,43 @@ class BleTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(transports.att_insufficient_resources(Exception('ATT error: 0x0e')))
             self.assertTrue(transports.att_insufficient_resources(Exception('Protocol Error 0x11: Insufficient Resources')))
 
+    async def test_network_retry_uses_bleak3_protocol_error_code(self):
+        from can_scope import transports
+        # Mirrors bleak 3.0.1 bleak.exc.BleakGATTProtocolError: args=(code, message),
+        # message uses the singular "Insufficient Resource" and no "0x11".
+        class BleakGATTProtocolError(Exception):
+            names={17:'Insufficient Resource',14:'Unlikely Error',5:'Insufficient Authentication'}
+            def __init__(self, code): super().__init__(code, 'GATT Protocol Error: '+self.names.get(code,'Unknown code'))
+            @property
+            def code(self): return self.args[0]
+        self.assertTrue(transports.att_insufficient_resources(BleakGATTProtocolError(17)))
+        self.assertFalse(transports.att_insufficient_resources(BleakGATTProtocolError(14)))
+        self.assertFalse(transports.att_insufficient_resources(BleakGATTProtocolError(5)))
+        self.assertTrue(transports.att_insufficient_resources(Exception('GATT Protocol Error: Insufficient Resource')))
+        wrapped=RuntimeError('read failed');wrapped.__cause__=BleakGATTProtocolError(17)
+        self.assertTrue(transports.att_insufficient_resources(wrapped))
+        status=json.dumps(dict(state=2,error=0,busy=False)).encode()
+        class FakeClient:
+            is_connected=True
+            def __init__(self, codes): self.codes=list(codes);self.reads=0;self.writes=[]
+            async def write_gatt_char(self, uuid, p, response): self.writes.append(bytes(p))
+            async def read_gatt_char(self, uuid):
+                self.reads+=1
+                if self.codes: raise BleakGATTProtocolError(self.codes.pop(0))
+                return bytearray(status)
+        transport=BleTransport(lambda _:None,lambda _:None)
+        with patch.object(transports.asyncio,'sleep',AsyncMock()):
+            transport.client=FakeClient([17,17])
+            self.assertEqual((await transport.read_network_json())['state'],2)
+            self.assertEqual(transport.client.reads,3)
+            transport.client=FakeClient([17]*transports.NETWORK_BUSY_ATTEMPTS)
+            with self.assertRaises(BleakGATTProtocolError):
+                await transport.read_network_json()
+            self.assertEqual(transport.client.reads,transports.NETWORK_BUSY_ATTEMPTS)
+            transport.client=FakeClient([14])
+            with self.assertRaises(BleakGATTProtocolError):
+                await transport.read_network_json()
+            self.assertEqual(transport.client.reads,1)
+
 if __name__ == '__main__':
     unittest.main()

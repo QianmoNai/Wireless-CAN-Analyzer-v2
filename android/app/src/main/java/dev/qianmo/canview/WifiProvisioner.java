@@ -47,7 +47,7 @@ final class WifiProvisioner {
   // regenerates it per blob, so busy/state changing in between can tear it.
   // Reading has no side effects; re-read the same status/scan page.
   try{data=new JSONObject(new String(value==null?new byte[0]:value,StandardCharsets.UTF_8));tornReads=0;}
-  catch(JSONException e){if(++tornReads<4){handler.postDelayed(()->{if(active)read();},150);return;}finish("设备返回的 Wi-Fi 数据不完整，请靠近设备后重试或更新固件");return;}
+  catch(JSONException e){if(++tornReads<6){handler.postDelayed(()->{if(active)read();},150L*tornReads);return;}finish("设备返回的 Wi-Fi 数据不完整，请靠近设备后重试或更新固件");return;}
   try{
    if(data.has("scan")){JSONArray rows=data.getJSONArray("scan");for(int i=0;i<rows.length();i++)networks.put(rows.get(i));page+=rows.length();if(page<data.optInt("total")&&rows.length()>0){byte[] p=packet(7);p[2]=(byte)page;commands.add(p);writeNext();}else{listener.networks(networks);finish("扫描完成，请选择 Wi-Fi");}return;}
    if(confirmScan){confirmScan=false;if(!data.optBoolean("busy")){commands.add(packet(2));writeNext();return;}}
