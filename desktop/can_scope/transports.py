@@ -16,6 +16,38 @@ _MONOTONIC_MS_MAX = (2**63-1)//1000
 BLE_CONNECT_TIMEOUT = 20
 BLE_NOTIFY_TIMEOUT = 8
 BLE_CLOSE_TIMEOUT = 3
+NETWORK_READ_ATTEMPTS = 6
+NETWORK_READ_RETRY_DELAY = .15
+# ATT 0x11 (Insufficient Resources): the device could not allocate a buffer
+# for this request, typically while a Wi-Fi scan is finishing and the radio /
+# heap are under pressure. Only side-effect-free NETWORK requests are retried.
+NETWORK_BUSY_ATTEMPTS = 6
+NETWORK_BUSY_RETRY_DELAY = .2
+ATT_INSUFFICIENT_RESOURCES = 0x11
+# Text fallback for backends that only expose a message. Bleak 3 spells the
+# code name in the singular ("Insufficient Resource").
+_ATT_INSUFFICIENT_RESOURCES = re.compile(
+    r'0x11\b|insufficient[ _]resources?\b|CBATTErrorDomain Code=17\b', re.I)
+
+
+def att_insufficient_resources(exc):
+    """True when a bleak error is the ATT 0x11 Insufficient Resources code.
+
+    Bleak 3 raises ``BleakGATTProtocolError`` whose ``code`` is the numeric
+    ATT error; trust that number first and fall back to message matching.
+    """
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if type(exc).__name__ == 'BleakGATTProtocolError':
+            try:
+                return int(exc.code) == ATT_INSUFFICIENT_RESOURCES
+            except (TypeError, ValueError, AttributeError, IndexError):
+                pass
+        if _ATT_INSUFFICIENT_RESOURCES.search(str(exc)):
+            return True
+        exc = exc.__cause__
+    return False
 _DIAGNOSTIC_INTS = (
     ('attempt_id', 0, 2**32-1), ('attempt_ms', 0, _MONOTONIC_MS_MAX),
     ('sta_start_ms', -1, _MONOTONIC_MS_MAX+2**32-1),
@@ -356,6 +388,71 @@ class BleTransport:
                 raise ConnectionError('当前目标没有已确认的蓝牙绑定；不会自动配对')
         self.provision_authenticated = True
 
+    async def network_retry(self, call):
+        """Run an idempotent NETWORK request, retrying ATT 0x11 with backoff.
+
+        Callers pass only requests that are safe to repeat: reads, STATUS (1)
+        and scan-page selection (7). Credential, APPLY, CLEAR and SCAN writes
+        must not go through this helper.
+        """
+        for attempt in range(NETWORK_BUSY_ATTEMPTS):
+            try:
+                return await call()
+            except Exception as exc:
+                if (attempt + 1 >= NETWORK_BUSY_ATTEMPTS or not att_insufficient_resources(exc)
+                        or self.closed or not self.client or not self.client.is_connected):
+                    raise
+                await asyncio.sleep(NETWORK_BUSY_RETRY_DELAY * (attempt + 1))
+
+    async def write_network_idempotent(self, packet):
+        if packet[0] not in (1, 7):
+            raise ValueError('只有 STATUS 与扫描分页请求可以重试')
+        await self.network_retry(lambda: self.client.write_gatt_char(NETWORK, packet, response=True))
+
+    async def start_network_scan(self, packet):
+        """Write SCAN (2); on ATT 0x11 check whether the scan actually started.
+
+        A 0x11 can mean the firmware rejected the request (busy/queue full) or
+        that NimBLE ran out of buffers after the request was accepted. Ask for
+        STATUS before repeating so an accepted scan is never started twice.
+        """
+        for attempt in range(NETWORK_BUSY_ATTEMPTS):
+            try:
+                await self.client.write_gatt_char(NETWORK, packet, response=True)
+                return
+            except Exception as exc:
+                if (attempt + 1 >= NETWORK_BUSY_ATTEMPTS or not att_insufficient_resources(exc)
+                        or self.closed or not self.client or not self.client.is_connected):
+                    raise
+            await asyncio.sleep(NETWORK_BUSY_RETRY_DELAY * (attempt + 1))
+            await self.write_network_idempotent(bytes([1]) + bytes(19))
+            if (await self.read_network_json()).get('busy'):
+                return
+
+    async def read_network_json(self, attempts=NETWORK_READ_ATTEMPTS):
+        """Read one NETWORK JSON value, re-reading a torn long read.
+
+        The status/scan JSON is longer than one ATT payload, so the OS performs
+        a Read followed by Read Blob requests. Firmware before the snapshot fix
+        regenerates the value for every Read Blob; if ``busy`` or ``state``
+        changes in between, the stitched value is invalid JSON (for example
+        "Unterminated string"). Reading NETWORK has no side effects and the
+        selected status/scan page stays the same, so a fresh read is safe.
+        """
+        for attempt in range(attempts):
+            raw = bytes(await self.network_retry(lambda: self.client.read_gatt_char(NETWORK)))
+            try:
+                value = json.loads(raw.decode('utf8'))
+            except ValueError:
+                if attempt + 1 >= attempts:
+                    raise ValueError('设备返回的 Wi-Fi 数据不完整（%d 字节），已重试 %d 次；请靠近设备后重试或更新固件'
+                                     % (len(raw), attempts)) from None
+                await asyncio.sleep(NETWORK_READ_RETRY_DELAY * (attempt + 1))
+                continue
+            if not isinstance(value, dict):
+                raise ValueError('设备返回的 Wi-Fi 数据格式无效')
+            return value
+
     async def provision(self, operation, ssid, password, status, networks, *, pair=False, handoff=False):
         """Configure the connected device directly over NETWORK GATT."""
         commands = []
@@ -372,7 +469,12 @@ class BleTransport:
                 operation, ssid, password, int(time.monotonic_ns() % 255) + 1)]
             ssid = password = ''
             for p in commands:
-                await self.client.write_gatt_char(NETWORK, p, response=True)
+                if p[0] == 1:
+                    await self.write_network_idempotent(p)
+                elif p[0] == 2:
+                    await self.start_network_scan(p)
+                else:
+                    await self.client.write_gatt_char(NETWORK, p, response=True)
                 p[:] = bytes(len(p))
             if operation == 5:
                 self.wifi_apply_acked = True
@@ -389,12 +491,12 @@ class BleTransport:
                     await asyncio.wait_for(self.wifi_disconnected.wait(), 5)
                 return
             for _ in range(50):
-                value = json.loads(bytes(await self.client.read_gatt_char(NETWORK)).decode('utf8'))
+                value = await self.read_network_json()
                 status(value)
                 if not value.get('busy'):
                     break
                 await asyncio.sleep(.7)
-                await self.client.write_gatt_char(NETWORK, bytes([1]) + bytes(19), response=True)
+                await self.write_network_idempotent(bytes([1]) + bytes(19))
             else:
                 raise TimeoutError('Wi-Fi 配置超时')
             if value.get('error') and operation != 1:
@@ -402,8 +504,8 @@ class BleTransport:
             if operation == 2:
                 rows = []
                 for _ in range(16):
-                    await self.client.write_gatt_char(NETWORK, bytes([7, 0, len(rows)]) + bytes(17), response=True)
-                    page = json.loads(bytes(await self.client.read_gatt_char(NETWORK)).decode('utf8'))
+                    await self.write_network_idempotent(bytes([7, 0, len(rows)]) + bytes(17))
+                    page = await self.read_network_json()
                     batch = page.get('scan', [])
                     rows.extend(batch)
                     if not batch or len(rows) >= page.get('total', 0):

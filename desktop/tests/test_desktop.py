@@ -1049,5 +1049,132 @@ class BleTests(unittest.IsolatedAsyncioTestCase):
             await transport.close()
             self.assertFalse(client.is_connected)
 
+    async def test_network_read_retries_torn_long_read(self):
+        import types
+        from can_scope import transports
+        status=json.dumps(dict(id='0123456789ab',fp='11'*32,token='22'*32,state=2,error=0,busy=False)).encode()
+        page=json.dumps(dict(scan=[['4c6162',-40,3,6]],total=1,offset=0)).encode()
+        class FakeClient:
+            is_connected=True
+            def __init__(self): self.writes=[];self.torn={1:1,7:1}
+            async def write_gatt_char(self, uuid, p, response): self.writes.append(bytes(p))
+            async def read_gatt_char(self, uuid):
+                op=self.writes[-1][0];value=page if op==7 else status
+                if self.torn.get(op):
+                    self.torn[op]-=1
+                    return bytearray(value[:len(value)-30])
+                return bytearray(value)
+        transport=BleTransport(lambda _:None,lambda _:None)
+        transport.client=FakeClient()
+        statuses=[];networks=[]
+        with patch.object(transports,'NETWORK_READ_RETRY_DELAY',0):
+            await transport.provision(2,'','',statuses.append,networks.extend)
+        self.assertEqual(statuses[-1]['state'],2)
+        self.assertEqual(networks,[['4c6162',-40,3,6]])
+        class Broken(FakeClient):
+            async def read_gatt_char(self, uuid): return bytearray(status[:-30])
+        transport.client=Broken()
+        with patch.object(transports,'NETWORK_READ_RETRY_DELAY',0):
+            with self.assertRaisesRegex(ValueError,'不完整'):
+                await transport.provision(1,'','',statuses.append,networks.extend)
+
+    async def test_network_att_insufficient_resources_retries_only_safe_requests(self):
+        from can_scope import transports
+        status=lambda busy: json.dumps(dict(id='0123456789ab',fp='11'*32,token='22'*32,state=2,error=0,busy=busy)).encode()
+        page=json.dumps(dict(scan=[['4c6162',-40,3,6]],total=1,offset=0)).encode()
+        busy_error=lambda: Exception('Operation failed with ATT error: 0x11 (Insufficient Resources)')
+        class FakeClient:
+            is_connected=True
+            def __init__(self, fail_writes=(), fail_reads=0, scan_accepted=True):
+                self.writes=[];self.fail_writes=list(fail_writes);self.fail_reads=fail_reads
+                self.scan_accepted=scan_accepted;self.scanning=False;self.polls=0
+            async def write_gatt_char(self, uuid, p, response):
+                self.writes.append(bytes(p))
+                if self.fail_writes and self.fail_writes[0]==p[0]:
+                    self.fail_writes.pop(0)
+                    if p[0]==2 and self.scan_accepted: self.scanning=True
+                    raise busy_error()
+                if p[0]==2: self.scanning=True
+            async def read_gatt_char(self, uuid):
+                if self.fail_reads:
+                    self.fail_reads-=1;raise busy_error()
+                if self.writes[-1][0]==7: return bytearray(page)
+                if self.scanning:
+                    self.polls+=1
+                    if self.polls>1: self.scanning=False
+                    return bytearray(status(True))
+                return bytearray(status(False))
+        transport=BleTransport(lambda _:None,lambda _:None)
+        with patch.object(transports,'NETWORK_BUSY_RETRY_DELAY',0), patch.object(transports,'NETWORK_READ_RETRY_DELAY',0), \
+                patch.object(transports.asyncio,'sleep',AsyncMock()):
+            # STATUS write, page-select write and reads recover from 0x11.
+            transport.client=FakeClient(fail_writes=(1,7),fail_reads=2)
+            networks=[]
+            await transport.provision(2,'','',lambda _:None,networks.extend)
+            self.assertEqual(networks,[['4c6162',-40,3,6]])
+            self.assertEqual([w[0] for w in transport.client.writes].count(2),1)
+            # SCAN accepted but answered 0x11: confirm via STATUS, never resend SCAN.
+            transport.client=FakeClient(fail_writes=(2,))
+            networks=[]
+            await transport.provision(2,'','',lambda _:None,networks.extend)
+            self.assertEqual([w[0] for w in transport.client.writes].count(2),1)
+            self.assertEqual(networks,[['4c6162',-40,3,6]])
+            # SCAN rejected with 0x11 and device idle: SCAN is repeated.
+            transport.client=FakeClient(fail_writes=(2,),scan_accepted=False)
+            networks=[]
+            await transport.provision(2,'','',lambda _:None,networks.extend)
+            self.assertEqual([w[0] for w in transport.client.writes].count(2),2)
+            self.assertEqual(networks,[['4c6162',-40,3,6]])
+            # APPLY credentials are never retried.
+            transport.client=FakeClient(fail_writes=(3,))
+            with self.assertRaisesRegex(Exception,'0x11'):
+                await transport.provision(5,'Lab','12345678',lambda _:None,lambda _:None)
+            self.assertEqual([w[0] for w in transport.client.writes],[3])
+            # Persistent 0x11 on STATUS gives up after the bounded attempts.
+            transport.client=FakeClient(fail_writes=(1,)*transports.NETWORK_BUSY_ATTEMPTS)
+            with self.assertRaisesRegex(Exception,'0x11'):
+                await transport.provision(1,'','',lambda _:None,lambda _:None)
+            self.assertEqual(len(transport.client.writes),transports.NETWORK_BUSY_ATTEMPTS)
+            self.assertFalse(transports.att_insufficient_resources(Exception('ATT error: 0x0e')))
+            self.assertTrue(transports.att_insufficient_resources(Exception('Protocol Error 0x11: Insufficient Resources')))
+
+    async def test_network_retry_uses_bleak3_protocol_error_code(self):
+        from can_scope import transports
+        # Mirrors bleak 3.0.1 bleak.exc.BleakGATTProtocolError: args=(code, message),
+        # message uses the singular "Insufficient Resource" and no "0x11".
+        class BleakGATTProtocolError(Exception):
+            names={17:'Insufficient Resource',14:'Unlikely Error',5:'Insufficient Authentication'}
+            def __init__(self, code): super().__init__(code, 'GATT Protocol Error: '+self.names.get(code,'Unknown code'))
+            @property
+            def code(self): return self.args[0]
+        self.assertTrue(transports.att_insufficient_resources(BleakGATTProtocolError(17)))
+        self.assertFalse(transports.att_insufficient_resources(BleakGATTProtocolError(14)))
+        self.assertFalse(transports.att_insufficient_resources(BleakGATTProtocolError(5)))
+        self.assertTrue(transports.att_insufficient_resources(Exception('GATT Protocol Error: Insufficient Resource')))
+        wrapped=RuntimeError('read failed');wrapped.__cause__=BleakGATTProtocolError(17)
+        self.assertTrue(transports.att_insufficient_resources(wrapped))
+        status=json.dumps(dict(state=2,error=0,busy=False)).encode()
+        class FakeClient:
+            is_connected=True
+            def __init__(self, codes): self.codes=list(codes);self.reads=0;self.writes=[]
+            async def write_gatt_char(self, uuid, p, response): self.writes.append(bytes(p))
+            async def read_gatt_char(self, uuid):
+                self.reads+=1
+                if self.codes: raise BleakGATTProtocolError(self.codes.pop(0))
+                return bytearray(status)
+        transport=BleTransport(lambda _:None,lambda _:None)
+        with patch.object(transports.asyncio,'sleep',AsyncMock()):
+            transport.client=FakeClient([17,17])
+            self.assertEqual((await transport.read_network_json())['state'],2)
+            self.assertEqual(transport.client.reads,3)
+            transport.client=FakeClient([17]*transports.NETWORK_BUSY_ATTEMPTS)
+            with self.assertRaises(BleakGATTProtocolError):
+                await transport.read_network_json()
+            self.assertEqual(transport.client.reads,transports.NETWORK_BUSY_ATTEMPTS)
+            transport.client=FakeClient([14])
+            with self.assertRaises(BleakGATTProtocolError):
+                await transport.read_network_json()
+            self.assertEqual(transport.client.reads,1)
+
 if __name__ == '__main__':
     unittest.main()

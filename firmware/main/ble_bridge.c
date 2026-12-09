@@ -9,6 +9,7 @@
 void ble_store_config_init(void);
 #include "home_status.h"
 #include "ack_delivery.h"
+#include "network_read.h"
 #include "notify_resource.h"
 #include "notify_schedule.h"
 #include "ble_connection_policy.h"
@@ -304,9 +305,28 @@ static int access_cb(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ct
     if(network_wifi_mode()||network_dual_mode()||network_usb_mode())return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
     return ble_bridge_command(packet);
 }
+static network_read_cache_t network_snapshot;
+static void network_snapshot_clear(void){network_read_clear(&network_snapshot);}
+static size_t network_read_snapshot(void *context,char *out,size_t size){(void)context;return network_config_read(out,size);}
+static bool network_read_append(void *context,const char *data,size_t size){
+    return os_mbuf_append(((struct ble_gatt_access_ctxt *)context)->om,data,size)==0;
+}
+static bool network_read_reserve(void *context,size_t bytes){
+    (void)context;
+    struct os_mbuf *probe=os_msys_get_pkthdr(0,0);
+    if(!probe)return false;
+    static const uint8_t filler[64];bool ok=true;
+    for(size_t left=bytes;left&&ok;){size_t k=left<sizeof(filler)?left:sizeof(filler);ok=os_mbuf_append(probe,filler,k)==0;left-=k;}
+    os_mbuf_free_chain(probe);
+    return ok;
+}
 static int network_access(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ctx,void *arg){
-    if(ctx->op==BLE_GATT_ACCESS_OP_READ_CHR){char json[512];size_t n=network_config_read(json,sizeof(json));return n&&os_mbuf_append(ctx->om,json,n)==0?0:BLE_ATT_ERR_INSUFFICIENT_RES;}
+    if(ctx->op==BLE_GATT_ACCESS_OP_READ_CHR){
+        static const network_read_ops_t ops={.snapshot=network_read_snapshot,.append=network_read_append,.reserve=network_read_reserve};
+        return network_read_serve(&network_snapshot,ctx->offset,ble_att_mtu(conn),&ops,ctx)?BLE_ATT_ERR_INSUFFICIENT_RES:0;
+    }
     if(ctx->op!=BLE_GATT_ACCESS_OP_WRITE_CHR)return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+    network_snapshot_clear();
     uint8_t packet[20];if(OS_MBUF_PKTLEN(ctx->om)!=20||ble_hs_mbuf_to_flat(ctx->om,packet,20,NULL))return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     return network_config_write(packet);
 }
@@ -386,7 +406,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         atomic_store(&subscribed, false);
         atomic_store(&batch_subscribed, false);atomic_store(&legacy_subscribed, false);
         if(!network_wifi_mode()&&!network_usb_mode())ble_bridge_reset_session();
-        network_config_disconnect();
+        network_config_disconnect();network_snapshot_clear();
         atomic_store(&connection, BLE_HS_CONN_HANDLE_NONE);
         ESP_LOGI(TAG, "Phone disconnected; advertising again");
         advertise();
@@ -480,7 +500,7 @@ static void on_reset(int reason)
 #endif
     atomic_fetch_add(&ble_generation,1);wake_notify();
     if(!network_wifi_mode()&&!network_usb_mode())ble_bridge_reset_session();
-    network_config_disconnect();
+    network_config_disconnect();network_snapshot_clear();
     atomic_store(&subscribed, false);
     atomic_store(&batch_subscribed, false);atomic_store(&legacy_subscribed, false);
     atomic_store(&connection, BLE_HS_CONN_HANDLE_NONE);
