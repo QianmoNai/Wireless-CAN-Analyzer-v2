@@ -32,7 +32,9 @@ subprocess.run([
     '--add-data', str(ROOT.parent/'android/app/src/main/assets') + os.pathsep + 'assets',
     '--add-data', str(ROOT/'can_scope/desktop.js') + os.pathsep + 'can_scope',
     '--runtime-hook', str(ROOT/'pyi_rth_can_scope.py'),
-    '--collect-submodules', 'bleak', '--collect-submodules', 'serial', str(ROOT/'main.py'),
+    '--collect-submodules', 'bleak', '--collect-submodules', 'serial',
+    # esptool loads chip targets and stub flasher JSON at runtime (USB flashing).
+    '--collect-all', 'esptool', '--collect-all', 'esp_pylib', str(ROOT/'main.py'),
     *qt_platform_plugins,
 ], check=True, cwd=ROOT)
 output = ROOT/'dist/CAN-Scope'

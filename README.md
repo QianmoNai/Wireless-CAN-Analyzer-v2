@@ -196,7 +196,7 @@ External MCU ── 3.3 V UART ─────┘       │        └── USB
 | Appearance | Application settings: mode, color, dark background, corners, contrast. Shared by all devices |
 | Bridge with no host | Two v2mini boards on firmware 2.0.11 or later. One A, one B, same number, same data type. [Pairing](docs/DUAL_CAN.md) |
 
-Wi-Fi OTA of the C5 application image is documented in [OTA](docs/OTA.md). A board that is still on the old single application partition must be migrated over native USB before that path works. The Android app has no firmware-flash screen.
+Wi-Fi OTA of the C5 application image is documented in [OTA](docs/OTA.md). When the desktop app is connected over native USB, dropping the application `.bin` onto the window flashes it over the cable through the ESP32-C5 ROM loader. A board that is still on the old single application partition must be migrated over native USB before that path works. The Android app has no firmware-flash screen.
 
 <a id="hardware"></a>
 
