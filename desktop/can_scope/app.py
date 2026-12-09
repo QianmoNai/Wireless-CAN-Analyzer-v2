@@ -255,6 +255,10 @@ class Bridge(QObject):
             elif name == 'home':
                 self.window.views[self.slot].page().runJavaScript("showTab('motor')")
                 self.window.runtime.call(self.slot, 'leaveDetail', [])
+            elif name == 'setDeveloperMode':
+                if len(args) != 1 or type(args[0]) is not bool:
+                    raise ValueError('开发者模式参数无效')
+                self.window.set_developer_mode(args[0])
             elif name == 'setChartFullscreen':
                 if len(args) != 1 or type(args[0]) is not bool:
                     raise ValueError('全屏状态无效')
@@ -271,7 +275,7 @@ class Bridge(QObject):
                 if len(args) != 1 or not isinstance(args[0], str) or len(args[0]) > 512:
                     raise ValueError('外观设置无效')
                 self.window.set_theme_appearance(json.loads(args[0]))
-            elif name in ('setMonitorVisible', 'connectionMode', 'networkState', 'wifiConfigure', 'connectLan', 'showDetail', 'leaveDetail', 'dashboard', 'scan', 'connect', 'disconnect', 'setPolling', 'send', 'manual', 'delivered', 'reconnect', 'deviceSettings', 'blePair', 'uartSend', 'uartCancel'):
+            elif name in ('setMonitorVisible', 'connectionMode', 'networkState', 'wifiConfigure', 'connectLan', 'showDetail', 'leaveDetail', 'dashboard', 'scan', 'connect', 'disconnect', 'setPolling', 'send', 'manual', 'delivered', 'reconnect', 'deviceSettings', 'blePair', 'uartSend', 'uartCancel', 'motorControl'):
                 self.window.runtime.call(self.slot, name, args)
         except Exception as e:
             self.window.deliver(self.slot, 'error', json.dumps(dict(message=str(e))))
@@ -316,6 +320,9 @@ class Window(QMainWindow):
         self.channel_modes = {}
         self.ota_requests = {}
         self.ota_sequence = 0
+        # Developer mode (motor control) is never persisted: every launch
+        # starts with it off and enabling it always needs the native warning.
+        self.developer_mode = False
         self.chart_window_state = None
         self.chart_window_slot = None
         self.chart_restore_generation = 0
@@ -604,6 +611,26 @@ class Window(QMainWindow):
         box.exec()
         return box.clickedButton() is accept
 
+    DEVELOPER_WARNING = (
+        '开发者模式允许通过无线 CAN 分析仪向电机发送使能、位置 / 速度 / 力矩 / 电流给定等控制指令，电机可能突然转动。\n\n'
+        '· 请先固定好电机和负载，远离人员，并确保可以随时切断电机电源。\n'
+        '· 错误的型号、ID、量程或给定值可能损坏电机、驱动器或机械结构。\n'
+        '· 断开连接、关闭程序或界面无响应时，上位机会发送停止 / 失能指令；'
+        '设备端看门狗在 300 ms 未收到心跳时也会自动发送停止帧（需支持该功能的固件）。'
+        '无线链路和 CAN 总线故障仍可能导致停止指令延迟或无法送达，不能替代急停开关。\n'
+        '· 大疆电机按 4 个一组发送，同组其他电机的给定会被置零。\n\n'
+        '确认已了解以上风险并自行承担责任后再开启。程序每次启动时开发者模式都会自动关闭。')
+
+    def set_developer_mode(self, enabled):
+        if enabled and not self.developer_mode:
+            enabled = self.confirm_action('开启开发者模式', self.DEVELOPER_WARNING, '我已了解风险，开启', destructive=True)
+        self.developer_mode = enabled
+        for slot in self.views:
+            self.runtime.call(slot, 'developerMode', [enabled])
+        for slot in self.ready:
+            self.deliver(slot, 'developerMode', json.dumps({'enabled': enabled}))
+        self.statusBar().showMessage('开发者模式已开启：可在「电机」页控制电机' if enabled else '开发者模式已关闭', 8000)
+
     def delete_current_channel(self):
         if len(self.views) <= 1 or self.removing_slot is not None:
             return
@@ -715,6 +742,7 @@ class Window(QMainWindow):
         '''
         page.scripts().insert(script('native', bootstrap, QWebEngineScript.InjectionPoint.DocumentCreation))
         page.scripts().insert(script('desktop', (SOURCE/'desktop.js').read_text('utf8'), QWebEngineScript.InjectionPoint.DocumentReady))
+        page.scripts().insert(script('motorControl', (SOURCE/'motor_control.js').read_text('utf8'), QWebEngineScript.InjectionPoint.DocumentReady))
         self.views[slot] = view
         self.watch_drops(view)
         tab_index = sorted(self.views).index(slot)
@@ -774,6 +802,8 @@ class Window(QMainWindow):
             self.deliver(slot, 'themeAppearance', json.dumps(self._ios_appearance))
             self.runtime.call(slot, 'networkState', [])
             self.runtime.call(slot, 'delivered', [])
+            self.runtime.call(slot, 'developerMode', [self.developer_mode])
+            self.deliver(slot, 'developerMode', json.dumps({'enabled': self.developer_mode}))
             self.views[slot].page().runJavaScript("CanAndroid.setMonitorVisible(!$('view-live').hidden||!$('view-uart').hidden)")
         else:
             self.statusBar().showMessage('界面加载失败，请检查资源文件是否完整')

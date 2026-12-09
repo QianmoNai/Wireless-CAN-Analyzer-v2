@@ -31,6 +31,7 @@ subprocess.run([
     '--icon', str(ROOT/'assets/can_scope.ico'),
     '--add-data', str(ROOT.parent/'android/app/src/main/assets') + os.pathsep + 'assets',
     '--add-data', str(ROOT/'can_scope/desktop.js') + os.pathsep + 'can_scope',
+    '--add-data', str(ROOT/'can_scope/motor_control.js') + os.pathsep + 'can_scope',
     '--runtime-hook', str(ROOT/'pyi_rth_can_scope.py'),
     '--collect-submodules', 'bleak', '--collect-submodules', 'serial',
     # esptool loads chip targets and stub flasher JSON at runtime (USB flashing).

@@ -132,6 +132,22 @@ Progress event 6: byte 2 stage (1 started, 2 finished, 3 cancelled, 4 aborted af
 While a pulse is accepted/executing, other writes are rejected with ATT insufficient-resources, except stop. Clients serialize GATT writes; a pending stop should be the next write. The reference Android client disables profile/mode changes while an operation is in flight. Control/status notifications have a separate priority queue from RX telemetry, but delivery remains best effort; missing completion means unknown.
 
 
+### Developer-mode motor guard 0x24 / event 0x25 (desktop developer mode)
+
+A host that sends motor control frames first arms a *guard*: a stop frame the CAN owner transmits by itself when the host stops renewing its lease, the host link drops, or a stop is requested. It complements the host sending stop frames before an intentional disconnect, because after an unexpected link loss the host can no longer send anything. The guard is handled out of band in the shared command validator (BLE, Wi-Fi TLS and native USB alike), never waits behind queued CAN frames or a pulse, and is rejected in dual-link mode.
+
+Command 0x24, byte 2 operation:
+
+| Op | Bytes | Meaning |
+| --- | --- | --- |
+| 1 arm | byte3 low nibble slot 0–3, bits 4–7 channel−1 (0 CAN1, 1 CAN2); standard CAN ID u32@4 (1–0x7FF); stop payload @8–15 (always DLC 8); token@16 | Store/replace the slot's stop frame and start a 300 ms lease. Rejected (status 2, reason 4) while UART data is selected. |
+| 2 renew | bytes 3–15 zero; token@16 | Extend the lease of all armed slots by 300 ms. Token 0 renewals are silent; the desktop renews every 100 ms. Renewing after expiry returns status 1 instead of re-arming. |
+| 3 stop | bytes 3–15 zero; token@16 | Trip now: send every armed stop frame and disarm. |
+
+Event 0x25: byte2 status (0 ok, 1 tripped, 2 rejected), byte3 armed-slot bitmap, byte4 trip reason (1 lease timeout, 2 link lost or session reset, 3 host stop / command 0x21 / rename, 4 UART selected), byte5 stop frames still pending, u32@8 lease timeout in ms (300), token@16. Commands with a nonzero token get a reply on the ACK queue. A trip not caused by op 3 publishes one asynchronous event with token 0, if a host is still listening. Malformed commands are rejected with ATT value-not-allowed (old firmware rejects 0x24 the same way, so hosts must refuse to control motors without an arm reply).
+
+On a trip the CAN owner discards queued CAN commands (0x10 frames report driver failure, bitrate requests report failure, pending FD fragments and a running pulse are cancelled) so a setpoint queued before the trip cannot follow the stop frame, then sends the stop frames ahead of every other transmission: standard data frames with token 0, so their type 2/3 results carry token 0. A failed stop TX is retried up to three attempts in total; frames for a bus-off port stay pending until it recovers, and selecting UART waits for them unless a port is recovering. Lease expiry is checked by the owner loop (about every 10 ms). A stop frame ACKed on CAN does not prove that the motor stopped; a physically broken bus can delay or prevent it, so this is not an emergency stop.
+
 ## Persistent BLE name (App 1.6 firmware)
 
 Capability bit 2 (value 4) in type 5 indicates support. Names are strict UTF-8, 1–16 bytes, no ASCII/C1 controls, not blank. Stored in NVS namespace `can_scope`, key `ble_name`; invalid/missing stored values fall back to `ESP32-CAN`. Ordinary power cycling and app flashing preserve the name; erasing NVS does not.

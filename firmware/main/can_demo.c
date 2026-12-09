@@ -368,6 +368,8 @@ void app_main(void)
     bool pending = false, demo = false, active_dual = false;
     bool port_recovering[CAN_NODE_COUNT] = {false};
     bool pulse = false, final_frame = false;
+    bool active_guard = false;
+    motor_guard_frame_t guard_frame;
     uint8_t ending = 0;
     can_rates_t rates;
     can_rates_reset(&rates,atomic_load(&rx_count),tx_count,bitrate,esp_timer_get_time());
@@ -382,7 +384,8 @@ void app_main(void)
                 dual_link_can_tx_failed();
             report_tx(&active, success,result.errors,active_query==0&&!active_dual);
             if(active_query){poll_result(&polls,active_query,success,result.errors,esp_timer_get_time());active_query=0;}
-            if (pulse) {
+            if(active_guard){if(!success)ble_bridge_guard_failed(&guard_frame);active_guard=false;}
+            else if (pulse) {
                 if (success) pulse_sent++; else pulse_failed++;
                 if (final_frame) {
                     publish_pulse(success ? ending : 5, &pulse_command, pulse_sent, pulse_failed);
@@ -391,7 +394,10 @@ void app_main(void)
                 } else if (!success) ending = 4;
             }
         }
-        if(uart_bridge_selected()) {
+        // Switching the data lane to UART first flushes armed motor-guard stop
+        // frames on CAN; a recovering port cannot hold the UART lane hostage.
+        if(uart_bridge_selected())ble_bridge_guard_trip(MOTOR_GUARD_REASON_UART);
+        if(uart_bridge_selected() && !(ble_bridge_guard_pending() && !port_recovering[0] && !port_recovering[CAN_NODE_COUNT-1])) {
             fd_count = 0;
             if(now>=next_status){
                 bridge_packet_t identity;
@@ -429,6 +435,7 @@ void app_main(void)
                     poll_cancel_command(&cancelled);
             }
             demo = false;
+            ble_bridge_guard_trip(stop_reason & BLE_STOP_EXPLICIT ? MOTOR_GUARD_REASON_STOP : MOTOR_GUARD_REASON_LINK);
             if (pulse) ending = 3;
             else ble_bridge_set_motor_busy(false);
         }
@@ -465,11 +472,32 @@ void app_main(void)
         }
         if (!pending) {
             bridge_packet_t command;
-            bool have_frame = false;active_dual=false;fd_tx_active=false;
+            bool have_frame = false;active_dual=false;fd_tx_active=false;active_guard=false;
+            unsigned guard_ready=0;
+            // Single-port boards map a CAN2 request onto CAN1, like command 0x10.
+            for(unsigned i=0;i<2;i++)if(!port_recovering[i<CAN_NODE_COUNT?i:0])guard_ready|=1u<<i;
             bool waiting_dual_retry=dual_retry.waiting;
             bool retry_dual=dual_can_retry_take(&dual_retry,(uint32_t)now,!recovering&&!pulse&&network_dual_mode()&&dual_link_connected(),dual_link_generation());
             if(waiting_dual_retry&&!retry_dual)dual_link_can_tx_failed();
-            if(retry_dual) {
+            bool guard_flush=false;
+            bool guard_tx=ble_bridge_guard_take(now,ble_bridge_connected()&&!uart_bridge_selected(),guard_ready,&guard_frame,&guard_flush);
+            if(guard_flush){
+                // A setpoint queued before the trip must not follow the stop frame.
+                bridge_packet_t discarded;fd_count=0;
+                while(xQueueReceive(command_queue,&discarded,0)==pdTRUE){
+                    if(discarded.bytes[1]==0x12)publish_config(bitrate,1,wire_u32(discarded.bytes+16));
+                    else if(discarded.bytes[1]==0x10)report_tx(&discarded,false,POLL_ERR_DRIVER,true);
+                }
+                if(pulse)ending=3;
+            }
+            if(guard_tx) {
+                // Motor-guard stop frames outrank every other transmission.
+                if(retry_dual){dual_retry.waiting=false;dual_link_can_tx_failed();}
+                active=(bridge_packet_t){.bytes={1,0x10,(uint8_t)(guard_frame.channel<<5),8}};
+                wire_put_u32(active.bytes+4,guard_frame.id);
+                memcpy(active.bytes+8,guard_frame.data,8);
+                active_guard=true;have_frame=true;
+            } else if(retry_dual) {
                 active_dual=true;have_frame=true;
             } else if (pulse && (ending || now >= next_pulse)) {
                 active = pulse_command;
@@ -571,7 +599,8 @@ void app_main(void)
                     atomic_store(&inflight_frame_bits,0);
                     report_tx(&active, false,POLL_ERR_DRIVER,active_query==0&&!active_dual);
                     if(active_query){poll_result(&polls,active_query,false,POLL_ERR_DRIVER,esp_timer_get_time());active_query=0;}
-                    if (pulse) {
+                    if(active_guard){ble_bridge_guard_failed(&guard_frame);active_guard=false;}
+                    else if (pulse) {
                         pulse_failed++;
                         if (final_frame) {
                             publish_pulse(5, &pulse_command, pulse_sent, pulse_failed);

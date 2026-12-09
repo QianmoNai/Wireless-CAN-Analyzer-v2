@@ -12,6 +12,9 @@
 #endif
 #include "../firmware/main/ble_bridge.h"
 #include "../firmware/main/uart_bridge.h"
+#include "../firmware/main/motor_guard.c"
+static motor_guard_t sim_guard;
+static void guard_command(unsigned op,unsigned token);
 void uart_bridge_init(void){}
 void device_settings_init(void){}
 static bool simulated_uart;
@@ -97,7 +100,7 @@ void vTaskDelay(unsigned ms){
  if(rx_task_test_active){rx_task_test_delay(ms);return;}
  assert(owner_priority>5);
  now_ms+=ms;
- if(inflight){assert(inflight->header.id==snapshot_id);assert(inflight->buffer_len==snapshot_len);assert(!memcmp(inflight->buffer,snapshot,snapshot_len));if(!(scenario==16&&now_ms<400)){bool failed=((scenario==4||scenario==9)&&tx_num==2)||scenario==10||scenario==11||(scenario==12&&tx_num<4);
+ if(inflight){assert(inflight->header.id==snapshot_id);assert(inflight->buffer_len==snapshot_len);assert(!memcmp(inflight->buffer,snapshot,snapshot_len));if(!(scenario==16&&now_ms<400)){bool failed=((scenario==4||scenario==9)&&tx_num==2)||scenario==10||scenario==11||(scenario==12&&tx_num<4)||(scenario==38&&tx_num<3);
  if(dual_test_case){
   failed=dual_test_case==24?tx_num<3:true;
   dual_completion_seen=true;
@@ -113,6 +116,13 @@ void vTaskDelay(unsigned ms){
  twai_tx_done_event_data_t e={.is_tx_success=!failed};inflight=NULL;driver_callbacks.on_tx_done((void*)1,&e,NULL);}}
  if(now_ms==100&&(scenario==2||scenario==8))link_up=false;
  if(now_ms==100&&scenario==3)stop_flag=true;
+ if(scenario==36&&now_ms%100==0&&now_ms<500)guard_command(MOTOR_GUARD_OP_RENEW,0);
+ if(scenario==36&&now_ms==500)link_up=false;
+ if((scenario==37||scenario==38)&&now_ms==200)stop_flag=true;
+ if(scenario==37||scenario==38){if(now_ms%100==0&&now_ms<200)guard_command(MOTOR_GUARD_OP_RENEW,0);}
+ if(scenario==39&&now_ms==200)simulated_uart=true;
+ if(scenario==35&&now_ms==300)for(unsigned i=0;i<3;i++){bridge_packet_t s={.bytes={1,0x10,0,8}};wire_put_u32(s.bytes+4,0x101);s.bytes[8]=0x7f;assert(xQueueSend(allocated[2],&s,0));}
+ if(scenario==39&&now_ms<200&&now_ms%100==0)guard_command(MOTOR_GUARD_OP_RENEW,0);
  if(scenario==21){
   if(now_ms>=100&&now_ms<300){
    simulated_uart=true;
@@ -176,6 +186,7 @@ void ble_bridge_init(QueueHandle_t q,QueueHandle_t queries){
  if(dual_test_case)return;
  if(scenario==22){bridge_packet_t rate={.bytes={1,0x12}};wire_put_u32(rate.bytes+4,1000000);wire_put_u32(rate.bytes+16,0x622);xQueueSend(q,&rate,0);stop_flag=true;return;}
  if(scenario==23){bridge_packet_t query={.bytes={1,0x14}};wire_put_u32(query.bytes+4,0x123);wire_put_u32(query.bytes+8,20);wire_put_u32(query.bytes+16,0x623);xQueueSend(queries,&query,0);stop_flag=true;return;}
+ if(scenario>=35){motor_guard_init(&sim_guard);guard_command(MOTOR_GUARD_OP_ARM,0x700);return;}
  if(scenario==0||scenario==13||scenario==14||scenario==17||scenario==20)return;
  if(scenario>=7){bridge_packet_t c={.bytes={1,0x14}};wire_put_u32(c.bytes+4,scenario==19?0x456:0x123);wire_put_u32(c.bytes+8,1000);if(scenario==16)wire_put_u32(c.bytes+16,0x111);if(scenario==19)wire_put_u32(c.bytes+16,0x411);if(scenario==18){wire_put_u32(c.bytes+16,0x311);stop_flag=true;}xQueueSend(queries,&c,0);return;}
  bridge_packet_t p={.bytes={1,0x20,0x40,8}};wire_put_u32(p.bytes+4,0x200);p.bytes[9]=100;wire_put_u32(p.bytes+16,42);
@@ -216,8 +227,22 @@ void ble_bridge_publish(const bridge_packet_t*p){
 }
 uint32_t ble_bridge_dropped(void){return simulated_bridge_drops;}
 bool ble_bridge_connected(void){return link_up;}
-unsigned ble_bridge_take_stop(void){bool v=stop_flag;stop_flag=false;return v?(scenario>=22?BLE_STOP_SESSION:BLE_STOP_EXPLICIT):0;}
+unsigned ble_bridge_take_stop(void){bool v=stop_flag;stop_flag=false;return v?(scenario>=22&&scenario!=37&&scenario!=38?BLE_STOP_SESSION:BLE_STOP_EXPLICIT):0;}
 void ble_bridge_set_motor_busy(bool value){busy=value;}
+static unsigned guard_reports;static bridge_packet_t last_guard_report;
+static unsigned guard_flushes;
+bool ble_bridge_guard_take(int64_t now,bool connected,unsigned mask,motor_guard_frame_t *f,bool *flush){
+ bridge_packet_t r;bool found=motor_guard_take(&sim_guard,now,connected,mask,f);*flush=motor_guard_take_flush(&sim_guard);guard_flushes+=*flush;
+ if(motor_guard_report(&sim_guard,r.bytes)){guard_reports++;last_guard_report=r;}
+ return found;}
+void ble_bridge_guard_trip(uint8_t reason){motor_guard_trip(&sim_guard,reason);}
+bool ble_bridge_guard_pending(void){return motor_guard_pending(&sim_guard);}
+void ble_bridge_guard_failed(const motor_guard_frame_t *f){motor_guard_failed(&sim_guard,f);}
+static void guard_command(unsigned op,unsigned token){
+ uint8_t p[20]={1,MOTOR_GUARD_COMMAND,op},reply[20];
+ if(op==MOTOR_GUARD_OP_ARM){wire_put_u32(p+4,0x101);memset(p+8,0xff,7);p[15]=0xfd;}
+ wire_put_u32(p+16,token);assert(motor_guard_command(&sim_guard,p,now_ms,!simulated_uart,reply));
+ assert(reply[1]==MOTOR_GUARD_EVENT&&reply[2]==MOTOR_GUARD_OK&&wire_u32(reply+16)==token);}
 #include "../firmware/main/feedback_poll.c"
 #include "../firmware/main/can_rates.c"
 #include "../firmware/main/can_load.c"
@@ -566,6 +591,27 @@ int main(void){
  }
  dual_test_case=0;simulated_dual=false;simulated_uart=false;
  puts("PASS: real CAN owner bounded arbitration retry, STD/EXT/RTR lifetime, terminal accounting, mixed/unknown/ACK/driver no replay, original expiry, generation and UART/disconnect cancellation.");
+ // Developer-mode motor guard: stop frames on lease timeout, link loss,
+ // explicit stop (with bounded TX retry) and UART selection.
+ for(scenario=35;scenario<=39;scenario++){
+  link_up=true;timer_active=false;busy=false;stop_flag=false;inflight=NULL;receive_ready=false;simulated_uart=false;
+  now_ms=tx_num=rate_changes=driver_state=0;completed_tx_bits=emitted_load_count=raw_tx_events=query_ack_count=0;guard_reports=guard_flushes=0;
+  tx_count=tx_failed=tx_arbitration=raw_tx_success_events=raw_tx_failure_events=raw_tx_arbitration_events=raw_query_events=tx_uart_logs=0;
+  node_creates=0;if(setjmp(done)==0)app_main();
+  const unsigned expected_ms[]={300,500,200,200,200},reasons[]={MOTOR_GUARD_REASON_TIMEOUT,MOTOR_GUARD_REASON_LINK,MOTOR_GUARD_REASON_STOP,MOTOR_GUARD_REASON_STOP,MOTOR_GUARD_REASON_UART};
+  unsigned index=scenario-35;
+  assert(tx_num==(scenario==38?3:1)&&snapshot_id==0x101&&snapshot_len==8);
+  assert(!memcmp(last_data,(uint8_t[]){255,255,255,255,255,255,255,253},8));
+  assert(last_tx_ms>=(int)expected_ms[index]&&last_tx_ms<=(int)expected_ms[index]+(scenario==38?40:10));
+  assert(guard_reports==1&&last_guard_report.bytes[2]==MOTOR_GUARD_TRIPPED&&last_guard_report.bytes[4]==reasons[index]);
+  assert(!motor_guard_armed(&sim_guard)&&!motor_guard_pending(&sim_guard));
+  if(scenario==38)assert(tx_failed==2&&tx_count==1);
+  assert(guard_flushes==1);
+  if(scenario==35)assert(raw_tx_failure_events==3); // queued setpoints discarded, never sent after the stop
+  for(unsigned i=0;i<allocated_count;i++)free(allocated[i]);allocated_count=0;
+ }
+ simulated_uart=false;
+ puts("PASS: motor guard sends the armed stop frame on lease timeout, link loss, explicit stop (bounded retry) and UART selection, ahead of other TX, discarding setpoints queued before the trip.");
  assert(rate_events>0 && identity_events>0);
  puts("PASS: actual firmware owner loop: boot silence, bounded pulse, disconnect stop, explicit stop, TX failure abort, bitrate timing, queued pulse cancellation, TX buffer lifetime, 1000 Hz polling payload/pacing, polling disconnect and TX failure; device-timed rate publication.");
  puts("PASS: CAN load owner integration: all successful TX origins, no duplicate/failed TX, queue-full RX, periodic wire events, rate-change window and real query TX telemetry without UART flood.");
