@@ -99,9 +99,12 @@ function desktopCsvPayload(frames){
   motorOrderSignature=signature;let cursor=box.firstChild;for(const b of buttons){if(b!==cursor)box.insertBefore(b,cursor);cursor=b.nextSibling}
  }
  function animateMotorReflow(change){
-  const box=$('desktopMotors'),nodes=[...box.children],before=new Map(nodes.map(b=>[b,b.getBoundingClientRect()]));change();
+  const box=$('desktopMotors'),nodes=[...box.children];
+  // Measure from rest: a still-running slide would otherwise stack and jump when it ends.
+  for(const b of nodes){b.layoutMotion?.cancel();b.layoutMotion=null}
+  const before=new Map(nodes.map(b=>[b,b.getBoundingClientRect()]));change();
   if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-  for(const b of nodes){if(b===motorDrag?.button)continue;const old=before.get(b),now=b.getBoundingClientRect(),dx=old.left-now.left,dy=old.top-now.top;if(dx||dy)b.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],{duration:160,easing:'ease-out'})}
+  for(const b of nodes){if(b===motorDrag?.button)continue;const old=before.get(b),now=b.getBoundingClientRect(),dx=old.left-now.left,dy=old.top-now.top;if(Math.abs(dx)+Math.abs(dy)<1)continue;b.layoutMotion=b.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],{duration:160,easing:'ease-out'})}
  }
  function startMotorDrag(press){
   const button=press.button,rect=button.getBoundingClientRect(),ghost=button.cloneNode(true);
@@ -111,7 +114,8 @@ function desktopCsvPayload(frames){
   button.classList.add('dragging');moveMotorDrag(press.x,press.y);
  }
  function moveMotorDrag(x,y){
-  const d=motorDrag;d.ghost.style.transform=`translate(${x-d.offsetX}px,${y-d.offsetY}px)`;
+  const d=motorDrag;if(!$('desktopMotors').offsetParent){cancelMotorPress();return} // view hidden, e.g. auto-switched to UART
+  d.ghost.style.transform=`translate(${x-d.offsetX}px,${y-d.offsetY}px)`;
   // Hit-test layout boxes, not painted ones: a card still sliding into place must not bounce back.
   const box=$('desktopMotors'),origin=box.getBoundingClientRect(),px=x-origin.left+box.scrollLeft-box.clientLeft,py=y-origin.top+box.scrollTop-box.clientTop;
   const target=[...box.children].find(b=>px>=b.offsetLeft&&px<b.offsetLeft+b.offsetWidth&&py>=b.offsetTop&&py<b.offsetTop+b.offsetHeight);
@@ -125,10 +129,9 @@ function desktopCsvPayload(frames){
   else if(changed){let cursor=box.firstChild;for(const b of d.original){if(!b.isConnected)continue;if(b!==cursor)box.insertBefore(b,cursor);cursor=b.nextSibling}}
   motorOrderSignature='';applyMotorOrder(true);
  }
- window.finishMotorDrag=finishMotorDrag;
  function bindMotorCard(button){
   // Track the press on window, not via pointer capture: moving the card in the DOM drops capture.
-  button.addEventListener('pointerdown',e=>{if(e.button!==0||motorDrag||motorPress)return;motorPress={button,pointerId:e.pointerId,x:e.clientX,y:e.clientY,dragged:false}});
+  button.addEventListener('pointerdown',e=>{if(e.button!==0||motorDrag||(motorPress&&!motorPress.cancelled))return;motorPress={button,pointerId:e.pointerId,x:e.clientX,y:e.clientY,dragged:false}});
   button.addEventListener('click',e=>{if(button.blockClick){e.preventDefault();e.stopImmediatePropagation();button.blockClick=false}},true);
   button.addEventListener('keydown',e=>{
    if(!e.altKey||!/^Arrow(Left|Right|Up|Down)$/.test(e.key)||motorDrag)return;e.preventDefault();
@@ -137,14 +140,18 @@ function desktopCsvPayload(frames){
   });
  }
  window.addEventListener('pointermove',e=>{
-  const p=motorPress;if(!p||p.pointerId!==e.pointerId)return;
+  const p=motorPress;if(!p||p.pointerId!==e.pointerId||p.cancelled)return;
+  if(!p.button.isConnected){cancelMotorPress();return}
   if(!motorDrag){if(Math.hypot(e.clientX-p.x,e.clientY-p.y)<6)return;p.dragged=true;startMotorDrag(p)}
   e.preventDefault();moveMotorDrag(e.clientX,e.clientY);
  });
- const endMotorPress=commit=>e=>{const p=motorPress;if(!p||p.pointerId!==e.pointerId)return;motorPress=null;if(p.dragged){p.button.blockClick=true;setTimeout(()=>{p.button.blockClick=false},0);finishMotorDrag(commit)}};
+ // A cancelled press stays recorded until release so the release cannot become a click on the card.
+ const endMotorPress=commit=>e=>{const p=motorPress;if(!p||p.pointerId!==e.pointerId)return;motorPress=null;if(p.dragged){p.button.blockClick=true;setTimeout(()=>{p.button.blockClick=false},0);if(!p.cancelled)finishMotorDrag(commit)}};
+ function cancelMotorPress(){if(motorPress)motorPress.cancelled=true;finishMotorDrag(false)}
  window.addEventListener('pointerup',endMotorPress(true));window.addEventListener('pointercancel',endMotorPress(false));
- document.addEventListener('keydown',e=>{if(e.key==='Escape'&&motorDrag){motorPress=null;finishMotorDrag(false)}},true); // Esc keeps propagating: it is also the motor-control stop key.
- window.addEventListener('blur',()=>{motorPress=null;finishMotorDrag(false)});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&motorDrag)cancelMotorPress()},true); // Esc keeps propagating: it is also the motor-control stop key.
+ window.addEventListener('blur',cancelMotorPress);
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelMotorPress()});
  const oldDashboard=window.publishDashboard;
  let lastDesktopEmptyDashboard=false;
  window.publishDashboard=function(){
@@ -154,7 +161,7 @@ function desktopCsvPayload(frames){
   }
   lastDesktopEmptyDashboard=false;
   oldDashboard();
-  const rows=dashboardSnapshot(),keys=new Set(rows.map(m=>m.key));for(const [key,button] of cardMap)if(!keys.has(key)){if(motorDrag?.button===button)finishMotorDrag(false);button.remove();cardMap.delete(key)}for(const m of rows){let button=cardMap.get(m.key);if(!button){button=document.createElement('button');button.className='secondary desktop-motor-card';button.onclick=()=>dashboardOpen(m.key);button.dataset.orderKey=motorOrderKey(m.key);bindMotorCard(button);cardMap.set(m.key,button);$('desktopMotors').append(button)}const temperature=Number.isFinite(m.temperature)&&m.temperatureAge<2000?m.temperature+' °C':'—',online=m.connectionStatus==='online'&&m.statusAge<3000;setFrameText(button,m.name+' · '+m.id+'\nRX '+m.feedbackId+' · '+(connected?(online?'反馈在线':m.connectionStatus==='offline'||m.statusAge>=3000?'反馈超时':'等待反馈'):'未连接')+' · 温度 '+temperature);button.title=m.model+'；点击查看参数与曲线，拖动调整顺序';}applyMotorOrder(false);
+  const rows=dashboardSnapshot(),keys=new Set(rows.map(m=>m.key));for(const [key,button] of cardMap)if(!keys.has(key)){if(motorPress?.button===button)motorPress=null;if(motorDrag?.button===button)finishMotorDrag(false);button.remove();cardMap.delete(key)}for(const m of rows){let button=cardMap.get(m.key);if(!button){button=document.createElement('button');button.className='secondary desktop-motor-card';button.onclick=()=>dashboardOpen(m.key);button.dataset.orderKey=motorOrderKey(m.key);bindMotorCard(button);cardMap.set(m.key,button);$('desktopMotors').append(button)}const temperature=Number.isFinite(m.temperature)&&m.temperatureAge<2000?m.temperature+' °C':'—',online=m.connectionStatus==='online'&&m.statusAge<3000;setFrameText(button,m.name+' · '+m.id+'\nRX '+m.feedbackId+' · '+(connected?(online?'反馈在线':m.connectionStatus==='offline'||m.statusAge>=3000?'反馈超时':'等待反馈'):'未连接')+' · 温度 '+temperature);button.title=m.model+'；点击查看参数与曲线，拖动调整顺序';}applyMotorOrder(false);
  };
  publishDashboard();
  const panel=document.createElement('section');panel.className='panel desktop-send';

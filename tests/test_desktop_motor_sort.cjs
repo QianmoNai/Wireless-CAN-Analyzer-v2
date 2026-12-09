@@ -47,10 +47,42 @@ const {chromium}=require('playwright');
   await load();assert.deepEqual(await names(),['B','C','D','A']);
   await page.evaluate(()=>{const m=watchedMotors.find(m=>m.config.name==='C');removeWatchedMotor(m);commitWatch({profile:'c620',id:3,name:'C2',canPort:1});commitWatch({profile:'c620',id:5,name:'E',canPort:1});publishDashboard()});
   assert.deepEqual(await names(),['B','C2','D','A','E']);
+  // Removing the card being dragged: no ghost left behind, and it is never re-inserted.
+  a=await box(0);let b=await box(2);
+  await page.mouse.move(a.x+30,a.y+30);await page.mouse.down();await page.mouse.move(a.x+50,a.y+40,{steps:3});
+  assert.equal(await page.locator('.desktop-motor-ghost').count(),1);
+  await page.evaluate(()=>{removeWatchedMotor(watchedMotors.find(m=>m.config.name==='B'));publishDashboard()});
+  await page.mouse.move(b.x+b.width/2,b.y+b.height/2,{steps:8});await page.mouse.up();
+  assert.equal(await page.locator('.desktop-motor-ghost').count(),0);
+  assert.deepEqual(await names(),['C2','D','A','E']);
+  await page.evaluate(()=>publishDashboard());assert.deepEqual(await names(),['C2','D','A','E']);
+  // Same for a press removed before it crossed the drag threshold.
+  a=await box(0);b=await box(2);
+  await page.mouse.move(a.x+30,a.y+30);await page.mouse.down();
+  await page.evaluate(()=>{removeWatchedMotor(watchedMotors.find(m=>m.config.name==='C2'));publishDashboard()});
+  await page.mouse.move(b.x+b.width/2,b.y+b.height/2,{steps:8});await page.mouse.up();
+  assert.equal(await page.locator('.desktop-motor-ghost').count(),0);
+  assert.deepEqual(await names(),['D','A','E']);
+  // Esc during a short drag that ends over the same card: no click/detail, and the armed motor still gets its stop.
+  await page.evaluate(()=>{onNative('developerMode',{enabled:true});onNative('state',{value:'ready',name:'CAN',transport:'ble'});commitWatch({profile:'dm4310',id:1,name:'M',master:0x11,pollHz:100,mode:'mit',limits:{p:12.5,v:30,t:10},canPort:1});publishDashboard()});
+  assert.deepEqual(await names(),['D','A','E','M']);
+  await page.click('#motorControlArm');
+  const arm=await page.evaluate(()=>calls.filter(c=>c[0]==='motorControl').at(-1)[1]);
+  await page.evaluate(k=>{onNative('motorControl',{armed:true,key:k,message:'已接管'});calls.length=0},arm.key);
+  const m=await box(3);
+  await page.mouse.move(m.x+30,m.y+30);await page.mouse.down();await page.mouse.move(m.x+50,m.y+42,{steps:4});
+  assert.equal(await page.locator('.desktop-motor-ghost').count(),1);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.desktop-motor-ghost').count(),0);
+  await page.mouse.move(m.x+55,m.y+45);await page.mouse.up();await page.waitForTimeout(50);
+  assert(!(await page.evaluate(()=>document.body.classList.contains('motor-detail'))),'cancelled drag must not open the detail');
+  assert(await page.evaluate(()=>calls.some(c=>c[0]=='motorControl'&&c[1].op==='stop')),'Esc must still stop the armed motor');
+  assert.deepEqual(await names(),['D','A','E','M']);
+  await page.evaluate(()=>onNative('developerMode',{enabled:false}));
   // A plain click still opens the detail page.
   await page.locator('#desktopMotors .desktop-motor-card').first().click();
   assert(await page.evaluate(()=>document.body.classList.contains('motor-detail')));
   assert.deepEqual(errors,[]);
-  console.log('Desktop motor cards: mouse drag, live refresh during drag, Esc cancel, Alt+arrow, persisted order across reload and rename, click still opens PASS');
+  console.log('Desktop motor cards: mouse drag, live refresh during drag, Esc cancel (no stray click, motor stop kept), card removed mid-drag, Alt+arrow, persisted order across reload and rename, click still opens PASS');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
