@@ -81,6 +81,7 @@ class HostWifiParsingTest(unittest.TestCase):
         self.assertEqual(ctypes.sizeof(entry_type), 360)  # sizeof(WLAN_BSS_ENTRY) on x64
         self.assertEqual(entry_type.ulChCenterFrequency.offset, 92)
         entry = entry_type()
+        entry.dot11BssType = host_wifi.DOT11_BSS_TYPE_INFRASTRUCTURE
         name = '实验室'.encode()
         entry.dot11Ssid.uSSIDLength = len(name)
         entry.dot11Ssid.ucSSID[:len(name)] = list(name)
@@ -93,6 +94,24 @@ class HostWifiParsingTest(unittest.TestCase):
         self.assertIsNone(host_wifi.bss_row(entry))
         entry.ulChCenterFrequency = 2437000
         self.assertFalse(host_wifi.bss_row(entry)['secure'])
+
+    def test_windows_ignores_ad_hoc_bss_with_the_same_ssid(self):
+        _, _, _, entry_type, _ = host_wifi._windows_types()
+
+        def record(bss_type, rssi, privacy):
+            entry = entry_type()
+            entry.dot11Ssid.uSSIDLength = 3
+            entry.dot11Ssid.ucSSID[:3] = list(b'Lab')
+            entry.dot11BssType = bss_type
+            entry.lRssi = rssi
+            entry.ulChCenterFrequency = 2437000
+            entry.usCapabilityInformation = host_wifi.CAPABILITY_PRIVACY if privacy else 0
+            return entry
+
+        ap, ibss = record(1, -63, True), record(2, -35, False)  # dot11_BSS_type_independent = 2
+        self.assertIsNone(host_wifi.bss_row(ibss))
+        rows = host_wifi.merge([r for r in map(host_wifi.bss_row, (ap, ibss)) if r])
+        self.assertEqual(rows, [dict(ssid='Lab', rssi=-63, signal=None, secure=True, channel=6)])
 
     def test_windows_errors_are_actionable(self):
         self.assertIn('位置', str(host_wifi._windows_error(host_wifi.ERROR_ACCESS_DENIED)))

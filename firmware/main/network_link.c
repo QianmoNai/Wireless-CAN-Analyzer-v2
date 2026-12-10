@@ -162,6 +162,9 @@ static int network_config_write_impl(const uint8_t p[20],bool physical_usb){
  // APPLY needs the BLE/Wi-Fi handoff and cannot run in USB mode.
  if(physical_usb&&network_usb_mode()&&p[0]!=NET_STATUS&&p[0]!=NET_CLEAR)return 3;
  if(!atomic_load(&started)||!atomic_load(&identity_ready))return 14;
+ // Retired device scan: a permanent 19, never the retryable 17 a busy
+ // owner gives, so old clients do not keep retrying it.
+ if(p[0]==NET_RETIRED_SCAN||p[0]==NET_RETIRED_SCAN_PAGE)return 19;
  request_t r={.op=p[0],.physical_usb=physical_usb};int result=0;
  xSemaphoreTake(lock,portMAX_DELAY);
  if(p[0]==NET_STATUS){if(atomic_load(&apply_pending))atomic_store(&apply_acknowledged,true);}

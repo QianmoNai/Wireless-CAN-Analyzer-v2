@@ -193,6 +193,11 @@ DOT11_BSS_TYPE_INFRASTRUCTURE = 1
 
 
 def bss_row(entry):
+    # WlanGetNetworkBssList ignores the requested BSS type when no SSID is
+    # given, so ad hoc (IBSS) entries arrive too. Only infrastructure APs can
+    # be joined by the device; an open IBSS must not hide a secured AP.
+    if entry.dot11BssType != DOT11_BSS_TYPE_INFRASTRUCTURE:
+        return None
     length = min(entry.dot11Ssid.uSSIDLength, 32)
     try:
         ssid = bytes(entry.dot11Ssid.ucSSID[:length]).decode('utf8')

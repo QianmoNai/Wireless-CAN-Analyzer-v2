@@ -89,13 +89,19 @@ int main(void){
   uint8_t p[20]={(uint8_t)op};assert(network_config_write_impl(p,true)==3&&!queued&&!busy);
  }
  // Device scanning is retired (the host scans): BLE SCAN / SCAN_PAGE are
- // rejected as invalid without queueing radio work or changing status.
+ // rejected as invalid (permanent 19, never the retryable busy 17), idle or
+ // busy, without queueing radio work or changing status.
  mode=0;
- for(unsigned i=0;i<2;i++){
-  uint8_t p[20]={(uint8_t)(i?NET_RETIRED_SCAN_PAGE:NET_RETIRED_SCAN),0,3};
-  assert(network_config_write_impl(p,false)==19&&!queued&&!busy&&state==2&&!error_code);
+ for(unsigned combo=0;combo<4;combo++){
+  bool was_busy=combo&1,was_clearing=combo&2;
+  for(unsigned i=0;i<2;i++){
+   busy=was_busy;local_clear_pending=was_clearing;state=2;error_code=0;
+   uint8_t p[20]={(uint8_t)(i?NET_RETIRED_SCAN_PAGE:NET_RETIRED_SCAN),0,3};
+   assert(network_config_write_impl(p,false)==19&&!queued&&!held);
+   assert(busy==was_busy&&local_clear_pending==was_clearing&&state==2&&!error_code);
+  }
  }
- mode=4;
+ busy=false;local_clear_pending=false;mode=4;
  assert(network_config_write_impl(clear,false)==3); // Wrong transport cannot claim USB.
  network_usb_status(reply,122);assert(reply[5]==1&&!reply[6]&&!reply[7]);
  assert(!memcmp(reply+12,&usb_clear_completed,4));
