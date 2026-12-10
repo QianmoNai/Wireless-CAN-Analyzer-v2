@@ -131,6 +131,9 @@ public class MainActivity extends Activity {
     private final Runnable homeUpdate=()->{homeUpdatePending=false;updateHome();};
     private void scheduleHomeUpdate(){if(!homeReady||selected!=null||homeUpdatePending)return;homeUpdatePending=true;ui.postDelayed(homeUpdate,75);}
     private volatile boolean configBusy;
+    // Developer mode (motor control) is never persisted: every launch starts
+    // with it off, and enabling it always goes through the native risk dialog.
+    private volatile boolean developerMode;
     private boolean restoring;
     private String exportText, configMessage="";
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -519,6 +522,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onStop(){
         for(DevicePanel p:panels)p.cancelConfirm();
+        if(developerDialog!=null)developerDialog.dismiss();
         exitChartFullscreen(true);
         foreground=false;connectionEpoch++;reconnectGate.background();
         if(!reconnectGate.pending())cancelReconnect("App 已进入后台，请点击连接重试");
@@ -531,6 +535,32 @@ public class MainActivity extends Activity {
         foreground=false;cancelReconnect("连接已取消");permissionPanel=manualResumePanel=null;
         if(Build.VERSION.SDK_INT>=33&&modernBackCallback!=null){ModernBack.unregister(this,modernBackCallback);modernBackCallback=null;}
         for(DevicePanel p:panels)p.shutdown();panels.clear();configGeneration++;ui.removeCallbacksAndMessages(null);homeReady=false;home.removeJavascriptInterface("HomeAndroid");home.destroy();super.onDestroy();
+    }
+    private static final String DEVELOPER_WARNING=
+        "开发者模式允许通过无线 CAN 分析仪向电机发送使能、位置 / 速度 / 力矩 / 电流给定等控制指令，电机可能突然转动。\n\n"+
+        "· 请先固定好电机和负载，远离人员，并确保可以随时切断电机电源。\n"+
+        "· 错误的型号、ID、量程或给定值可能损坏电机、驱动器或机械结构。\n"+
+        "· 断开连接、App 进入后台或页面无响应时，App 会发送停止 / 失能指令；设备端看门狗在 300 ms 未收到心跳时也会自动发送停止帧（需支持该功能的固件）。"+
+        "无线链路和 CAN 总线故障仍可能导致停止指令延迟或无法送达，不能替代急停开关。\n"+
+        "· 大疆电机按 4 个一组发送，同组其他电机的给定会被置零。\n\n"+
+        "确认已了解以上风险并自行承担责任后再开启。App 每次启动时开发者模式都会自动关闭。";
+    private AlertDialog developerDialog;
+    private void requestDeveloperMode(DevicePanel from,boolean enabled){
+        if(!enabled||developerMode){setDeveloperMode(enabled);return;}
+        if(developerDialog!=null)return;
+        if(!foreground||isFinishing()||isDestroyed()||selected!=from||from.closed){setDeveloperMode(false);return;}
+        boolean[] accepted={false};
+        AlertDialog dialog=dialogBuilder().setTitle("开启开发者模式").setMessage(DEVELOPER_WARNING)
+            .setPositiveButton("我已了解风险，开启",(d,w)->accepted[0]=true)
+            .setNegativeButton("取消",null).create();
+        dialog.setOnDismissListener(d->{if(developerDialog==dialog)developerDialog=null;setDeveloperMode(accepted[0]&&foreground);});
+        developerDialog=dialog;
+        try{dialog.show();styleDialog(dialog,true);}catch(RuntimeException e){developerDialog=null;setDeveloperMode(false);}
+    }
+    private void setDeveloperMode(boolean enabled){
+        developerMode=enabled;
+        for(DevicePanel p:panels)p.developerModeChanged(enabled);
+        if(enabled)Toast.makeText(this,"开发者模式已开启：可在「电机」页控制电机",Toast.LENGTH_SHORT).show();
     }
     private void configNotice(String message,boolean busy){
         configMessage=message;configBusy=busy;
@@ -649,7 +679,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){configNotice("无法读取导入记录："+e.getMessage(),false);}
     }
     private void panelReady(DevicePanel panel){
-        panel.pageReady=true;panel.state("idle","准备连接 ESP32-CAN");
+        panel.pageReady=true;panel.state("idle","准备连接 ESP32-CAN");panel.emit("developerMode",panel.obj("enabled",developerMode));
         if(restoring){boolean done=true,hasSaved=false;for(DevicePanel p:panels){done&=p.pageReady;hasSaved|=p.history.known();}if(done){restoring=false;configNotice(hasSaved?"配置导入完成；请核对电机地址，在首页点击“连接”恢复已保存的设备；无成功记录的设备需先手动连接一次。":"配置导入完成；请核对电机地址，各设备手动连接成功一次后即可使用首页“连接”。",false);}}
     }
     private class DevicePanel {
@@ -717,7 +747,7 @@ public class MainActivity extends Activity {
         },target->LanNetwork.socket(MainActivity.this,target));lan=next;next.connect(ip,32323);
     }
     private void configureWifi(int op,String ssid,String password){
-        if(closed||configBusy||!ready||gatt==null||writing||manualWrites.queued()>0||networkBusy()){error("请先通过蓝牙连接设备，并等待当前配置结束");return;}
+        if(closed||configBusy||!ready||gatt==null||writing||motorInFlight||motor.active()||motor.stopping()||manualWrites.queued()>0||networkBusy()){error("请先通过蓝牙连接设备，并等待当前配置结束");return;}
         BluetoothGattService service=gatt.getService(SERVICE);BluetoothGattCharacteristic c=service==null?null:service.getCharacteristic(NETWORK);
         if(c==null){error("请将 ESP32 更新到支持 Wi-Fi 的固件");return;}
         int session=generation;
@@ -754,7 +784,7 @@ public class MainActivity extends Activity {
     private final TelemetryInbox received=new TelemetryInbox(512,64);
     private final AtomicBoolean receiveDrainScheduled=new AtomicBoolean();
     private boolean telemetryDeliveryPending;
-    private int pageGeneration;
+    private volatile int pageGeneration;
     private String registrySignature="";
     private final ConnectionPriority linkPriority=new ConnectionPriority();
     private boolean monitorVisible;
@@ -788,6 +818,11 @@ public class MainActivity extends Activity {
     private final Map<Integer,CanTxResult> manualPending=new HashMap<>();
     private final Map<Integer,FdAssembly> fdAssemblies=new HashMap<>();
     private final CanWriteQueue manualWrites;
+    // Developer-mode motor control shares the single write lane with settings,
+    // queries and manual sends; motorInFlight marks its one outstanding write.
+    private final MotorSession motor=new MotorSession(this::motorReport,new java.util.Random().nextInt());
+    private volatile boolean motorInFlight;
+    private long motorDeadline;
     private final LanWriteSlot lanWrite=new LanWriteSlot();
     private final Object overflowLock=new Object();
     private Object overflowSource;
@@ -989,6 +1024,7 @@ public class MainActivity extends Activity {
         ControlEvent event;
         while((event=controlEvents.poll())!=null){
             if(event.source!=gatt||event.lanSource!=lan||event.session!=generation||!ready)continue;
+            if(event.ack!=null&&(event.ack[1]&255)==MotorControl.GUARD_EVENT){motor.event(event.ack,event.arrived);continue;}
             if(event.ack!=null){
                 java.nio.ByteBuffer b=java.nio.ByteBuffer.wrap(event.ack).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 int id=b.getInt(4),hz=b.getInt(8),actual=b.getInt(12),token=b.getInt(16),reason=event.ack[2]&255;
@@ -997,7 +1033,10 @@ public class MainActivity extends Activity {
                 continue;
             }
             if(event.sequence!=writeSequence)continue;
-            if(manualWrites.onWriteResult(event.status,event.arrived))continue;
+            // Re-arbitrate after every write: pending stops and due renewals go before
+            // the next manual command (its fragments still go out back to back).
+            if(motorInFlight){motorInFlight=false;motor.written(event.status,event.arrived);pumpMotor(event.arrived);manualWrites.resume(event.arrived);continue;}
+            if(manualWrites.onWriteResult(event.status,event.arrived)){pumpMotor(event.arrived);manualWrites.resume(event.arrived);continue;}
             if(!writing)continue;
             writing=false;
             FeedbackQueries.Request request=currentQueryWrite;currentQueryWrite=null;
@@ -1016,16 +1055,143 @@ public class MainActivity extends Activity {
             // Consume management events in arrival order before checking timeouts.
             // This runs outside the WebView/UI Looper, so per-frame drawing cannot
             // delay lease renewals or discard a confirmation already in the inbox.
-            drainControlEvents();manualWrites.tick(now);
+            drainControlEvents();manualWrites.tick(now);manualWrites.resume(now);
             if(writing&&now>=writeDeadline){fail(LanTransport.commandTimeoutMessage(lan!=null));}
             queryFailure(queries.expire(now));
             for(String key:queries.recovered(now))queryStatus(key,false,"查询已停止，可重新开启");
-            FeedbackQueries.Request request=queries.poll(now,ready&&!deviceWifiMode&&!deviceUart&&devicePolling&&!writing&&!networkBusy()&&manualWrites.queued()==0&&now>=settingsHoldUntil);
+            FeedbackQueries.Request request=queries.poll(now,ready&&!deviceWifiMode&&!deviceUart&&devicePolling&&!writing&&!motorInFlight&&!motor.urgent(now)&&!networkBusy()&&manualWrites.queued()==0&&now>=settingsHoldUntil);
             if(request!=null)writePacket(packetHex(request.packet),request);
-            else if(ready&&!deviceWifiMode&&!deviceUart&&homeTelemetrySupported&&!writing&&!networkBusy()&&manualWrites.queued()==0&&!queries.waiting()&&now>=settingsHoldUntil&&now>=telemetryRetryAt){byte[] packet=telemetry.poll(now,true);if(packet!=null)writePacket(packetHex(packet),null);}
+            else if(ready&&!deviceWifiMode&&!deviceUart&&homeTelemetrySupported&&!writing&&!motorInFlight&&!motor.urgent(now)&&!networkBusy()&&manualWrites.queued()==0&&!queries.waiting()&&now>=settingsHoldUntil&&now>=telemetryRetryAt){byte[] packet=telemetry.poll(now,true);if(packet!=null)writePacket(packetHex(packet),null);}
         }
         control.postDelayed(this,20);
     }};
+
+    // Developer-mode motor control. All MotorSession calls hold transportLock.
+    private void motorReport(MotorSession.Report r){
+        JSONObject data=obj("armed",r.armed,"key",r.key,"message",r.message,"streaming",r.streaming,"tripped",r.tripped,"info",r.info,"stopFailed",r.stopFailed,"toast",r.toast,"attempt",r.attempt);
+        if(r.stopSent!=null)try{data.put("stopSent",r.stopSent.booleanValue());}catch(JSONException ignored){}
+        // Bound to the page, not the connection: the result of a stop sent just
+        // before a disconnect must still reach the page after generation changed.
+        int page=pageGeneration;
+        Runnable delivery=()->{if(!closed&&pageReady&&page==pageGeneration)web.evaluateJavascript("window.onNative(\"motorControl\","+data.toString()+")",null);};
+        if(Looper.myLooper()==Looper.getMainLooper())delivery.run();else main.post(delivery);
+    }
+    private final Runnable motorTick=new Runnable(){public void run(){
+        boolean busy;
+        synchronized(transportLock){
+            if(closed&&!motor.stopping())return;
+            long now=SystemClock.elapsedRealtime();
+            motor.tick(now);pumpMotor(now);
+            busy=motor.active()||motor.stopping()||motorInFlight;
+        }
+        // 5 ms covers 100 Hz streaming and 100 ms renewals; idle panels poll slowly.
+        control.postDelayed(this,busy?5:50);
+    }};
+    private void pumpMotor(long now){
+        if(motorInFlight){
+            if(now<motorDeadline)return;
+            // ATT callbacks carry no request ID: retire the link, like a manual-send timeout.
+            motorInFlight=false;motor.written(-1,now);ready=false;
+            int session=generation;main.post(()->{if(session==generation)fail("传输写入超时，请重新连接");});
+            return;
+        }
+        if(!ready||writing||manualWrites.hasActive()||networkBusy()||(lan==null&&(gatt==null||writer==null||deviceWifiMode)))return;
+        byte[] packet=motor.nextPacket(now,manualWrites.queued()>0);
+        if(packet==null)return;
+        motorInFlight=true;motorDeadline=now+2500;
+        if(!writeManualPacket(packet)){motorInFlight=false;motor.written(-1,now);manualWrites.resume(now);}
+    }
+    /** Intentional disconnects first try to stop the motor over the still-open link (at most 500 ms). */
+    private void releaseMotorBeforeDisconnect(){
+        boolean wait;
+        long until;
+        synchronized(transportLock){
+            long now=SystemClock.elapsedRealtime();
+            // A release already in progress (stop pressed just before) keeps its remaining budget.
+            if(motor.active())motor.release("连接即将断开",now);
+            wait=ready&&motor.stopping();
+            until=motor.stopDeadline(now)+20;
+        }
+        // Only the UI thread may wait: write completions arrive on binder or socket
+        // threads and are drained by the control thread, never by this one.
+        if(!wait||Looper.myLooper()!=Looper.getMainLooper()||Thread.holdsLock(transportLock))return;
+        while(SystemClock.elapsedRealtime()<until){
+            synchronized(transportLock){if(!motor.stopping())return;}
+            SystemClock.sleep(5);
+        }
+    }
+    void developerModeChanged(boolean enabled){
+        emit("developerMode",obj("enabled",enabled));
+        if(!enabled)control.post(()->{synchronized(transportLock){motor.release("开发者模式已关闭",SystemClock.elapsedRealtime());}});
+    }
+    private Double motorNumber(JSONObject values,String key){
+        Object value=values==null?null:values.opt(key);
+        return value instanceof Number&&!(value instanceof Boolean)?((Number)value).doubleValue():null;
+    }
+    private MotorControl.Target motorTarget(JSONObject raw){
+        if(raw==null)throw new IllegalArgumentException("控制对象无效");
+        Object port=raw.has("canPort")?raw.opt("canPort"):Integer.valueOf(1),id=raw.opt("id");
+        if(!(port instanceof Integer))throw new IllegalArgumentException("CAN 通道无效");
+        if(!(id instanceof Integer))throw new IllegalArgumentException("电机 ID 无效");
+        JSONObject limits=raw.optJSONObject("limits");
+        Double p=motorNumber(limits,"p"),v=motorNumber(limits,"v"),t=motorNumber(limits,"t");
+        return new MotorControl.Target(raw.optString("profile"),(Integer)port,(Integer)id,raw.optString("mode"),
+            p==null?Double.NaN:p,v==null?Double.NaN:v,t==null?Double.NaN:t);
+    }
+    private void motorCommand(String json,int session){synchronized(transportLock){
+        if(closed)return;
+        long now=SystemClock.elapsedRealtime();
+        String op="",attempt="";
+        try{
+            if(json==null||json.length()>4096)throw new IllegalArgumentException("电机控制参数无效");
+            JSONObject request=new JSONObject(json);op=request.optString("op");if("arm".equals(op))attempt=request.optString("key");
+            switch(op){
+                case "keepalive":motor.keepalive(now);return;
+                case "stop":
+                    if(motor.active())motor.release("已停止",now);
+                    else if(!motor.stopping())emit("motorControl",obj("armed",false,"key","","idle",true,"message","当前没有接管的电机"));
+                    return;
+                case "arm":{
+                    if(session!=generation)throw new IllegalStateException("连接已变化，请重试");
+                    if(!developerMode)throw new IllegalStateException("请先在应用设置中开启开发者模式");
+                    if(!ready||(lan==null&&(gatt==null||writer==null)))throw new IllegalStateException("请先连接设备");
+                    if(lan==null&&deviceWifiMode)throw new IllegalStateException("设备当前为 Wi-Fi 模式，请切换 App 通信方式后再接管");
+                    if(deviceUart)throw new IllegalStateException("当前为 UART 数据，请在设备设置切回 CAN");
+                    if(networkBusy()||configBusy)throw new IllegalStateException("设备正在执行其他操作，请稍后再试");
+                    motor.arm(motorTarget(request.optJSONObject("target")),request.optString("key"),now);
+                    emit("motorControl",obj("armed",false,"key","","pending",true,"message","正在启用设备端看门狗…"));
+                    pumpMotor(now);
+                    return;
+                }
+                case "setpoint":{
+                    Object hz=request.has("hz")?request.opt("hz"):Integer.valueOf(0);
+                    if(!(hz instanceof Integer))throw new IllegalArgumentException("持续发送频率须为 1–100 Hz");
+                    JSONObject values=request.optJSONObject("values");
+                    Map<String,Double> numbers=new HashMap<>();
+                    if(values!=null)for(String key:new String[]{"raw","p","v","kp","kd","t"})if(values.has(key)){
+                        Double value=motorNumber(values,key);
+                        if(value==null)throw new IllegalArgumentException("请输入有效数字");
+                        numbers.put(key,value);
+                    }
+                    String refused=motor.setpoint(numbers,(Integer)hz,now);
+                    if(refused!=null)throw new IllegalArgumentException(refused);
+                    pumpMotor(now);
+                    return;
+                }
+                case "action":{
+                    String refused=motor.action(request.optString("action"),now);
+                    if(refused!=null)throw new IllegalArgumentException(refused);
+                    pumpMotor(now);
+                    return;
+                }
+                default:throw new IllegalArgumentException("未知的电机控制操作");
+            }
+        }catch(JSONException|RuntimeException e){
+            String message=e.getMessage()==null||e instanceof JSONException?"电机控制参数无效":e.getMessage();
+            error(message);
+            if("arm".equals(op)&&!motor.active())emit("motorControl",obj("armed",false,"key","","attempt",attempt,"message","未接管："+message));
+        }
+    }}
 
     private final WebConfirm<JsResult> webConfirm=new WebConfirm<>();
     private AlertDialog confirmDialog;
@@ -1048,7 +1214,7 @@ public class MainActivity extends Activity {
         manualWrites=new CanWriteQueue(this::writeManualPacket,new CanWriteQueue.Listener(){
             public void submitted(CanWriteQueue.Command command){manualSubmitted(command);}
             public void failed(CanWriteQueue.Command command,String code,String message){manualWriteFailed(command,code,message);}
-        },2500);
+        },2500,()->!motorInFlight&&!motor.urgent(SystemClock.elapsedRealtime()));
         connectionMode=getPreferences(MODE_PRIVATE).getString("connection_mode_"+slot,"ble");
         networkAddress=getPreferences(MODE_PRIVATE).getString("network_address_"+slot,"");
         networkId=getPreferences(MODE_PRIVATE).getString("network_id_"+slot,"");networkIp=getPreferences(MODE_PRIVATE).getString("network_ip_"+slot,"");
@@ -1083,7 +1249,7 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
-                if (url.equals(origin + "interface.css") || url.equals(origin + "uart.js") || url.equals(origin + "uart_waveform.js") || url.equals(origin + "index.html") || url.equals(origin + "motors.js") || url.equals(origin + "history.js") || url.equals(origin + "monitor.js") || url.equals(origin + "select_sheet.js") || url.equals(origin + "motor_roster.js") || url.equals(origin + "motor_detail.js") || url.equals(origin + "device_settings.js") || url.equals(origin + "network_settings.js") || url.equals(origin + "config_io.js")) {
+                if (url.equals(origin + "interface.css") || url.equals(origin + "uart.js") || url.equals(origin + "uart_waveform.js") || url.equals(origin + "index.html") || url.equals(origin + "motors.js") || url.equals(origin + "history.js") || url.equals(origin + "monitor.js") || url.equals(origin + "select_sheet.js") || url.equals(origin + "motor_roster.js") || url.equals(origin + "motor_detail.js") || url.equals(origin + "device_settings.js") || url.equals(origin + "network_settings.js") || url.equals(origin + "config_io.js") || url.equals(origin + "developer_mode.js")) {
                     String asset = request.getUrl().getLastPathSegment();
                     try { return new WebResourceResponse(assetType(asset), "UTF-8", getAssets().open(asset)); }
                     catch (Exception e) { return new WebResourceResponse("text/plain", "UTF-8", 500, "Error", null, null); }
@@ -1093,6 +1259,7 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { cancelConfirm();return true; }
             @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap favicon) {
                 cancelConfirm();pageReady=false;pageGeneration++;telemetryDeliveryPending=false;
+                control.post(()->{synchronized(transportLock){motor.release("页面已重新加载",SystemClock.elapsedRealtime());}});
             }
             @Override public void onPageFinished(WebView view, String url) {
                 if (closed) return;
@@ -1111,6 +1278,7 @@ public class MainActivity extends Activity {
         web.loadUrl(origin + "index.html");
 
         control.postDelayed(queryTick,50);
+        control.postDelayed(motorTick,50);
     }
 
     private void scheduleReceiveDrain(){if(!closed&&receiveDrainScheduled.compareAndSet(false,true))main.postDelayed(drainReceived,16);}
@@ -1167,6 +1335,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setChartFullscreen(boolean enabled){int session=generation;String motorKey=detailKey;main.post(()->{if(closed||session!=generation||!motorKey.equals(detailKey))return;if(enabled)enterChartFullscreen(DevicePanel.this,session,motorKey);else if(chartPanel==DevicePanel.this&&chartMotorKey.equals(motorKey))exitChartFullscreen(false);});}
         @JavascriptInterface public void leaveDetail(){int session=generation;main.post(()->{if(closed||session!=generation)return;if(chartPanel==DevicePanel.this)exitChartFullscreen(true);detailKey="";for(DevicePanel p:panels)p.configureTelemetry();renderTabs();});}
         @JavascriptInterface public void home(){main.post(()->showHome());}
+        @JavascriptInterface public void setDeveloperMode(boolean enabled){main.post(()->{if(!closed)requestDeveloperMode(DevicePanel.this,enabled);});}
+        @JavascriptInterface public void motorControl(String json){int session=generation;control.post(()->motorCommand(json,session));}
         @JavascriptInterface public void setMonitorVisible(boolean visible){int session=generation;main.post(()->{if(closed||session!=generation||monitorVisible==visible)return;monitorVisible=visible;configureTelemetry();});}
         @JavascriptInterface public void dashboard(String json) { main.post(()->{
             if(closed||!pageReady||json==null||json.length()>65536)return;
@@ -1203,6 +1373,7 @@ public class MainActivity extends Activity {
                 queueManual(candidate);
                 return;
             }
+            if(motor.active()||motor.stopping()){error("电机控制中，请先停止电机再修改设备设置");return;}
             clearQueries("设备设置变化，已停止续租；正在确认设备停止，完成后可重新开启");settingsHoldUntil=SystemClock.elapsedRealtime()+7000;
             settingType=0;settingToken=0;
             if(hex!=null&&hex.matches("[0-9a-fA-F]{40}")){settingType=Integer.parseInt(hex.substring(2,4),16);for(int i=0;i<4;i++)settingToken|=Integer.parseInt(hex.substring(32+i*2,34+i*2),16)<<(8*i);}
@@ -1321,6 +1492,7 @@ public class MainActivity extends Activity {
         return true;
     }
     private void disconnectDevice() {
+        releaseMotorBeforeDisconnect();
         deviceUart=false;
         bleRetrying=false;
         discoveryGeneration++;
@@ -1333,6 +1505,7 @@ public class MainActivity extends Activity {
             for(CanTxResult tx:manualPending.values())rejectTx("CAN_RESULT_UNKNOWN","连接已断开，命令结果未知",tx.token,tx.channel);
             for(FdAssembly group:fdAssemblies.values())rejectTx("CAN_FD_INCOMPLETE","连接已断开，分片未提交",read32(group.header,16),MonitorCommands.channel(group.header));
             manualPending.clear();fdAssemblies.clear();
+            motorInFlight=false;motor.reset();
             for(String key:queries.keys())queryStatus(key,false,"连接已断开，查询已停止");queries.reset();queryUiVersions.clear();controlEvents.clear();settingsHoldUntil=0;
             ready=false;deviceWifiMode=false;writing=false;writer=null;subscriptionDescriptor=null;awaitingNotificationMtu=false;notificationUuid=NOTIFY;currentQueryWrite=null;telemetryWrite=queryWrite=false;telemetryRetryAt=0;history.failed();
             old=gatt;gatt=null;bleCounters=null;
@@ -1444,11 +1617,11 @@ public class MainActivity extends Activity {
         if(closed||g==null||g!=gatt||data==null||data.length!=20||data[0]!=1)return;
         if(data[1]==17){boolean wifi=data[2]!=0;main.post(()->{
             if(session!=generation||g!=gatt||wifi==deviceWifiMode)return;
-            synchronized(transportLock){deviceWifiMode=wifi;for(String key:queries.keys())queryStatus(key,false,"设备通信模式已切换，查询已停止");queries.reset();telemetry.reset();devicePolling=homeTelemetrySupported=false;writing=false;currentQueryWrite=null;received.clear();}
+            synchronized(transportLock){motor.end("设备通信模式已切换，电机控制已停止");deviceWifiMode=wifi;for(String key:queries.keys())queryStatus(key,false,"设备通信模式已切换，查询已停止");queries.reset();telemetry.reset();devicePolling=homeTelemetrySupported=false;writing=false;currentQueryWrite=null;received.clear();}
             state("ready",wifi?"设备为 Wi-Fi 模式：蓝牙可配网；接收数据请切换 App 通信方式":"设备已切回蓝牙，可重新开启查询");emit("deviceMode",obj("wifi",wifi));
         });return;}
         long arrived=SystemClock.elapsedRealtime();
-        if(data[1]==8){offerControl(new ControlEvent(g,session,0,data.clone(),arrived));return;}
+        if(data[1]==8||data[1]==MotorControl.GUARD_EVENT){offerControl(new ControlEvent(g,session,0,data.clone(),arrived));return;}
         if(LanIngress.manualReply(data)){
             synchronized(transportLock){
                 if(!currentReceipt(g,session))return;
@@ -1471,6 +1644,8 @@ public class MainActivity extends Activity {
             }
             if(data[1]==21){synchronized(transportLock){
                 boolean next=data[2]==1;
+                // Firmware flushes the guard's stop frames before UART owns the lane.
+                if(next)motor.end("设备已切换到 UART 数据，电机控制已停止");
                 if(next!=deviceUart){deviceUart=next;clearQueries("数据类型改变，查询已停止");if(next){detailKey="";busLoadActive=false;}else configureTelemetry();}
             }}
             if(settingType!=0&&(data[1]==5||data[1]==7||data[1]==22))synchronized(transportLock){
@@ -1528,7 +1703,7 @@ public class MainActivity extends Activity {
     private void writePacket(String hex,FeedbackQueries.Request queryRequest) {
         long now=SystemClock.elapsedRealtime();
         if(deviceWifiMode){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error("设备当前为 Wi-Fi 模式；请切换 App 通信方式，或把设备切回蓝牙");return;}
-        if(!ready||(lan==null&&(gatt==null||writer==null))||writing||networkBusy()||manualWrites.queued()>0){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error(writing?"上一项设置正在保存，请稍后重试":"请先连接 ESP32");return;}
+        if(!ready||(lan==null&&(gatt==null||writer==null))||writing||motorInFlight||networkBusy()||manualWrites.queued()>0){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error(writing?"上一项设置正在保存，请稍后重试":"请先连接 ESP32");return;}
         if(hex==null||!hex.matches("[0-9a-fA-F]{40}")){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error("指令格式错误");return;}
         byte[] data=new byte[20];for(int i=0;i<20;i++)data[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
         if(!MonitorCommands.allowed(data)){if(queryRequest!=null)queryFailure(queries.rejected(queryRequest,now));else error("监控版仅支持设备设置和达妙反馈查询");return;}
@@ -1549,7 +1724,7 @@ public class MainActivity extends Activity {
     }
     void shutdown() {
         if(chartPanel==this)exitChartFullscreen(true);
-        cancelConfirm();closed = true; pageReady = false;
+        cancelConfirm();releaseMotorBeforeDisconnect();closed = true; pageReady = false;
         disconnectDevice(); main.removeCallbacksAndMessages(null);control.removeCallbacksAndMessages(null);controlThread.quitSafely();
         web.removeJavascriptInterface("CanAndroid"); web.destroy();
     }
