@@ -61,7 +61,7 @@ const {chromium}=require('playwright');
    assert((await page.locator('#uartModeHint').innerText()).includes('TX=GPIO43，RX=GPIO44'));
    assert((await page.locator('#deviceRadio').innerText()).includes('STA：2.4 GHz'));
    assert(!(await page.locator('#deviceWiring').innerText()).includes('GPIO3/4'));
-   await page.evaluate(()=>onNative('wifiScan',{rows:[['4c6162',-42,3,36],['4c6162',-58,3,6],['4f6c64',-60,0],['556e6b6e6f776e',-65,3,255]]}));
+   await page.evaluate(()=>onNative('hostWifiScan',{scanning:false,rows:[{ssid:'Lab5',rssi:-42,secure:true,channel:36},{ssid:'Lab2',rssi:-58,secure:true,channel:6},{ssid:'Old',rssi:-60,secure:false},{ssid:'Unknown',rssi:-65,secure:true,channel:255}]}));
    const options=await page.locator('#wifiNetworks option').allTextContents();
    assert(options[1].includes('5 GHz · CH 36')&&options[2].includes('2.4 GHz · CH 6'));
    assert(!options[3].includes('GHz')&&!options[4].includes('GHz'));

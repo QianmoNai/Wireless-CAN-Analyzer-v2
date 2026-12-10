@@ -192,7 +192,8 @@ def setting_command(value):
 
 
 def wifi_commands(operation, ssid='', password='', transaction=1):
-    if operation not in (1, 2, 5, 6):
+    # 2 (device SCAN) and 7 (scan page) are retired: the host scans instead.
+    if operation not in (1, 5, 6):
         raise ValueError('无效配网操作')
     if operation != 5:
         return [bytes([operation]) + bytes(19)]

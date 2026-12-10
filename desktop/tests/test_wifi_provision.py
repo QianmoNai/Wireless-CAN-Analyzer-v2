@@ -201,9 +201,11 @@ class OfflineCliTests(unittest.TestCase):
         self.assertIsNone(bad.code)
         self.assertIsNone(bad.reason)
         self.assertNotIn('SYNTHETIC-PRIVATE', repr(bad))
-        rows = [['Fixture'.encode().hex(), -54, 3], ['Neighbor'.encode().hex(), -20, 0]]
-        self.assertEqual(cli.matching_scan_rows(rows, 'Fixture'), [dict(channel=None, rssi=-54, authmode=3)])
-        rows[0].append(2)
+        rows = [dict(ssid='Fixture', rssi=-54, signal=None, secure=True, channel=None),
+                dict(ssid='Neighbor', rssi=-20, signal=None, secure=False, channel=6), ['legacy-row']]
+        self.assertEqual(cli.matching_scan_rows(rows, 'Fixture'),
+                         [dict(channel=None, rssi=-54, signal=None, secure=True)])
+        rows[0]['channel'] = 2
         self.assertEqual(cli.matching_scan_rows(rows, 'Fixture')[0]['channel'], 2)
         self.assertEqual(network_status_fields(dict(state=4, error=4, busy=False, mode=0, reason=15,
                                                    ssid='SYNTHETIC-PRIVATE')), dict(state=4, error=4, mode=0, busy=False, reason=15))
@@ -314,11 +316,11 @@ class ProvisionTests(unittest.IsolatedAsyncioTestCase):
         link.client = SimpleNamespace(is_connected=True, write_gatt_char=AsyncMock(),
                                       read_gatt_char=AsyncMock(return_value=json.dumps(value).encode()))
         with self.assertRaises(WifiProvisionError) as caught:
-            await link.provision(2, '', '', lambda _: None, lambda _: None, pair=False)
+            await link.provision(6, '', '', lambda _: None, pair=False)
         self.assertEqual((caught.exception.code, caught.exception.reason), (4, 23))
         self.assertNotIn('SYNTHETIC-PRIVATE', repr(caught.exception))
 
-    async def test_diagnose_only_uses_existing_bond_status_and_scan(self):
+    async def test_diagnose_only_uses_existing_bond_status_and_computer_scan(self):
         events = []
         address, ssid = '11:22:33:44:55:66', 'Fixture'
         test = self
@@ -329,17 +331,19 @@ class ProvisionTests(unittest.IsolatedAsyncioTestCase):
             async def write(self, command):
                 test.assertEqual(command[2:16], bytes(14))
                 self.receive(packet(22, b=0, x=1, y=115200, token=u32(command, 16)))
-            async def provision(self, operation, name, password, status, networks, *, pair):
+            async def provision(self, operation, name, password, status, *, pair):
                 test.assertFalse(pair)
                 test.assertEqual((name, password), ('', ''))
                 events.append(operation)
-                status(dict(id=cli.TARGET, state=4, error=4 if len(events) < 4 else 0,
+                status(dict(id=cli.TARGET, state=4, error=4,
                             busy=False, mode=0, reason=203, stage=4, api_err=0, got_ip=0,
                             ssid='SYNTHETIC-PRIVATE', fp='SYNTHETIC-PRIVATE', token='SYNTHETIC-PRIVATE'))
-                if operation == 2:
-                    networks([[ssid.encode().hex(), -54, 3, 2], ['Neighbor'.encode().hex(), -20, 0]])
             async def close(self): events.append('close')
+        from can_scope import host_wifi
+        computer = [dict(ssid=ssid, rssi=-54, signal=None, secure=True, channel=2),
+                    dict(ssid='Neighbor', rssi=-20, signal=None, secure=False, channel=6)]
         with patch('can_scope.transports.scan_ble', AsyncMock(return_value={address: object()})), \
+             patch.object(host_wifi, 'scan', side_effect=lambda: events.append('computer-scan') or computer), \
              patch('can_scope.transports.BleTransport', Link), patch('builtins.input', side_effect=[address, ssid]), \
              patch.object(cli, 'pairing_agent', side_effect=AssertionError('agent forbidden')), \
              patch('getpass.getpass', side_effect=AssertionError('password forbidden')), \
@@ -347,13 +351,13 @@ class ProvisionTests(unittest.IsolatedAsyncioTestCase):
              patch('can_scope.connection_store.save_connection', side_effect=AssertionError('cache forbidden')), \
              redirect_stdout(io.StringIO()) as output:
             await cli.diagnose()
-        self.assertEqual(events, ['connect', 'existing-bond', 1, 2, 1, 'close'])
+        self.assertEqual(events, ['connect', 'existing-bond', 1, 'computer-scan', 'close'])
         text = output.getvalue()
-        self.assertIn('目标 SSID 是否出现：是', text)
-        self.assertIn('RSSI=-54 dBm authmode=3', text)
-        self.assertIn('信道=2', text)
-        self.assertEqual(text.count('reason=203（关联失败）'), 2)
-        self.assertEqual(text.count('stage=4（wait_ip/等待接入或 IP，不代表已关联）'), 2)
+        self.assertIn('目标 SSID 是否出现在电脑扫描中：是', text)
+        self.assertIn('信道=2 RSSI=-54 dBm 加密', text)
+        self.assertIn('不代表设备视角', text)
+        self.assertEqual(text.count('reason=203（关联失败）'), 1)
+        self.assertEqual(text.count('stage=4（wait_ip/等待接入或 IP，不代表已关联）'), 1)
         self.assertIn('api_err=0（0x00000000）', text)
         self.assertNotIn('SYNTHETIC-PRIVATE', text)
         self.assertNotIn('Neighbor', text)
@@ -584,7 +588,7 @@ class ProvisionTests(unittest.IsolatedAsyncioTestCase):
         transport = BleTransport(lambda _: None, lambda _: None)
         transport.client = SimpleNamespace(is_connected=False)
         with self.assertRaises(ConnectionError):
-            await transport.provision(1, '', '', lambda _: None, lambda _: None)
+            await transport.provision(1, '', '', lambda _: None)
 
     async def test_provision_needs_no_prior_authentication(self):
         transport = BleTransport(lambda _: None, lambda _: None)
@@ -595,7 +599,7 @@ class ProvisionTests(unittest.IsolatedAsyncioTestCase):
             is_connected=True, write_gatt_char=write_gatt_char,
             read_gatt_char=AsyncMock(return_value=json.dumps(dict(busy=False, state=4)).encode()))
         self.assertFalse(transport.provision_authenticated)
-        await transport.provision(1, '', '', seen.append, lambda _: None)
+        await transport.provision(1, '', '', seen.append)
         self.assertEqual([uuid for uuid, _ in writes], [NETWORK])
         self.assertEqual(seen, [dict(busy=False, state=4)])
 

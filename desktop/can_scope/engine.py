@@ -10,6 +10,7 @@ from .transports import BleTransport, LanTransport, scan_ble, discover
 from .usb_transport import UsbTransport, scan_usb, usb_identity, resolve_usb
 from .polling_status import message as polling_message
 from . import motor_control as mc
+from . import host_wifi
 
 FIRMWARE_COMMANDS = ('firmwareUpdate', 'usbFlash')
 
@@ -113,6 +114,7 @@ class Channel:
         # motor control): one write in flight, in submission order.
         self.write_lock = asyncio.Lock()
         self.control_tasks = set()
+        self.host_wifi_task = None
 
     def enable_wifi_diagnostics(self, log, slot=1):
         from .wifi_diagnostics import WifiDiagnostics
@@ -196,6 +198,15 @@ class Channel:
 
     def submit(self, name, args):
         if self.closed:
+            return
+        if name == 'hostWifiScan':
+            # The computer scans with its own adapter; no device link, write
+            # lock or command queue is involved, so it never waits behind a
+            # connect or OTA and works before any device is connected.
+            if self.host_wifi_task is None or self.host_wifi_task.done():
+                self.host_wifi_task = asyncio.create_task(self.host_wifi_scan())
+                self.control_tasks.add(self.host_wifi_task)
+                self.host_wifi_task.add_done_callback(self.control_tasks.discard)
             return
         if name in ('developerMode', 'motorControl'):
             # Out of band: a stop never waits behind scans, ACK waits or OTA.
@@ -643,7 +654,7 @@ class Channel:
             if isinstance(self.transport, UsbTransport):
                 operation = args[0]
                 if operation not in (1, 6):
-                    raise ValueError('USB 直连仅支持读取和清除 Wi-Fi 配置；扫描和保存请使用 BLE')
+                    raise ValueError('USB 直连仅支持读取和清除 Wi-Fi 配置；保存请使用 BLE')
                 self.busy = True
                 self.emit('wifiResult',dict(busy=True,message='正在通过 USB 直连处理 Wi-Fi 配置'))
                 message = 'Wi-Fi 操作未完成'
@@ -690,10 +701,13 @@ class Channel:
                     self.usb_wifi_waiter=None;self.busy=False;self.network_state()
                     self.emit('wifiResult',dict(busy=False,message=message))
                 return
-            # Reading status or scanning networks does not change the CAN
-            # transport. Keep confirmed query leases for those operations;
-            # APPLY/CLEAR can reset the link and intentionally stop them.
+            # Reading status does not change the CAN transport. Keep confirmed
+            # query leases for it; APPLY/CLEAR can reset the link and
+            # intentionally stop them. Device SCAN (2) is retired: the
+            # computer lists networks itself (hostWifiScan).
             operation = args[0] if args else None
+            if operation not in (1, 5, 6):
+                raise ValueError('无效配网操作；附近 Wi-Fi 由电脑扫描')
             if operation in (5, 6):
                 self.polls.clear()
                 self.query_metrics.clear()
@@ -704,9 +718,7 @@ class Channel:
             try:
                 if handoff:
                     await asyncio.wait_for(
-                        self.transport.provision(*args, self.network_status,
-                                                 lambda rows: self.emit('wifiScan', dict(rows=rows)),
-                                                 handoff=True), 105)
+                        self.transport.provision(*args, self.network_status, handoff=True), 105)
                     # APPLY intentionally hands the radio from BLE to Wi-Fi;
                     # close this stale BLE channel and leave the user in the
                     # Wi-Fi transport ready to scan for the new IP.
@@ -715,8 +727,7 @@ class Channel:
                     await self.disconnect('Wi-Fi 已提交，请扫描局域网设备')
                     message = 'Wi-Fi 已更新，请扫描局域网设备连接'
                 else:
-                    await asyncio.wait_for(self.transport.provision(*args, self.network_status,
-                                                                     lambda rows: self.emit('wifiScan', dict(rows=rows))), 105)
+                    await asyncio.wait_for(self.transport.provision(*args, self.network_status), 105)
                     message = '操作完成；局域网使用前请在设备设置切换到 Wi-Fi 模式'
             except asyncio.CancelledError:
                 message = 'Wi-Fi 操作已取消；结果未知，请重新读取状态'
@@ -1095,6 +1106,17 @@ class Channel:
             task.cancel()
         await asyncio.gather(*self.tasks, *self.control_tasks, return_exceptions=True)
         await self.disconnect()
+
+    async def host_wifi_scan(self):
+        self.emit('hostWifiScan', dict(scanning=True))
+        try:
+            rows = await asyncio.to_thread(host_wifi.scan)
+        except host_wifi.HostWifiError as exc:
+            self.emit('hostWifiScan', dict(scanning=False, error=str(exc)))
+        except Exception as exc:
+            self.emit('hostWifiScan', dict(scanning=False, error='电脑扫描 Wi-Fi 失败：' + type(exc).__name__))
+        else:
+            self.emit('hostWifiScan', dict(scanning=False, rows=rows))
 
     async def control_command(self, name, args):
         try:

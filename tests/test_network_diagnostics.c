@@ -72,23 +72,5 @@ int main(void) {
     assert(d.disconnect_count==UINT16_MAX); /* saturated, not wrapped */
     network_diagnostics_begin(&d,0);assert(d.attempt_id==1); /* wrap skips no-APPLY ID 0 */
 
-    network_scan_row_t rows[3]={{{'A'},-54,3,2},{{'B'},-127,255,14},{{'C'},0,0,1}};
-    char out[512];
-    size_t n=network_scan_page_json(out,sizeof(out),rows,3,12,6);
-    assert(n==strlen(out));
-    assert(!strcmp(out,"{\"scan\":[[\"41\",-54,3,2],[\"42\",-127,255,14],[\"43\",0,0,1]],\"total\":12,\"offset\":6}"));
-    memset(rows[0].ssid,0xff,32);
-    memcpy(rows[1].ssid,rows[0].ssid,32);memcpy(rows[2].ssid,rows[0].ssid,32);
-    n=network_scan_page_json(out,sizeof(out),rows,3,12,9);
-    assert(n>64*3 && n<512);
-    /* Every truncated buffer returns failure, with both outer guards intact. */
-    for(size_t size=0;size<=n;size++) {
-        char guarded[514];memset(guarded,'!',sizeof(guarded));
-        assert(network_scan_page_json(guarded+1,size,rows,3,12,9)==0);
-        assert(guarded[0]=='!' && guarded[size+1]=='!');
-    }
-    assert(network_scan_page_json(out,n+1,rows,3,12,9)==n);
-    assert(network_scan_page_json(out,sizeof(out),rows,4,12,0)==0);
-    assert(network_scan_page_json(out,sizeof(out),NULL,0,0,0)>0);
-    puts("network diagnostics and scan JSON bounds: PASS");
+    puts("network diagnostics bounds: PASS");
 }

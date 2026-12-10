@@ -141,7 +141,7 @@ These are the modes the firmware and clients actually implement.
 | **Native USB** | — | Yes | USB Serial/JTAG on GPIO13 / 14. Desktop only. The same USB session carries CAN or UART data after HELLO |
 | **ESP-NOW bridge** | No host | No host | Two v2mini boards, roles A and B, 2.4 GHz. Forwards CAN or UART between them |
 
-C5 STA scan and join support 2.4 GHz and 5 GHz. The scan list shows band and channel. The device chooses among matching SSIDs; the client has no band lock or channel lock. The phone or PC only needs a LAN path to the device, so the two sides can sit on different Wi-Fi bands. ESP-NOW stays on 2.4 GHz.
+C5 STA joins 2.4 GHz and 5 GHz networks. The phone or PC running the host app scans nearby Wi-Fi with its own radio (the device no longer scans); the list shows band and channel, and you pick a network and enter its password. The device chooses among matching SSIDs; the client has no band lock or channel lock. The phone or PC only needs a LAN path to the device, so the two sides can sit on different Wi-Fi bands. ESP-NOW stays on 2.4 GHz.
 
 LAN TLS 1.2 encrypts the session. Current C5 firmware does not require BLE pairing for provisioning, and the clients do not pin the device certificate or present a token. Use it only on a network and a bench you trust. See [Wi-Fi](docs/WIFI.md).
 

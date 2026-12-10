@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* Long reads of the NETWORK characteristic (status / scan-page JSON).
+/* Long reads of the NETWORK characteristic (status JSON).
  *
  * NimBLE calls the access callback again for every ATT Read Blob and trims the
  * regenerated value to the requested offset. Two failure modes follow:

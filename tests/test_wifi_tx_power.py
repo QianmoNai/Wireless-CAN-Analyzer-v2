@@ -27,11 +27,11 @@ for path in (root / 'firmware/main').glob('*.c'):
     if path.name == 'network_link.c':
         code = code.replace(adapter, '')
     assert not re.search(r'\besp_wifi_(start|set_max_tx_power)\s*\(', code), path
-assert source.count('start_station_radio();') == 3  # scan, association, dual
+assert source.count('start_station_radio();') == 2  # association, dual
 station = block('static bool begin_station(')
 assert re.search(r'err=start_station_radio\(\);.*?if\(err!=ESP_OK\)return false;.*?err=esp_wifi_connect\(\)', station, re.S)
-scan = block('if(r.op==NET_SCAN)')
-assert scan.index('start_station_radio()') < scan.index('if(err==ESP_OK)err=esp_wifi_scan_start')
+# The device no longer scans for access points; the host app lists them.
+assert 'esp_wifi_scan_start' not in source and 'NET_SCAN' not in source.replace('NET_RETIRED_SCAN', '')
 # App-only maintenance must not have an automatic whole-NVS erase fallback.
 assert 'nvs_flash_erase(' not in (root / 'firmware/main/ble_bridge.c').read_text()
 
@@ -145,7 +145,7 @@ int main(void){
 #endif
   assert(status==0&&!dual_retry);
   run_dual_once(role);assert(dual_starts==1&&powers==1); // already started
-  reset();assert(start_station_radio()==ESP_OK);run_dual_once(role); // from scan/STA
+  reset();assert(start_station_radio()==ESP_OK);run_dual_once(role); // from STA
   assert(dual_role==role&&starts==2&&powers==2&&stops==1);
   for(int failure=0;failure<7;failure++){
    reset();
@@ -163,7 +163,7 @@ int main(void){
   }
  }
  puts("PASS: common power gate, 28/32 cap, >32 rejection, driver failures and recovery");
- puts("PASS: production DUAL_A/B startup and error gates; scan/association coverage; no NVS erase fallback");
+ puts("PASS: production DUAL_A/B startup and error gates; association coverage; no device scan; no NVS erase fallback");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='wifi-power-') as directory:

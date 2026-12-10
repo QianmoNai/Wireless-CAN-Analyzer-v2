@@ -32,7 +32,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #define NET_PORT 32323
-#define SCAN_MAX 12
 static atomic_uint transport_mode;
 static atomic_bool linked, online, identity_ready, started, radio_on;
 static atomic_bool apply_pending, apply_acknowledged, local_clear_pending;
@@ -41,9 +40,7 @@ static SemaphoreHandle_t lock;
 static QueueHandle_t requests,raw_out,control_out;
 static network_assembly_t assembly;
 static network_credentials_t saved;
-static wifi_ap_record_t scan_records[SCAN_MAX];
-static unsigned scan_count,scan_page;
-static bool scan_reply,busy;
+static bool busy;
 static uint8_t state,error_code;
 // Protected by lock, and committed with busy=false after a USB CLEAR finishes.
 static uint32_t usb_clear_completed;
@@ -162,17 +159,16 @@ static bool begin_station(const network_credentials_t *c,bool capture){
 static int network_config_write_impl(const uint8_t p[20],bool physical_usb){
  if(network_dual_mode()||(!physical_usb&&network_usb_mode()))return 3;
  // USB can inspect and clear saved credentials without starting the radio.
- // Scans and APPLY need the BLE/Wi-Fi handoff and cannot run in USB mode.
+ // APPLY needs the BLE/Wi-Fi handoff and cannot run in USB mode.
  if(physical_usb&&network_usb_mode()&&p[0]!=NET_STATUS&&p[0]!=NET_CLEAR)return 3;
  if(!atomic_load(&started)||!atomic_load(&identity_ready))return 14;
  request_t r={.op=p[0],.physical_usb=physical_usb};int result=0;
  xSemaphoreTake(lock,portMAX_DELAY);
- if(p[0]==NET_STATUS){scan_reply=false;if(atomic_load(&apply_pending))atomic_store(&apply_acknowledged,true);}
- else if(p[0]==NET_SCAN_PAGE){scan_reply=true;scan_page=p[2]<SCAN_MAX?p[2]:0;}
+ if(p[0]==NET_STATUS){if(atomic_load(&apply_pending))atomic_store(&apply_acknowledged,true);}
  else if(busy||atomic_load(&local_clear_pending)){result=17;}
  else if(p[0]==NET_BEGIN||p[0]==NET_DATA){if(!network_assembly_packet(&assembly,p,millis(),&r.credentials))result=19;}
- else if(p[0]==NET_APPLY){if(!network_assembly_packet(&assembly,p,millis(),&r.credentials))result=19;else if(xQueueSend(requests,&r,0)!=pdTRUE)result=17;else{atomic_store(&apply_acknowledged,false);atomic_store(&apply_pending,true);busy=true;scan_reply=false;state=1;error_code=0;board_status_led_network(1);}}
- else if(p[0]==NET_SCAN||p[0]==NET_CLEAR){if(xQueueSend(requests,&r,0)!=pdTRUE)result=17;else{busy=true;scan_reply=false;error_code=0;}}
+ else if(p[0]==NET_APPLY){if(!network_assembly_packet(&assembly,p,millis(),&r.credentials))result=19;else if(xQueueSend(requests,&r,0)!=pdTRUE)result=17;else{atomic_store(&apply_acknowledged,false);atomic_store(&apply_pending,true);busy=true;state=1;error_code=0;board_status_led_network(1);}}
+ else if(p[0]==NET_CLEAR){if(xQueueSend(requests,&r,0)!=pdTRUE)result=17;else{busy=true;error_code=0;}}
  else result=19;
  xSemaphoreGive(lock);memset(&r,0,sizeof(r));return result;
 }
@@ -194,22 +190,13 @@ void network_usb_status(uint8_t out[20],uint32_t token){
  struct in_addr a={.s_addr=atomic_load(&station_ip)};if(a.s_addr){uint8_t *q=(uint8_t*)&a.s_addr;memcpy(out+8,q,4);}
  wire_put_u32(out+16,token);
 }
-void network_config_disconnect(void){if(!lock)return;xSemaphoreTake(lock,portMAX_DELAY);network_assembly_reset(&assembly);scan_reply=false;xSemaphoreGive(lock);}
+void network_config_disconnect(void){if(!lock)return;xSemaphoreTake(lock,portMAX_DELAY);network_assembly_reset(&assembly);xSemaphoreGive(lock);}
 size_t network_config_read(char *out,size_t size){
  if(size<NETWORK_STATUS_JSON_LIMIT)return 0;
  if(!lock)return snprintf(out,size,"{\"state\":4,\"error\":9}");
  xSemaphoreTake(lock,portMAX_DELAY);
  if(atomic_load(&apply_pending))atomic_store(&apply_acknowledged,true);
  int n=0;
- if(scan_reply){
-  unsigned end=scan_page+3;if(end>scan_count)end=scan_count;
-  network_scan_row_t rows[3];unsigned count=0;
-  for(unsigned i=scan_page;i<end;i++){
-   network_scan_row_t *row=&rows[count++];memcpy(row->ssid,scan_records[i].ssid,32);
-   row->rssi=scan_records[i].rssi;row->authmode=scan_records[i].authmode;row->primary=scan_records[i].primary;
-  }
-  n=(int)network_scan_page_json(out,size,rows,count,scan_count,scan_page);
- }else{
   char token[65],ssid[65],ip[16]="";hex_bytes(token,network_token,32);hex_bytes(ssid,saved.ssid,saved.ssid_len);
   struct in_addr a={.s_addr=atomic_load(&station_ip)};if(a.s_addr)inet_ntoa_r(a,ip,sizeof(ip));
   network_status_t status={state,error_code,busy,network_wifi_mode(),ip,ssid,device_id,network_fingerprint,token};
@@ -228,7 +215,6 @@ size_t network_config_read(char *out,size_t size){
     status.state,status.error,status.busy?"true":"false",(unsigned)status.mode,
     status.ip,status.ssid,status.id);
   }
- }
  xSemaphoreGive(lock);return n>0&&(size_t)n<size?(size_t)n:0;
 }
 static int bound_socket(int type){int s=socket(AF_INET,type,0);if(s<0)return -1;int on=1;setsockopt(s,SOL_SOCKET,SO_REUSEADDR,&on,sizeof(on));struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(NET_PORT),.sin_addr.s_addr=htonl(INADDR_ANY)};if(bind(s,(struct sockaddr*)&a,sizeof(a))){close(s);return -1;}fcntl(s,F_SETFL,O_NONBLOCK);return s;}
@@ -481,14 +467,8 @@ static void manager_task(void *arg){
     dual_zero(&r,sizeof(r));atomic_store(&apply_pending,false);atomic_store(&apply_acknowledged,false);
     xSemaphoreTake(lock,portMAX_DELAY);busy=false;network_assembly_reset(&assembly);xSemaphoreGive(lock);continue;
    }
-   if(r.op!=NET_SCAN&&!network_usb_mode()){atomic_fetch_add(&network_epoch,1);atomic_store(&linked,false);ble_bridge_reset_session();}
-   if(r.op==NET_SCAN){
-    esp_err_t err=start_station_radio();
-    wifi_scan_config_t config={.show_hidden=false,.scan_type=WIFI_SCAN_TYPE_ACTIVE,.scan_time.active={.min=80,.max=180}};
-    if(err==ESP_OK)err=esp_wifi_scan_start(&config,true);
-    uint16_t total=SCAN_MAX;
-    xSemaphoreTake(lock,portMAX_DELAY);scan_count=0;if(err==ESP_OK&&esp_wifi_scan_get_ap_records(&total,scan_records)==ESP_OK)scan_count=total;else error_code=6;xSemaphoreGive(lock);
-   }else if(r.op==NET_CLEAR){
+   if(!network_usb_mode()){atomic_fetch_add(&network_epoch,1);atomic_store(&linked,false);ble_bridge_reset_session();}
+   if(r.op==NET_CLEAR){
     clear_station_credentials(&credentials_ok,&keep_until);
    }else if(r.op==NET_APPLY){
     set_status(1,0);bool begun=begin_station(&r.credentials,true);uint32_t until=millis()+20000;
@@ -505,7 +485,7 @@ static void manager_task(void *arg){
      station_api(true,NET_STAGE_SAVE,err);
      success=err==ESP_OK;save_failed=!success;
     }
-    // Sample before cleanup, then freeze; STATUS/scans never refresh this snapshot.
+    // Sample before cleanup, then freeze; STATUS never refreshes this snapshot.
     capture_radio();
     xSemaphoreTake(lock,portMAX_DELAY);network_diagnostics_finish(&diagnostics);int32_t reason=diagnostics.reason;xSemaphoreGive(lock);
     atomic_store(&apply_pending,false);

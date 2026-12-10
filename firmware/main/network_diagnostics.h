@@ -40,11 +40,3 @@ typedef struct {
 } network_status_t;
 size_t network_status_json(char *out, size_t size, const network_status_t *s,
                            const network_diagnostics_t *d);
-
-typedef struct {
-    uint8_t ssid[32];
-    int rssi, authmode, primary;
-} network_scan_row_t;
-/* At most three rows per page; old clients consume the first three columns. */
-size_t network_scan_page_json(char *out, size_t size, const network_scan_row_t *rows,
-                              unsigned count, unsigned total, unsigned offset);

@@ -129,7 +129,7 @@ def run(app, window, output):
         QTimer.singleShot(600,wifi)
     def wifi():
         capture('-settings')
-        code="""onNative('wifiScan',{rows:[['4c61622d3547',-42,3,36],['4c61622d3247',-58,3,6]]});
+        code="""onNative('hostWifiScan',{scanning:false,rows:[{ssid:'Lab-5G',rssi:-42,secure:true,channel:36},{ssid:'Lab-2G',signal:71,secure:true,channel:6}]});
         $('wifiNetworks').selectedIndex=1;wifiSelect();$('wifiState').scrollIntoView();JSON.stringify({networks:$('wifiNetworks').textContent})"""
         js(code,lambda value:(checks.update(wifi=json.loads(value or '{}')),QTimer.singleShot(600,uart)))
     def uart():
@@ -162,7 +162,7 @@ def run(app, window, output):
     def usb_checked(value):
         checks['usb']=json.loads(value or '{}')
         code = '''(() => {
-            const unsupportedDisabled=$('wifiSave').disabled&&$('wifiScan').disabled;
+            const unsupportedDisabled=$('wifiSave').disabled&&!$('wifiScan').disabled;
             onNative('wifiResult',{busy:true,message:'清除中'});
             const pending=$('wifiClear').disabled;
             onNative('wifiResult',{busy:false,message:'清除失败'});
