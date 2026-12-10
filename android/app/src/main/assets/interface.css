@@ -1366,6 +1366,16 @@ body:not(.desktop-app) .toast { bottom: calc(70px + env(safe-area-inset-bottom))
   box-shadow: var(--ios-shadow-card);
 }
 
+.desktop-motor-card { touch-action: none; user-select: none; -webkit-user-select: none; }
+.desktop-motor-card.dragging { opacity: 0.25; border-style: dashed; border-color: var(--ios-blue); box-shadow: none; }
+.desktop-motor-ghost {
+  position: fixed; top: 0; left: 0; z-index: 1000; margin: 0;
+  pointer-events: none; cursor: grabbing;
+  background: var(--ios-surface-elevated); border-color: var(--ios-blue);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28), 0 4px 12px rgba(0, 0, 0, 0.16);
+  will-change: transform;
+}
+
 /* Desktop iPadOS/macOS-style sidebar + workspace */
 .desktop-app .app { max-width: 1600px; padding: 16px 24px 32px; }
 .desktop-app .channel-workspace { min-width: 0; }

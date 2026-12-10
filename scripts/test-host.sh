@@ -140,6 +140,7 @@ node tests/test_motor_samples.cjs
 node tests/test_motor_query.cjs
 node tests/test_desktop_query_metrics.cjs
 node tests/test_desktop_motor_control.cjs
+node tests/test_desktop_motor_sort.cjs
 node tests/test_device_info.cjs
 node tests/test_android_manual_fd.cjs
 node tests/test_uart_ui.cjs
