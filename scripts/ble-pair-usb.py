@@ -52,7 +52,7 @@ async def run(args):
         agent.agent.reader = reader
         rows = []
         async with agent:
-            await asyncio.wait_for(link.provision(1, '', '', rows.append, lambda _: None), 70)
+            await asyncio.wait_for(link.provision(1, '', '', rows.append), 70)
         value = rows[-1]
         if value['id'] != identity.hex():
             raise ValueError('Protected BLE identity differs from physical USB')

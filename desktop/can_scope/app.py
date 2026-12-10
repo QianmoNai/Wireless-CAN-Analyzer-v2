@@ -275,6 +275,10 @@ class Bridge(QObject):
                 if len(args) != 1 or not isinstance(args[0], str) or len(args[0]) > 512:
                     raise ValueError('外观设置无效')
                 self.window.set_theme_appearance(json.loads(args[0]))
+            elif name == 'hostWifiScan':
+                if args:
+                    raise ValueError('Wi-Fi 扫描参数无效')
+                self.window.runtime.call(self.slot, name, args)
             elif name in ('setMonitorVisible', 'connectionMode', 'networkState', 'wifiConfigure', 'connectLan', 'showDetail', 'leaveDetail', 'dashboard', 'scan', 'connect', 'disconnect', 'setPolling', 'send', 'manual', 'delivered', 'reconnect', 'deviceSettings', 'blePair', 'uartSend', 'uartCancel', 'motorControl'):
                 self.window.runtime.call(self.slot, name, args)
         except Exception as e:

@@ -3,11 +3,11 @@
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Doc index](../docs/README.md).
 
 
-适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。本仓源码版本分别为桌面端 2.0.5、C5 固件 2.0.17、Android 2.0.4；这些组件独立版本不表示已部署或已完成实机验收；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
+适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。本仓源码版本分别为桌面端 2.0.5、C5 固件 2.0.18、Android 2.0.4；这些组件独立版本不表示已部署或已完成实机验收；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
 
 - 设备设置显示芯片、硬件配置、固件版本、协议兼容性、当前 CAN 端口。C5 CAN1=CN6，CAN2=CN5；固件同时运行两路控制器，每路可独立选择经典 CAN 或 CAN FD，发送时按通道指定。`CONFIG_CAN_LOCAL_PORT` 只决定旧单路入口的默认端口。
 - BLE 为低功耗 GATT；Linux 用 Bleak/BlueZ，Windows 用 Bleak/WinRT，不需要经典蓝牙 SPP。BLE、USB 和 Wi-Fi 默认直接连接，Wi-Fi 保留 TLS 1.2 传输。
-- C5 支持 2.4 / 5 GHz STA；扫描列表显示频段/信道。电脑与设备可在不同频段但必须同一可互访的局域网；ESP-NOW 仍为 2.4 GHz。旧设备只报告已支持的频段，旧扫描行缺信道时不猜测。
+- C5 支持 2.4 / 5 GHz STA；附近 Wi-Fi 由电脑扫描（Windows 用系统 WLAN 接口，需在“隐私和安全性 → 位置”允许桌面应用；Linux 用 NetworkManager `nmcli`），列表显示频段/信道。电脑与设备可在不同频段但必须同一可互访的局域网；ESP-NOW 仍为 2.4 GHz。旧设备只报告已支持的频段，旧扫描行缺信道时不猜测。
 - 缺少身份事件的旧固件仍可使用原功能，身份显示未知。报告超时或断线清除身份，避免沿用另一台设备的端口/芯片信息。
 - 打开「更多 → Wi-Fi 固件升级…」可更新已迁移到双分区的 C5。首次安装及恢复见 [Wi-Fi OTA](../docs/OTA.md)。
 - 通过 USB直连 连接设备后，把 `can_scope_v2mini.bin` 拖进窗口（或「更多 → USB 有线烧录…」）即可有线烧录应用镜像；Wi-Fi 已连接的设备拖入时走 Wi-Fi OTA。见 [USB 有线烧录](../docs/OTA.md#通过桌面端-usb-有线烧录)。硬件配置 v2.1（v2mini） 是构建档案，不是电气探测。
@@ -62,7 +62,7 @@ CAN 模式的数据传输与显示优化：首页使用在线/温度摘要，非
 
 </details>
 
-Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.17 免认证固件。Qt 桌面窗口复用 Android 的电机解析、曲线、配置与监控资源，BLE 使用系统 BlueZ / WinRT，局域网使用 TLS 1.2。设备双机 A/B 模式不接受上位机连接。
+Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.18 免认证固件。Qt 桌面窗口复用 Android 的电机解析、曲线、配置与监控资源，BLE 使用系统 BlueZ / WinRT，局域网使用 TLS 1.2。设备双机 A/B 模式不接受上位机连接。
 
 ## 功能
 
@@ -125,7 +125,7 @@ Linux Qt WebEngine 需要桌面图形库、NSS、音频基础库和中文字体�
 USB：在主机“设备设置”选择 USB直连，连接原生 USB 口，电脑端选择 USB直连后扫描并选择串口。外接单片机继续接 TX/RX 引脚。 默认只列出带 USB 信息的端口，并优先显示 ESP32 原生 USB 候选；需要时勾选“显示系统串口 / 缺少 USB 描述的端口”。扫描只读取端口信息，不打开串口，候选仍需连接验证。
 
 1. 在设备上长按 K1 切到 BLE，或在数据连接前用 USB 管理命令设置 BLE；桌面程序选蓝牙，点击连接设备、扫描并连接。每台设备同一时间只连接一个上位机，请先断开手机 App。
-2. 首次使用 Wi-Fi 时，在电脑通过蓝牙连接，进入设备设置读取网络状态、扫描 Wi-Fi 并输入网络名称和密码。
+2. 首次使用 Wi-Fi 时，进入设备设置点“扫描附近 Wi-Fi”，由电脑扫描并列出网络；选择网络、输入密码后，通过蓝牙连接设备保存。
 3. 完成配网后，在设备上长按 K1 切换 Wi-Fi，或使用 USB 管理命令；桌面端对应设备也切换 Wi-Fi。电脑与设备处于同一局域网。可搜索或填写主机连接状态中的设备 IP。UDP 32323 发现失败时仍可手动连接 TCP 32323。
 4. 可直接搜索局域网设备或手动填写设备 IP。每个设备标签页分别保存所选设备的 ID 和地址。
 

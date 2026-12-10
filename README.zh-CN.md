@@ -29,7 +29,7 @@
   <a href="#docs">文档导航</a>
 </p>
 
-**Wireless-CAN-Analyzer-v2（CAN Scope v2）** 的目标硬件是 **ESP32-C5**。当前源码为 C5 固件 2.0.17、桌面端 2.0.5、Android 2.0.4（见[版本表](#download)），已完成三端适配、编译与离线测试；引脚已按最新 v2mini EDA 复查结果适配，实物通信尚未验证。C5 的实际接线、芯片适配边界和构建方法见 [ESP32-C5 迁移说明](docs/ESP32_C5.md)。本仓库继承的 v1 Release、照片及 S3 实测记录不代表 C5 版本已经发布或通过验收。
+**Wireless-CAN-Analyzer-v2（CAN Scope v2）** 的目标硬件是 **ESP32-C5**。当前源码为 C5 固件 2.0.18、桌面端 2.0.5、Android 2.0.4（见[版本表](#download)），已完成三端适配、编译与离线测试；引脚已按最新 v2mini EDA 复查结果适配，实物通信尚未验证。C5 的实际接线、芯片适配边界和构建方法见 [ESP32-C5 迁移说明](docs/ESP32_C5.md)。本仓库继承的 v1 Release、照片及 S3 实测记录不代表 C5 版本已经发布或通过验收。
 
 **CAN Scope** 是面向机器人与嵌入式调试的 CAN / UART 工具，提供 ESP32-C5 固件、Android App 和 Windows / Linux 桌面端完整源码。通过蓝牙、局域网或 USB 查看原始报文、电机与 IMU 状态、实时曲线，也能把外部单片机的 UART 字节流带到手机和电脑上。
 
@@ -137,13 +137,13 @@ ESP32-C5 v2mini 固件与桌面端现支持 Wi-Fi OTA。2.0.4 及更早的单应
 
 | 组件 | 源码版本 | 入口 |
 | --- | --- | --- |
-| ESP32-C5 固件 | **2.0.17**（S3 / ESP32 旧目标仍为 2.0.4） | [C5 构建说明](docs/ESP32_C5.md) |
+| ESP32-C5 固件 | **2.0.18**（S3 / ESP32 旧目标仍为 2.0.4） | [C5 构建说明](docs/ESP32_C5.md) |
 | Android App | **2.0.4**（versionCode 20004） | [Android 使用与构建](android/README.md) |
 | Windows / Linux Desktop | **2.0.5** | [桌面使用说明](desktop/README.md) |
 
 设备设置和连接卡片显示设备报告的芯片、硬件配置、固件版本和 CAN 通道能力。v2mini 硬件配置标记为 **v2.1**，这是构建目标信息，不是实测板卡探测。CAN1=CN6（GPIO3/4）、CAN2=CN5（GPIO9/10）；C5 固件同时创建两路控制器，每路可独立选择经典 CAN 或 CAN FD。`CONFIG_CAN_LOCAL_PORT` 仅保留旧单路入口的默认端口选择，不会关闭 v2 的另一路。
 
-BLE 使用低功耗 GATT，不使用经典蓝牙；当前固件不要求 BLE 配对或配对码，连接后即可使用。Wi-Fi 局域网使用 TLS 1.2 加密传输。C5 的 STA/扫描支持 2.4 / 5 GHz；扫描列表显示频段和信道，不提供锁频或锁信道设置，同一 SSID 由设备自动选择。电脑/手机与设备在同一个可互访的局域网即可，不要求同一频段。ESP-NOW 双机仍固定 2.4 GHz。
+BLE 使用低功耗 GATT，不使用经典蓝牙；当前固件不要求 BLE 配对或配对码，连接后即可使用。Wi-Fi 局域网使用 TLS 1.2 加密传输。C5 的 STA 支持 2.4 / 5 GHz；附近 Wi-Fi 由运行上位机的电脑或手机扫描（设备不再扫描），列表显示频段和信道，选择网络并输入密码后保存到设备；不提供锁频或锁信道设置，同一 SSID 由设备自动选择。电脑/手机与设备在同一个可互访的局域网即可，不要求同一频段。ESP-NOW 双机仍固定 2.4 GHz。
 
 向后兼容的可选 type28 身份事件不改 BLE v1、CUSB/session、type20、控制优先级与发送确认规则；旧固件缺少身份信息时显示未知，仍按原能力位使用。详见 [协议扩展](docs/PROTOCOL.md#device-identity-v2)。历史 v1 的吞吐、手机、S3、Windows 验证记录不代表 C5 已实测，待验证边界见 [v2 客户端验收说明](docs/V2_HOSTS.md)。
 

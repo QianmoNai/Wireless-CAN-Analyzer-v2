@@ -6,7 +6,7 @@ with sync_playwright() as p:
  browser=p.chromium.launch(args=['--no-sandbox'])
  context=browser.new_context(viewport={'width':412,'height':915},device_scale_factor=2)
  context.route('https://**/*',lambda r:r.fulfill(path=str(ASSETS/r.request.url.rsplit('/',1)[-1])))
- context.add_init_script('''window.calls=[];window.CanAndroid={send(h){calls.push(['send',h])},networkState(){},connectionMode(mode){calls.push(['mode',mode]);onNative('networkMode',{mode,paired:true,ip:'192.168.1.10'})},wifiConfigure(op,ssid,password){calls.push([op,ssid,password]);onNative('wifiResult',{busy:true,message:'正在安全配网'})},connectLan(ip){calls.push(['lan',ip])},scan(){}};''')
+ context.add_init_script('''window.calls=[];window.CanAndroid={send(h){calls.push(['send',h])},networkState(){},connectionMode(mode){calls.push(['mode',mode]);onNative('networkMode',{mode,paired:true,ip:'192.168.1.10'})},wifiConfigure(op,ssid,password){calls.push([op,ssid,password]);onNative('wifiResult',{busy:true,message:'正在安全配网'})},connectLan(ip){calls.push(['lan',ip])},hostWifiScan(){calls.push(['hostWifiScan'])},scan(){}};''')
  page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.goto('https://app.local/index.html')
  app_tab=page.locator('.tab[data-tab="app-settings"]')
  app_settings=page.locator('#view-app-settings')
@@ -46,23 +46,51 @@ with sync_playwright() as p:
  assert device_settings.is_visible() and app_settings.is_hidden()
  assert device_settings.locator('#themeModeControl, #accentControl, #rxLimit, #txLimit').count()==0
  assert app_settings.locator('#wifiSsid, #busBitrate, #remoteData').count()==0
- assert page.locator('#wifiScan').is_disabled()
- page.evaluate("onNative('state',{value:'ready',name:'ESP32-CAN'});onNative('networkMode',{mode:'ble',paired:false})")
- assert page.locator('#wifiScan').is_enabled()
+ # The phone / computer scans with its own radio: no device link is needed.
+ assert page.locator('#wifiScan').is_enabled() and page.locator('#wifiSave').is_disabled()
+ page.locator('#wifiScan').click()
+ assert page.evaluate('calls')==[['hostWifiScan']] and page.locator('#wifiScan').is_disabled()
+ page.evaluate('wifiHostScan()');assert page.evaluate('calls.length')==1  # no duplicate scan
+ page.evaluate("onNative('hostWifiScan',{scanning:false,error:'请先打开手机 Wi-Fi，再扫描附近网络'})")
+ assert page.locator('#wifiScan').is_enabled() and '打开手机 Wi-Fi' in page.locator('#wifiResult').inner_text()
+ page.evaluate("calls.length=0;onNative('state',{value:'ready',name:'ESP32-CAN'});onNative('networkMode',{mode:'ble',paired:false})")
+ assert page.locator('#wifiScan').is_enabled() and page.locator('#wifiSave').is_enabled()
  page.locator('#wifiSsid').fill('测试网络');page.locator('#wifiPassword').fill('short');page.locator('#wifiSave').click()
  assert not page.evaluate('calls.length')
  page.locator('#wifiPassword').fill('12345678');page.locator('#wifiSave').click()
  assert page.evaluate('calls.at(-1)')==[5,'测试网络','12345678']
  assert page.locator('#wifiPassword').input_value()=='' and page.locator('#wifiScan').is_disabled()
  assert page.locator('#connectionMode').is_disabled()
- page.evaluate("onNative('wifiResult',{busy:false,message:'Wi-Fi 已连接并保存'});onNative('wifiScan',{rows:[['3c7363726970743e',-40,3],['e4b8ade69687',-60,0]]})")
- assert page.locator('#wifiNetworks option').count()==3
- assert '<script>' in page.locator('#wifiNetworks').inner_text()
+ page.evaluate("onNative('wifiResult',{busy:false,message:'Wi-Fi 已连接并保存'})")
+ # Retired device-scan rows are ignored; only host rows are listed.
+ page.evaluate("onNative('wifiScan',{rows:[['4c6162',-40,3]]})")
+ assert page.locator('#wifiNetworks option').count()==1
+ page.locator('#wifiScan').click();assert page.evaluate('calls.at(-1)')==['hostWifiScan']
+ page.evaluate('''onNative('hostWifiScan',{scanning:false,rows:[
+  {ssid:'<script>',rssi:-40,secure:true,channel:36},{ssid:'中文',rssi:-60,secure:false,channel:6},
+  {ssid:'Office',signal:72,secure:true,channel:11},{ssid:'',rssi:-30,secure:true,channel:1},
+  {ssid:'x'.repeat(33),rssi:-30,secure:true,channel:1},{ssid:7,rssi:-30},null]})''')
+ options=page.locator('#wifiNetworks option').all_inner_texts()
+ assert len(options)==4,options
+ assert options[1]=='<script> · -40 dBm · 5 GHz · CH 36' and options[2]=='中文 · -60 dBm · 2.4 GHz · CH 6 · 开放'
+ assert options[3]=='Office · 信号 72% · 2.4 GHz · CH 11'
  assert page.locator('#wifiNetworks script').count()==0
+ assert '本机找到 3 个 Wi-Fi' in page.locator('#wifiResult').inner_text() and page.locator('#wifiScan').is_enabled()
+ page.locator('#wifiPassword').fill('leftover1')
  page.select_option('#wifiNetworks','中文');assert page.locator('#wifiSsid').input_value()=='中文'
+ assert page.locator('#wifiPassword').input_value()=='' and '开放网络' in page.locator('#wifiResult').inner_text()
+ page.select_option('#wifiNetworks','Office');assert page.locator('#wifiSsid').input_value()=='Office'
+ assert page.evaluate("document.activeElement.id")=='wifiPassword'
+ # A rescan keeps the user's current choice when it is still listed.
+ page.evaluate("onNative('hostWifiScan',{scanning:false,rows:[{ssid:'Office',rssi:-50,secure:true,channel:11}]})")
+ assert page.locator('#wifiNetworks').input_value()=='Office'
+ page.evaluate("onNative('hostWifiScan',{scanning:false,rows:[]})")
+ assert '未扫描到' in page.locator('#wifiResult').inner_text()
+ page.evaluate("onNative('hostWifiScan',{scanning:false,rows:[{ssid:'<script>',rssi:-40,secure:true,channel:36},{ssid:'中文',rssi:-60,secure:false,channel:6}]})")
+ page.select_option('#wifiNetworks','中文')
  page.screenshot(path=str(ROOT/'android/dist/preview-network-settings.png'),full_page=True)
  page.select_option('#connectionMode','wifi');assert page.evaluate('calls.at(-1)')==['mode','wifi']
- assert page.locator('#transportBadge').inner_text()=='Wi-Fi' and page.locator('#wifiScan').is_disabled()
+ assert page.locator('#transportBadge').inner_text()=='Wi-Fi' and page.locator('#wifiSave').is_disabled() and page.locator('#wifiScan').is_enabled()
  page.evaluate("document.getElementById('deviceModal').hidden=false;onNative('device',{address:'wifi:192.168.1.10',name:'ESP32-CAN',rssi:0,transport:'wifi'})")
  assert page.locator('#lanManual').is_visible()
  assert page.locator('#deviceList').inner_text().endswith('Wi-Fi')
@@ -71,4 +99,4 @@ with sync_playwright() as p:
  page.evaluate("onNative('state',{value:'idle',message:'断开'})")
  assert not errors,errors
  browser.close()
-print('Wi-Fi UI: mode choices, native calls, UTF-8 SSID, password validation/clearing, busy states, safe scan labels and manual IP PASS')
+print('Wi-Fi UI: mode choices, native calls, UTF-8 SSID, password validation/clearing, busy states, host Wi-Fi scan list (safe labels, open/secured, dBm or %), and manual IP PASS')

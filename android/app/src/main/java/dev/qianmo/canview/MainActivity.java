@@ -15,6 +15,7 @@ import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.Color;
 import android.location.LocationManager;
+import android.net.wifi.WifiManager;
 import android.os.*;
 import android.provider.Settings;
 import android.webkit.*;
@@ -145,7 +146,13 @@ public class MainActivity extends Activity {
     private final LinkedHashMap<Integer,String> reconnectResults=new LinkedHashMap<>();
     private String reconnectMessage="";
     private int reconnectSucceeded,reconnectFailed;
-    private static final int RECONNECT_PERMISSION=12,RECONNECT_ENABLE=13;
+    private static final int RECONNECT_PERMISSION=12,RECONNECT_ENABLE=13,HOST_WIFI_PERMISSION=14;
+    // The phone scans Wi-Fi with its own radio for device provisioning; the
+    // device itself no longer scans. One scan serves every panel that asked.
+    private final Set<DevicePanel> hostWifiPanels=new LinkedHashSet<>();
+    private BroadcastReceiver hostWifiReceiver;
+    private boolean hostWifiPermissionWaiting;
+    private int hostWifiGeneration;
     private static final int EXPORT_CONFIG=20,IMPORT_CONFIG=21,MAX_CONFIG_BYTES=1048576;
     @Override public void dump(String prefix,FileDescriptor fd,PrintWriter writer,String[] args){
         if(args!=null&&Arrays.asList(args).contains("can-ble-stats")){
@@ -504,6 +511,13 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
         super.onRequestPermissionsResult(request,permissions,results);
         if(request==RECONNECT_PERMISSION){if(!reconnectGate.waiting(ReconnectHistory.Gate.PERMISSION)){publishReconnectStatus();return;}boolean accepted=connectionPermission();if(reconnectGate.result(ReconnectHistory.Gate.PERMISSION,accepted)){if(foreground)resumeReconnect();}else cancelReconnect(accepted?"连接请求已取消，请点击连接重试":"未获得蓝牙连接权限，请在系统设置允许后重试");return;}
+        if(request==HOST_WIFI_PERMISSION){
+            hostWifiPermissionWaiting=false;
+            if(hostWifiPanels.isEmpty())return;
+            if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)startHostWifiScan();
+            else finishHostWifi(null,"需要“精确位置”权限才能用手机扫描 Wi-Fi；可在系统设置允许，或在下方手动输入 Wi-Fi 名称");
+            return;
+        }
         if(request!=10)return;
         manualPermissionWaiting=false;
         DevicePanel p=permissionPanel;permissionPanel=null;
@@ -527,14 +541,69 @@ public class MainActivity extends Activity {
         foreground=false;connectionEpoch++;reconnectGate.background();
         if(!reconnectGate.pending())cancelReconnect("App 已进入后台，请点击连接重试");
         if(!manualPermissionWaiting&&!manualEnableWaiting){permissionPanel=null;manualResumePanel=null;}
+        if(!hostWifiPermissionWaiting)finishHostWifi(null,"App 已进入后台，Wi-Fi 扫描已取消");
         super.onStop();
         for(DevicePanel p:panels){if(p.networkBusy()){int session=p.generation;ui.postDelayed(()->{if(!foreground&&session==p.generation){p.disconnectDevice();p.state("idle","配网界面已关闭，请重新连接");}},65000);}else{p.disconnectDevice();p.state("idle","App 已进入后台，请重新连接");}}
     }
     @Override protected void onDestroy(){
         exitChartFullscreen(false);
         foreground=false;cancelReconnect("连接已取消");permissionPanel=manualResumePanel=null;
+        hostWifiPermissionWaiting=false;finishHostWifi(null,"Wi-Fi 扫描已取消");
         if(Build.VERSION.SDK_INT>=33&&modernBackCallback!=null){ModernBack.unregister(this,modernBackCallback);modernBackCallback=null;}
         for(DevicePanel p:panels)p.shutdown();panels.clear();configGeneration++;ui.removeCallbacksAndMessages(null);homeReady=false;home.removeJavascriptInterface("HomeAndroid");home.destroy();super.onDestroy();
+    }
+    private void requestHostWifiScan(DevicePanel panel){
+        if(!panels.contains(panel)||panel.closed)return;
+        hostWifiPanels.add(panel);panel.emit("hostWifiScan",panel.obj("scanning",true));
+        if(hostWifiReceiver!=null||hostWifiPermissionWaiting)return; // the running scan answers this panel too
+        // getScanResults()/startScan() still need precise location on Android 13+;
+        // Android 12+ ignores a FINE request that does not also ask for COARSE.
+        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){
+            hostWifiPermissionWaiting=true;
+            try{requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION},HOST_WIFI_PERMISSION);}
+            catch(Exception e){hostWifiPermissionWaiting=false;finishHostWifi(null,"无法申请位置权限；请在系统设置允许，或手动输入 Wi-Fi 名称");}
+            return;
+        }
+        startHostWifiScan();
+    }
+    private void startHostWifiScan(){
+        WifiManager wifi=(WifiManager)getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        if(wifi==null){finishHostWifi(null,"这台手机不支持 Wi-Fi；请手动输入 Wi-Fi 名称");return;}
+        if(!wifi.isWifiEnabled()&&!wifi.isScanAlwaysAvailable()){finishHostWifi(null,"请先打开手机 Wi-Fi，再扫描附近网络");return;}
+        LocationManager lm=(LocationManager)getSystemService(LOCATION_SERVICE);
+        boolean located=lm==null||(Build.VERSION.SDK_INT>=28?lm.isLocationEnabled():lm.isProviderEnabled(LocationManager.GPS_PROVIDER)||lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+        if(!located){
+            finishHostWifi(null,"Android 扫描 Wi-Fi 需要开启系统定位；开启后请重新扫描");
+            try{startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));}catch(Exception ignored){}
+            return;
+        }
+        int token=++hostWifiGeneration;
+        hostWifiReceiver=new BroadcastReceiver(){@Override public void onReceive(Context context,Intent intent){if(token==hostWifiGeneration)deliverHostWifi(wifi);}};
+        // SCAN_RESULTS_AVAILABLE_ACTION is a protected system broadcast.
+        registerReceiver(hostWifiReceiver,new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION));
+        boolean started;
+        try{started=wifi.startScan();}catch(SecurityException e){started=false;}
+        // Android throttles foreground scans to 4 per 2 minutes; when refused,
+        // the most recent system scan results are still listed.
+        if(!started){deliverHostWifi(wifi);return;}
+        ui.postDelayed(()->{if(token==hostWifiGeneration&&hostWifiReceiver!=null)deliverHostWifi(wifi);},10000);
+    }
+    private void deliverHostWifi(WifiManager wifi){
+        List<android.net.wifi.ScanResult> results;
+        try{results=wifi.getScanResults();}
+        catch(SecurityException e){finishHostWifi(null,"需要“精确位置”权限才能用手机扫描 Wi-Fi；请在系统设置允许");return;}
+        List<HostWifi.Row> rows=new ArrayList<>();
+        if(results!=null)for(android.net.wifi.ScanResult r:results)rows.add(new HostWifi.Row(r.SSID,r.level,HostWifi.secure(r.capabilities),HostWifi.channelFromMhz(r.frequency)));
+        JSONArray out=new JSONArray();
+        try{for(HostWifi.Row row:HostWifi.merge(rows)){JSONObject item=new JSONObject();item.put("ssid",row.ssid);item.put("rssi",row.rssi);item.put("secure",row.secure);item.put("channel",row.channel);out.put(item);}}
+        catch(JSONException e){finishHostWifi(null,"Wi-Fi 列表格式错误，请重试");return;}
+        finishHostWifi(out,null);
+    }
+    private void finishHostWifi(JSONArray rows,String error){
+        hostWifiGeneration++;
+        if(hostWifiReceiver!=null){try{unregisterReceiver(hostWifiReceiver);}catch(Exception ignored){}hostWifiReceiver=null;}
+        List<DevicePanel> waiting=new ArrayList<>(hostWifiPanels);hostWifiPanels.clear();
+        for(DevicePanel p:waiting)if(panels.contains(p)&&!p.closed)p.emit("hostWifiScan",error==null?p.obj("scanning",false,"rows",rows):p.obj("scanning",false,"error",error));
     }
     private static final String DEVELOPER_WARNING=
         "开发者模式允许通过无线 CAN 分析仪向电机发送使能、位置 / 速度 / 力矩 / 电流给定等控制指令，电机可能突然转动。\n\n"+
@@ -763,7 +832,6 @@ public class MainActivity extends Activity {
                     }
                     data.remove("token");data.remove("fp");emit("wifiStatus",data);networkState();
                 }
-                public void networks(JSONArray rows){if(session==generation)emit("wifiScan",obj("rows",rows));}
                 public void finished(String message){if(session==generation){emit("wifiResult",obj("message",message,"busy",false));}}
             },op,ssid,password);
             provisioner=next;emit("wifiResult",obj("message","正在配置 Wi-Fi…","busy",true));
@@ -1329,6 +1397,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void connectionMode(String mode){main.post(()->chooseConnectionMode(mode));}
         @JavascriptInterface public void networkState(){main.post(()->DevicePanel.this.networkState());}
         @JavascriptInterface public void wifiConfigure(int operation,String ssid,String password){main.post(()->configureWifi(operation,ssid,password));}
+        @JavascriptInterface public void hostWifiScan(){main.post(()->requestHostWifiScan(DevicePanel.this));}
         @JavascriptInterface public void connectLan(String ip){main.post(()->DevicePanel.this.connectLan(ip));}
 
         @JavascriptInterface public void showDetail(String key){int session=generation;main.post(()->{if(closed||session!=generation)return;boolean found=false;for(int i=0;i<snapshot.length();i++)if(key.equals(snapshot.optJSONObject(i).optString("key")))found=true;if(!found)return;detailKey=key;select(DevicePanel.this);});}

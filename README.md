@@ -27,7 +27,7 @@
   <a href="README.zh-CN.md"><strong>中文</strong></a>
 </p>
 
-**Wireless-CAN-Analyzer-v2 (CAN Scope v2)** targets the **ESP32-C5** on the **v2mini** board. The tree currently builds C5 firmware **2.0.17**, desktop **2.0.5**, and Android **2.0.4**. Pins follow the latest v2mini EDA review. On-board C5 communication has not been accepted as verified in this repository. Inherited v1 release notes, photos, and ESP32-S3 bench records do not mean the C5 build is released or proven on hardware. See [ESP32-C5 notes](docs/ESP32_C5.md) and [v2 host boundaries](docs/V2_HOSTS.md).
+**Wireless-CAN-Analyzer-v2 (CAN Scope v2)** targets the **ESP32-C5** on the **v2mini** board. The tree currently builds C5 firmware **2.0.18**, desktop **2.0.5**, and Android **2.0.4**. Pins follow the latest v2mini EDA review. On-board C5 communication has not been accepted as verified in this repository. Inherited v1 release notes, photos, and ESP32-S3 bench records do not mean the C5 build is released or proven on hardware. See [ESP32-C5 notes](docs/ESP32_C5.md) and [v2 host boundaries](docs/V2_HOSTS.md).
 
 [中文总览](README.zh-CN.md) · topic guides in [docs/](docs/README.md) are written in Chinese and indexed in both languages.
 
@@ -62,7 +62,7 @@ v2mini has no LCD and no backlight. It has K1/K2 keys, four indicator LEDs, a WS
 
 | Piece | Where | Current source version | Role |
 | --- | --- | --- | --- |
-| Firmware | [`firmware/`](firmware/) | **2.0.17** on ESP32-C5. ESP32-S3 and classic ESP32 builds stay at **2.0.4** | Analyzer. Default IDF target is `esp32c5` |
+| Firmware | [`firmware/`](firmware/) | **2.0.18** on ESP32-C5. ESP32-S3 and classic ESP32 builds stay at **2.0.4** | Analyzer. Default IDF target is `esp32c5` |
 | Android | [`android/`](android/README.md) | **2.0.4** (`versionCode` 20004, id `dev.qianmo.canview.v2`) | Phone client. Android 8.0+ (`minSdk` 26). Can be installed beside the v1 app |
 | Desktop | [`desktop/`](desktop/README.md) | **2.0.5** | Windows 10/11 x64 and Linux client. Python 3.12 and Qt. Same WebView pages as Android |
 | Bench fixture | [`fixtures/stm32-h723/`](fixtures/stm32-h723/README.md) | — | STM32H723 CAN motor / IMU **simulator** for hardware tests. Not a product client |
@@ -141,7 +141,7 @@ These are the modes the firmware and clients actually implement.
 | **Native USB** | — | Yes | USB Serial/JTAG on GPIO13 / 14. Desktop only. The same USB session carries CAN or UART data after HELLO |
 | **ESP-NOW bridge** | No host | No host | Two v2mini boards, roles A and B, 2.4 GHz. Forwards CAN or UART between them |
 
-C5 STA scan and join support 2.4 GHz and 5 GHz. The scan list shows band and channel. The device chooses among matching SSIDs; the client has no band lock or channel lock. The phone or PC only needs a LAN path to the device, so the two sides can sit on different Wi-Fi bands. ESP-NOW stays on 2.4 GHz.
+C5 STA joins 2.4 GHz and 5 GHz networks. The phone or PC running the host app scans nearby Wi-Fi with its own radio (the device no longer scans); the list shows band and channel, and you pick a network and enter its password. The device chooses among matching SSIDs; the client has no band lock or channel lock. The phone or PC only needs a LAN path to the device, so the two sides can sit on different Wi-Fi bands. ESP-NOW stays on 2.4 GHz.
 
 LAN TLS 1.2 encrypts the session. Current C5 firmware does not require BLE pairing for provisioning, and the clients do not pin the device certificate or present a token. Use it only on a network and a bench you trust. See [Wi-Fi](docs/WIFI.md).
 

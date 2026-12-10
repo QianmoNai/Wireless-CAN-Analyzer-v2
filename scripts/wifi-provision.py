@@ -5,7 +5,7 @@
 先关闭桌面端/手机 App，在设备屏幕手动选择蓝牙模式。
 仅支持目标设备 90da7273722c；不操作串口或电脑网络连接。
 Linux 内置临时配对代理；仅在出现“ESP32 六位配对码”提示时，在本终端输入六位码。
---diagnose 仅复用已有绑定读取状态并扫描，不配对、不读取密码、不尝试接入或改模式。
+--diagnose 仅复用已有绑定读取状态，并用电脑扫描目标 Wi-Fi；不配对、不读取密码、不尝试接入或改模式。
 """
 import argparse
 import asyncio
@@ -250,17 +250,16 @@ async def find_ip(discover, subnet=SUBNET):
 
 
 def matching_scan_rows(rows, ssid):
-    """No neighboring SSIDs; absent firmware channel stays unknown."""
-    name = ssid.encode('utf8').hex()
+    """Only the target SSID from this computer's own scan; no neighbours."""
     matches = []
     for row in rows:
-        if not isinstance(row, list) or len(row) < 3 or row[0] != name:
+        if not isinstance(row, dict) or row.get('ssid') != ssid:
             continue
-        if not (type(row[1]) is int and -127 <= row[1] <= 0
-                and type(row[2]) is int and 0 <= row[2] <= 255):
-            continue
-        channel = row[3] if len(row) > 3 and type(row[3]) is int and 1 <= row[3] <= 14 else None
-        matches.append(dict(channel=channel, rssi=row[1], authmode=row[2]))
+        rssi, signal, channel = row.get('rssi'), row.get('signal'), row.get('channel')
+        matches.append(dict(channel=channel if type(channel) is int else None,
+                            rssi=rssi if type(rssi) is int else None,
+                            signal=signal if type(signal) is int else None,
+                            secure=row.get('secure') is not False))
     return matches
 
 
@@ -277,7 +276,7 @@ async def diagnose(options=None):
 
     def status(value):
         if value.get('id') != TARGET:
-            raise StopProvision('设备 ID 不符，诊断已停止；不发送 Wi-Fi 扫描。')
+            raise StopProvision('设备 ID 不符，诊断已停止。')
         latest.clear()
         latest.update(network_status_fields(value))
 
@@ -290,27 +289,32 @@ async def diagnose(options=None):
             raise StopProvision('诊断需要设备保持蓝牙模式（network=0）；不会自动改模式。')
         step('诊断/确认已有绑定')
         await ble.use_existing_bond()  # No agent, Pair, trust update or bond removal.
-        step('诊断/读取扫描前状态')
-        await asyncio.wait_for(ble.provision(1, '', '', status, lambda _: None, pair=False), 45)
-        print('扫描前状态：' + json.dumps(latest, ensure_ascii=False))
+        step('诊断/读取设备状态')
+        await asyncio.wait_for(ble.provision(1, '', '', status, pair=False), 45)
+        print('设备状态：' + json.dumps(latest, ensure_ascii=False))
         print('接入诊断：' + network_diagnostics_text(latest))
         ssid = options.ssid if options and options.ssid is not None else input('待诊断的 2.4 GHz SSID（只作匹配，不列出其他网络）：')
         if not 1 <= len(ssid.encode('utf8')) <= 32 or '\0' in ssid:
             raise StopProvision('待诊断名称须为 1–32 UTF-8 字节且不能包含空字符。')
-        matches = []
-        step('诊断/设备 Wi-Fi 扫描')
-        await asyncio.wait_for(ble.provision(2, '', '', status,
-                               lambda rows: matches.extend(matching_scan_rows(rows, ssid)), pair=False), 45)
+        from can_scope import host_wifi
+        step('诊断/电脑 Wi-Fi 扫描')
+        # The device no longer scans; this is the computer's view of the air,
+        # not the device's. It never sends anything to the device.
+        try:
+            rows = await asyncio.to_thread(host_wifi.scan)
+        except host_wifi.HostWifiError as exc:
+            print('电脑扫描未完成：' + str(exc))
+            rows = None
+        if rows is not None:
+            matches = matching_scan_rows(rows, ssid)
+            print('目标 SSID 是否出现在电脑扫描中：' + ('是' if matches else '否（电脑与设备的位置和天线不同，不能据此断言设备看不到该 AP）'))
+            for row in matches:
+                strength = (f"RSSI={row['rssi']} dBm" if row['rssi'] is not None
+                            else f"信号={row['signal']}%" if row['signal'] is not None else '强度未知')
+                channel_text = str(row['channel']) if row['channel'] is not None else '未知'
+                print(f"信道={channel_text} {strength} {'加密' if row['secure'] else '开放'}")
         ssid = ''
-        print('目标 SSID 是否出现：' + ('是' if matches else '否（本次最多返回 12 条记录，不能据此断言 AP 不存在）'))
-        for row in matches:
-            channel_text = str(row['channel']) if row['channel'] is not None else '未提供（现有固件不返回信道）'
-            print(f"信道={channel_text} RSSI={row['rssi']} dBm authmode={row['authmode']}")
-        step('诊断/读取扫描后状态')
-        await asyncio.wait_for(ble.provision(1, '', '', status, lambda _: None, pair=False), 45)
-        print('扫描后状态：' + json.dumps(latest, ensure_ascii=False))
-        print('接入诊断：' + network_diagnostics_text(latest))
-        print('注意：扫描后 error=0 不代表接入成功；新固件保留上次 APPLY 诊断直到下一次 APPLY 或重启。本次未尝试接入。')
+        print('注意：这是电脑侧扫描结果，不代表设备视角；本次未尝试接入，也未向设备发送扫描请求。')
     finally:
         channel.ready = False
         await ble.close()
@@ -332,7 +336,7 @@ async def handoff_diagnostics(device):
     try:
         await ble.connect(device)
         await ble.use_existing_bond()
-        await asyncio.wait_for(ble.provision(1, '', '', status, lambda _: None, pair=False), 40)
+        await asyncio.wait_for(ble.provision(1, '', '', status, pair=False), 40)
         print('失败后安全状态：' + json.dumps(latest, ensure_ascii=False))
         print('接入诊断：' + network_diagnostics_text(latest))
     except Exception as exc:
@@ -394,14 +398,14 @@ async def provision(options=None):
                 await ble.use_existing_bond()
             except ConnectionError:
                 raise StopProvision('目标没有可复用的已有绑定，已停止；不会重新配对。') from None
-            await asyncio.wait_for(ble.provision(1, '', '', status, lambda _: None, pair=False), 45)
+            await asyncio.wait_for(ble.provision(1, '', '', status, pair=False), 45)
         else:
             print('[2/7] 注册本进程临时配对代理；仅对此地址调用一次配对/认证。')
             print('请等待本终端出现“ESP32 六位配对码”提示，再输入目标屏幕上的六位码；不会在系统弹窗中输入。')
             step('[2/7] 注册终端配对代理')
             async with pairing_agent(ble.client, address):
                 step('[2/7] BLE 配对/认证和身份核对')
-                await asyncio.wait_for(ble.provision(1, '', '', status, lambda _: None), 105)
+                await asyncio.wait_for(ble.provision(1, '', '', status), 105)
             print('本进程配对代理已注销。')
         print('已通过加密 BLE 核对目标 ID；TLS 信任信息仅保留在内存中。')
         ssid = password = ''
@@ -409,7 +413,7 @@ async def provision(options=None):
             step('[3/7] 终端凭据输入')
             ssid, password = read_credentials(options.ssid, options.password_file) if options else read_credentials()
             print('[3/7] 发送一次 APPLY，确认写响应后释放 BLE；复用当前认证，不再次配对。')
-            pending = ble.provision(5, ssid, password, status, lambda _: None, pair=False, handoff=True)
+            pending = ble.provision(5, ssid, password, status, pair=False, handoff=True)
             ssid = password = ''
             step('[3/7] 配网发送/接入')
             await asyncio.wait_for(pending, 105)
@@ -499,7 +503,7 @@ def main():
                                      epilog='恢复 USB直连+UART+115200（先关闭所有占用串口的程序，在仓库根目录依次运行）：\n' + recovery_commands())
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--dry-run', action='store_true', help='离线无凭据自检；不扫描、不配对、不写缓存、不操作硬件')
-    mode.add_argument('--diagnose', action='store_true', help='仅用现有绑定读取安全状态并扫描目标 Wi-Fi；不配对、不读密码、不改模式/缓存')
+    mode.add_argument('--diagnose', action='store_true', help='仅用现有绑定读取安全状态，并用电脑扫描目标 Wi-Fi；不配对、不读密码、不改模式/缓存')
     parser.add_argument('--ssid', help='指定网络名称；不提供时仍在终端输入，不输出名称')
     parser.add_argument('--password-file', type=Path, help='从当前用户所有的 0600 普通文件读取密码；拒绝符号链接，不回显')
     parser.add_argument('--subnet', type=discovery_subnet, default=SUBNET, help='UDP 发现网段，默认 192.168.1.0/24；热点用 10.77.0.0/24')
@@ -509,7 +513,7 @@ def main():
     protect_process()
     step('启动/参数检查')
     try:
-        print('诊断模式：只复用现有绑定读取状态并扫描，不配对、不读密码、不尝试接入或改模式。' if args.diagnose else
+        print('诊断模式：只复用现有绑定读取状态，并用电脑扫描目标 Wi-Fi；不配对、不读密码、不尝试接入或改模式。' if args.diagnose else
               '本脚本会复用所选设备已有绑定并修改设备的 Wi-Fi 设置；不会重新配对。' if args.reuse_bond else NOTICE)
         if args.dry_run:
             dry_run()

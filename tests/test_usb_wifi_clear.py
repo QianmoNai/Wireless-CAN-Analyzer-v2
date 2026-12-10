@@ -30,15 +30,14 @@ fixture = r'''
 #define portMAX_DELAY 0
 #define pdTRUE 1
 #define pdMS_TO_TICKS(n) (n)
-#define SCAN_MAX 12
 typedef struct { uint8_t op; bool physical_usb; network_credentials_t credentials; } request_t;
 static atomic_bool started=true,identity_ready=true,local_clear_pending;
 static atomic_bool apply_pending,apply_acknowledged,radio_on,online,linked;
 static atomic_uint station_ip,network_epoch;
 static network_credentials_t saved;
 static network_assembly_t assembly;
-static bool busy,scan_reply,credentials_ok=true,nvs_ok=true,queued;
-static unsigned mode=4,scan_page,keep_until=99;
+static bool busy,credentials_ok=true,nvs_ok=true,queued;
+static unsigned mode=4,keep_until=99;
 static uint8_t state=2,error_code;
 static uint32_t usb_clear_completed;
 static int lock=1,requests=2,held;
@@ -72,7 +71,7 @@ fixture += block('if(wanted==4)') + '\n}}\n'
 # manager was waiting in a non-USB mode when USB submitted its CLEAR request.
 fixture += '\nstatic void raced_step(void){request_t r;assert(xQueueReceive(requests,&r,0)==pdTRUE);for(unsigned once=0;once<1;once++){\n'
 fixture += block('if(network_dual_mode()||(network_usb_mode()&&r.op!=NET_CLEAR))')
-fixture += '\n' + block('if(r.op!=NET_SCAN&&!network_usb_mode())')
+fixture += '\n' + block('if(!network_usb_mode()){atomic_fetch_add(&network_epoch')
 fixture += '\nassert(r.op==NET_CLEAR);clear_station_credentials(&credentials_ok,&keep_until);finish_config_request(&r,false);}}\n'
 fixture += r'''
 static unsigned session_id=77,data_mode=1,baud=230400;
@@ -86,9 +85,23 @@ int main(void){
  uint8_t clear[20]={NET_CLEAR},status[20]={NET_STATUS},reply[20];
  // Status and unsupported radio operations never manufacture a busy clear.
  prepare(true);assert(!network_config_write_impl(status,true)&&!queued&&!busy);
- for(unsigned op=NET_SCAN;op<=NET_APPLY;op++){
+ for(unsigned op=NET_RETIRED_SCAN;op<=NET_APPLY;op++){
   uint8_t p[20]={(uint8_t)op};assert(network_config_write_impl(p,true)==3&&!queued&&!busy);
  }
+ // Device scanning is retired (the host scans): BLE SCAN / SCAN_PAGE are
+ // rejected as invalid (permanent 19, never the retryable busy 17), idle or
+ // busy, without queueing radio work or changing status.
+ mode=0;
+ for(unsigned combo=0;combo<4;combo++){
+  bool was_busy=combo&1,was_clearing=combo&2;
+  for(unsigned i=0;i<2;i++){
+   busy=was_busy;local_clear_pending=was_clearing;state=2;error_code=0;
+   uint8_t p[20]={(uint8_t)(i?NET_RETIRED_SCAN_PAGE:NET_RETIRED_SCAN),0,3};
+   assert(network_config_write_impl(p,false)==19&&!queued&&!held);
+   assert(busy==was_busy&&local_clear_pending==was_clearing&&state==2&&!error_code);
+  }
+ }
+ busy=false;local_clear_pending=false;mode=4;
  assert(network_config_write_impl(clear,false)==3); // Wrong transport cannot claim USB.
  network_usb_status(reply,122);assert(reply[5]==1&&!reply[6]&&!reply[7]);
  assert(!memcmp(reply+12,&usb_clear_completed,4));
@@ -123,7 +136,7 @@ int main(void){
  prepare(true);radio_on=true;assert(network_config_write_impl(clear,true)==0);
  unsigned stops=radio_stops;usb_step();assert(!radio_on&&radio_stops==stops+1&&!busy);assert_session();
  assert(delays&&radio_disconnects);
- puts("USB Wi-Fi clear: NVS completion receipts, failed-save preservation, mode-change race, counter wrap and retained data session PASS");
+ puts("USB Wi-Fi clear: retired device scan rejected, NVS completion receipts, failed-save preservation, mode-change race, counter wrap and retained data session PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='usb-wifi-clear-') as directory:

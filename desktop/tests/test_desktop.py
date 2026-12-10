@@ -87,6 +87,10 @@ class ProtocolTests(unittest.TestCase):
         for name, password in [('', ''), ('x'*33,''),('abc','short'),('abc','密码')]:
             with self.assertRaises((ValueError,UnicodeError)):
                 wifi_commands(5,name,password)
+        # Device SCAN (2) and scan pages (7) are retired: the host scans.
+        for operation in (2, 7):
+            with self.assertRaises(ValueError):
+                wifi_commands(operation)
 
 
 class FakeTransport:
@@ -501,7 +505,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
             await c.handle('scan', [])
         self.assertEqual(c.devices[device['address']], device)
 
-    async def test_ble_wifi_read_and_scan_preserve_can_queries(self):
+    async def test_ble_wifi_read_preserves_can_queries_and_device_scan_is_retired(self):
         c = self.channel
         c.mode = 'ble'
         c.ready = True
@@ -510,21 +514,22 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         class WifiRead(BleTransport):
             def __init__(self):
                 pass
-            async def provision(self, operation, ssid, password, status, networks):
-                self.operation = operation
+            async def provision(self, operation, ssid, password, status):
+                self.operations.append(operation)
                 status(dict(state=0, error=0, busy=False, ip=''))
-                if operation == 2:
-                    networks([])
             async def close(self):
                 pass
         c.transport = WifiRead()
-        for operation in (1, 2):
-            with self.subTest(operation=operation):
-                await c.handle('wifiConfigure', [operation, '', ''])
-                self.assertIn(self.key, c.polls)
-                self.assertIn(self.key, c.query_metrics)
+        c.transport.operations = []
+        await c.handle('wifiConfigure', [1, '', ''])
+        self.assertIn(self.key, c.polls)
+        self.assertIn(self.key, c.query_metrics)
+        with self.assertRaisesRegex(ValueError, '电脑扫描'):
+            await c.handle('wifiConfigure', [2, '', ''])
+        self.assertEqual(c.transport.operations, [1])
+        self.assertFalse(c.busy)
         results = [value for kind, value in self.events if kind == 'wifiResult']
-        self.assertEqual([value['busy'] for value in results], [True, False, True, False])
+        self.assertEqual([value['busy'] for value in results], [True, False])
 
     async def test_ble_wifi_failure_and_cancel_release_busy_ui(self):
         c = self.channel
@@ -569,7 +574,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         class WifiMutate(BleTransport):
             def __init__(self):
                 pass
-            async def provision(self, operation, ssid, password, status, networks, **kwargs):
+            async def provision(self, operation, ssid, password, status, **kwargs):
                 self.handoff = kwargs.get('handoff', False)
                 status(dict(state=0, error=0, busy=False, ip=''))
             async def close(self):
@@ -1023,8 +1028,6 @@ class BleTests(unittest.IsolatedAsyncioTestCase):
                 assert response
                 self.writes.append((uuid,bytes(p)))
             async def read_gatt_char(self, uuid):
-                if self.writes[-1][1][0] == 7:
-                    return json.dumps(dict(scan=[dict(ssid='Lab', rssi=-40)], total=1)).encode()
                 return json.dumps(dict(id='0123456789ab',fp='11'*32,token='22'*32,state=2,error=0,busy=False)).encode()
         with patch.dict(sys.modules,bleak=types.SimpleNamespace(BleakClient=FakeClient)):
             got=[]
@@ -1037,14 +1040,14 @@ class BleTests(unittest.IsolatedAsyncioTestCase):
             await transport.write(packet(0x12,x=500000))
             self.assertEqual(client.writes[0][0],WRITE)
             statuses=[]
-            await transport.provision(5,'Test WiFi','12345678',statuses.append,lambda _:None)
+            await transport.provision(5,'Test WiFi','12345678',statuses.append)
             self.assertFalse(client.paired)
             self.assertEqual(client.writes[1][1][0],3)
             self.assertEqual(client.writes[-1][1][0],5)
             self.assertEqual(len(statuses),1)
-            networks=[]
-            await transport.provision(2,'','',statuses.append,networks.extend)
-            self.assertEqual(networks,[dict(ssid='Lab',rssi=-40)])
+            with self.assertRaises(ValueError):
+                await transport.provision(2,'','',statuses.append)
+            self.assertNotIn(2,[w[1][0] for w in client.writes])
             self.assertFalse(client.paired)
             await transport.close()
             self.assertFalse(client.is_connected)
@@ -1053,87 +1056,67 @@ class BleTests(unittest.IsolatedAsyncioTestCase):
         import types
         from can_scope import transports
         status=json.dumps(dict(id='0123456789ab',fp='11'*32,token='22'*32,state=2,error=0,busy=False)).encode()
-        page=json.dumps(dict(scan=[['4c6162',-40,3,6]],total=1,offset=0)).encode()
         class FakeClient:
             is_connected=True
-            def __init__(self): self.writes=[];self.torn={1:1,7:1}
+            def __init__(self): self.writes=[];self.torn=1
             async def write_gatt_char(self, uuid, p, response): self.writes.append(bytes(p))
             async def read_gatt_char(self, uuid):
-                op=self.writes[-1][0];value=page if op==7 else status
-                if self.torn.get(op):
-                    self.torn[op]-=1
-                    return bytearray(value[:len(value)-30])
-                return bytearray(value)
+                if self.torn:
+                    self.torn-=1
+                    return bytearray(status[:len(status)-30])
+                return bytearray(status)
         transport=BleTransport(lambda _:None,lambda _:None)
         transport.client=FakeClient()
-        statuses=[];networks=[]
+        statuses=[]
         with patch.object(transports,'NETWORK_READ_RETRY_DELAY',0):
-            await transport.provision(2,'','',statuses.append,networks.extend)
+            await transport.provision(1,'','',statuses.append)
         self.assertEqual(statuses[-1]['state'],2)
-        self.assertEqual(networks,[['4c6162',-40,3,6]])
+        self.assertEqual(transport.client.torn,0)
         class Broken(FakeClient):
             async def read_gatt_char(self, uuid): return bytearray(status[:-30])
         transport.client=Broken()
         with patch.object(transports,'NETWORK_READ_RETRY_DELAY',0):
             with self.assertRaisesRegex(ValueError,'不完整'):
-                await transport.provision(1,'','',statuses.append,networks.extend)
+                await transport.provision(1,'','',statuses.append)
 
     async def test_network_att_insufficient_resources_retries_only_safe_requests(self):
         from can_scope import transports
         status=lambda busy: json.dumps(dict(id='0123456789ab',fp='11'*32,token='22'*32,state=2,error=0,busy=busy)).encode()
-        page=json.dumps(dict(scan=[['4c6162',-40,3,6]],total=1,offset=0)).encode()
         busy_error=lambda: Exception('Operation failed with ATT error: 0x11 (Insufficient Resources)')
         class FakeClient:
             is_connected=True
-            def __init__(self, fail_writes=(), fail_reads=0, scan_accepted=True):
+            def __init__(self, fail_writes=(), fail_reads=0):
                 self.writes=[];self.fail_writes=list(fail_writes);self.fail_reads=fail_reads
-                self.scan_accepted=scan_accepted;self.scanning=False;self.polls=0
             async def write_gatt_char(self, uuid, p, response):
                 self.writes.append(bytes(p))
                 if self.fail_writes and self.fail_writes[0]==p[0]:
                     self.fail_writes.pop(0)
-                    if p[0]==2 and self.scan_accepted: self.scanning=True
                     raise busy_error()
-                if p[0]==2: self.scanning=True
             async def read_gatt_char(self, uuid):
                 if self.fail_reads:
                     self.fail_reads-=1;raise busy_error()
-                if self.writes[-1][0]==7: return bytearray(page)
-                if self.scanning:
-                    self.polls+=1
-                    if self.polls>1: self.scanning=False
-                    return bytearray(status(True))
                 return bytearray(status(False))
         transport=BleTransport(lambda _:None,lambda _:None)
         with patch.object(transports,'NETWORK_BUSY_RETRY_DELAY',0), patch.object(transports,'NETWORK_READ_RETRY_DELAY',0), \
                 patch.object(transports.asyncio,'sleep',AsyncMock()):
-            # STATUS write, page-select write and reads recover from 0x11.
-            transport.client=FakeClient(fail_writes=(1,7),fail_reads=2)
-            networks=[]
-            await transport.provision(2,'','',lambda _:None,networks.extend)
-            self.assertEqual(networks,[['4c6162',-40,3,6]])
-            self.assertEqual([w[0] for w in transport.client.writes].count(2),1)
-            # SCAN accepted but answered 0x11: confirm via STATUS, never resend SCAN.
-            transport.client=FakeClient(fail_writes=(2,))
-            networks=[]
-            await transport.provision(2,'','',lambda _:None,networks.extend)
-            self.assertEqual([w[0] for w in transport.client.writes].count(2),1)
-            self.assertEqual(networks,[['4c6162',-40,3,6]])
-            # SCAN rejected with 0x11 and device idle: SCAN is repeated.
-            transport.client=FakeClient(fail_writes=(2,),scan_accepted=False)
-            networks=[]
-            await transport.provision(2,'','',lambda _:None,networks.extend)
-            self.assertEqual([w[0] for w in transport.client.writes].count(2),2)
-            self.assertEqual(networks,[['4c6162',-40,3,6]])
+            # STATUS write and reads recover from 0x11.
+            transport.client=FakeClient(fail_writes=(1,),fail_reads=2)
+            statuses=[]
+            await transport.provision(1,'','',statuses.append)
+            self.assertEqual(statuses[-1]['state'],2)
+            self.assertEqual([w[0] for w in transport.client.writes],[1,1])
+            # Only STATUS may go through the idempotent retry helper.
+            with self.assertRaisesRegex(ValueError,'STATUS'):
+                await transport.write_network_idempotent(bytes([7])+bytes(19))
             # APPLY credentials are never retried.
             transport.client=FakeClient(fail_writes=(3,))
             with self.assertRaisesRegex(Exception,'0x11'):
-                await transport.provision(5,'Lab','12345678',lambda _:None,lambda _:None)
+                await transport.provision(5,'Lab','12345678',lambda _:None)
             self.assertEqual([w[0] for w in transport.client.writes],[3])
             # Persistent 0x11 on STATUS gives up after the bounded attempts.
             transport.client=FakeClient(fail_writes=(1,)*transports.NETWORK_BUSY_ATTEMPTS)
             with self.assertRaisesRegex(Exception,'0x11'):
-                await transport.provision(1,'','',lambda _:None,lambda _:None)
+                await transport.provision(1,'','',lambda _:None)
             self.assertEqual(len(transport.client.writes),transports.NETWORK_BUSY_ATTEMPTS)
             self.assertFalse(transports.att_insufficient_resources(Exception('ATT error: 0x0e')))
             self.assertTrue(transports.att_insufficient_resources(Exception('Protocol Error 0x11: Insufficient Resources')))

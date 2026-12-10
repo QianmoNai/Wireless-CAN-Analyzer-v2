@@ -60,7 +60,7 @@ with sync_playwright() as p:
    if frame==36*FPS:app.fill('#filter','201');app.evaluate("selectFrameFilter('rx');renderFrames()")
    if 37<=t<38:app.evaluate('(y)=>window.scrollTo(0,y)',int((t-37)*210))
    if frame==40*FPS:
-    app.evaluate("showTab('settings');window.scrollTo(0,0);onNative('networkMode',{mode:'ble',paired:true});onNative('wifiScan',{rows:[['4C61622D57694669',-42,3],['43414E2D4C6162',-60,3]]});onNative('wifiStatus',{state:2,mode:0,ip:'192.168.1.123',ssid:'4C61622D57694669'});")
+    app.evaluate("showTab('settings');window.scrollTo(0,0);onNative('networkMode',{mode:'ble',paired:true});onNative('hostWifiScan',{scanning:false,rows:[{ssid:'Lab-WiFi',rssi:-42,secure:true,channel:6},{ssid:'CAN-Lab',rssi:-60,secure:true,channel:36}]});onNative('wifiStatus',{state:2,mode:0,ip:'192.168.1.123',ssid:'4C61622D57694669'});")
    if 42<=t<43:app.evaluate('(y)=>window.scrollTo(0,y)',int((t-42)*210))
    if frame==45*FPS:app.evaluate("window.scrollTo(0,0);onNative('networkMode',{mode:'wifi',paired:true,ip:'192.168.1.123'})")
    if frame==47*FPS:app.evaluate("$('deviceModal').hidden=false;scan();onNative('device',{name:'底盘 CAN',address:'192.168.1.123',transport:'wifi'});")

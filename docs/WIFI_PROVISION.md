@@ -2,7 +2,7 @@
 
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md). Current C5 provisioning uses the client Wi-Fi page; this terminal flow is the older bench tool.
 
-> **历史工具，不适用于当前 C5 固件。** 本脚本依赖 BLE 安全配对、六位配对码以及证书指纹 / 令牌，这些在当前固件（2.0.17 源码）中均已关闭。C5 请在桌面端或 App 的“设备设置 → Wi-Fi 配置”中配网，见 [Wi-Fi](WIFI.md)。
+> **历史工具，不适用于当前 C5 固件。** 本脚本依赖 BLE 安全配对、六位配对码以及证书指纹 / 令牌，这些在当前固件（2.0.18 源码）中均已关闭。C5 请在桌面端或 App 的“设备设置 → Wi-Fi 配置”中配网，见 [Wi-Fi](WIFI.md)。
 
 脚本为 `scripts/wifi-provision.py`，仅由用户本人用普通桌面用户运行。**本脚本会配对所选设备并修改设备的 Wi-Fi 设置。** 固定目标 STA ID 为 `90da7273722c`，写入桌面端通道 1 的 `connection-1.json`。
 
@@ -49,11 +49,11 @@ desktop/.venv/bin/python scripts/wifi-provision.py
 desktop/.venv/bin/python scripts/wifi-provision.py --diagnose
 ```
 
-确认目标 ID 和 BLE 地址后，脚本只复用现有 BlueZ 绑定；未绑定时停止，不注册代理、不调用 Pair、不重建绑定。先读取并仅显示 `state/error/busy/mode`，再输入待匹配的 SSID 并调用固件既有 operation 2 扫描；不读密码、不发 BEGIN/DATA/APPLY/CLEAR、不改模式或桌面缓存。只输出目标是否出现及其 RSSI/authmode/可用信道，其他网络名称和认证材料不输出。
+确认目标 ID 和 BLE 地址后，脚本只复用现有 BlueZ 绑定；未绑定时停止，不注册代理、不调用 Pair、不重建绑定。先读取并仅显示 `state/error/busy/mode`，再输入待匹配的 SSID，用**电脑自己的无线网卡**扫描（设备扫描已停用）；不读密码、不发 BEGIN/DATA/APPLY/CLEAR、不改模式或桌面缓存。只输出目标是否出现及其信号/信道/是否加密，其他网络名称不输出。
 
-当前固件的扫描项只有 `[SSID十六进制, RSSI, authmode]`，所以信道显示“未提供”，不能用电脑上的 AP 信道代替设备回报；最多返回 12 条记录，未出现也不能单独证明 AP 不存在。扫描会清零当前 `error`，因此必须保留**扫描前**状态，扫描后 `error=0` 不代表接入成功。
+这是电脑所在位置的扫描结果，不代表设备视角：电脑看不到不能证明设备也看不到，反之亦然。电脑扫描不会改变设备状态，因此只读取一次设备状态。
 
-配网失败现在使用只保留安全数值字段的结构化异常，显示汇总错误码和固件实际提供的 `reason`；旧固件未提供时明确标为未知。错误码 4 也可能掩盖握手/认证错误；错误码 5 表示凭据持久化失败，不是“接入后断开”的专用码。获得原始 reason/驱动阶段以及设备扫描信道需要固件新增诊断字段；本次主机端修改不改变或烧录固件。
+配网失败现在使用只保留安全数值字段的结构化异常，显示汇总错误码和固件实际提供的 `reason`；旧固件未提供时明确标为未知。错误码 4 也可能掩盖握手/认证错误；错误码 5 表示凭据持久化失败，不是“接入后断开”的专用码。获得原始 reason/驱动阶段需要固件新增诊断字段。
 
 ## 故障排查
 
