@@ -4,7 +4,7 @@
 
 ## 首次通过 USB 迁移
 
-历史 C5 2.0.4 使用单个 factory 分区。本仓 C5 源码基线为 2.0.17；OTA 能力还取决于分区表和构建配置，不能仅凭版本号判断。首次迁移需要给设备写入同一次 C5 构建生成的 bootloader、分区表、应用和 OTA 初始数据。迁移会重启设备，请先结束采集。NVS 保持在 0x9000，大小为 0x6000，烧录时保留该区域。
+历史 C5 2.0.4 使用单个 factory 分区。本仓 C5 源码基线为 2.0.18；OTA 能力还取决于分区表和构建配置，不能仅凭版本号判断。首次迁移需要给设备写入同一次 C5 构建生成的 bootloader、分区表、应用和 OTA 初始数据。迁移会重启设备，请先结束采集。NVS 保持在 0x9000，大小为 0x6000，烧录时保留该区域。
 
 1. 按仓库说明激活 ESP-IDF 6.0.2 并运行 `bash firmware/idf.sh build`。复用旧 sdkconfig 时将 `CONFIG_PARTITION_TABLE_CUSTOM_FILENAME` 设为 `"partitions.esp32c5.csv"` 并启用 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`；也可用新的 `CAN_IDF_BUILD_DIR` 生成默认配置。
 2. 关闭占用分析仪原生 USB 的程序。通过 ESP-IDF 环境执行 `bash firmware/idf.sh -p <原生USB端口> flash`。Windows 可在包含 flash_args 的 USB 迁移包解压目录中使用 esptool 5.x，例：`python -m esptool --chip esp32c5 --port COM54 write-flash "@flash_args"`。先核对实际端口，CH340 是 UART 对端。请勿执行全片擦除。

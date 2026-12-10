@@ -2,7 +2,7 @@
 
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
 
-> **历史台架流程。** 下文的配网步骤依赖已绑定的 BLE 配对和 MITM 加密特征，当前 C5 固件（2.0.17 源码）已关闭 BLE 配对，配网部分不再适用。
+> **历史台架流程。** 下文的配网步骤依赖已绑定的 BLE 配对和 MITM 加密特征，当前 C5 固件（2.0.18 源码）已关闭 BLE 配对，配网部分不再适用。
 
 由用户在本机终端运行。先关闭占用设备的桌面端/手机 App，让设备保持 BLE 模式。
 热点与 wlan0 共用 PHY，在主网络命名空间新建 csap0。wlan0 必须已经连接 2.4 GHz、20 MHz；热点采用它当前的信道，5 GHz 时拒绝启动。

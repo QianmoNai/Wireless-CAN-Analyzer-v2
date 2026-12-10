@@ -5,7 +5,7 @@
 
 /* Numeric STATUS ABI. -1 means no disconnect event in this APPLY (or no APPLY).
  * The owner serializes all access. Only explicit APPLY opens a capture window;
- * finish closes it BEFORE disconnect/stop, scanning or background reconnect. */
+ * finish closes it BEFORE disconnect/stop or background reconnect. */
 enum { NET_STAGE_NONE, NET_STAGE_SET_CONFIG, NET_STAGE_START, NET_STAGE_CONNECT,
        NET_STAGE_WAIT_IP, NET_STAGE_SAVE };
 enum { NETWORK_STATUS_JSON_LIMIT=512 };

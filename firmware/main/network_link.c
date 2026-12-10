@@ -110,10 +110,10 @@ static esp_err_t start_station_radio(void){
   atomic_store(&radio_on,true);
  }
  // Same 32 quarter-dBm request as the working 8 dBm TX test; after start,
- // before active scanning, association or ESP-NOW, including an already-on radio.
+ // before association or ESP-NOW, including an already-on radio.
  esp_err_t err=ESP_OK;
 #if CONFIG_IDF_TARGET_ESP32C5
- // STA/scans may use either band and the driver's default Wi-Fi 6 protocols.
+ // STA may use either band and the driver's default Wi-Fi 6 protocols.
  // ESP-NOW keeps v1's fixed 2.4 GHz channel, including after a 5 GHz STA.
  err=esp_wifi_set_band_mode(network_dual_mode()?WIFI_BAND_MODE_2G_ONLY:WIFI_BAND_MODE_AUTO);
 #endif
