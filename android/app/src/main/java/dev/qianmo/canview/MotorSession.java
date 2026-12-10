@@ -83,6 +83,11 @@ final class MotorSession {
     private static boolean isStop(Kind kind) { return kind == Kind.GUARD_STOP || kind == Kind.STOP_FRAME || kind == Kind.SILENT_STOP; }
 
     private String lastAttempt = "";
+    // The page learns about an arm only from the armed report (for DM after the enable write).
+    private boolean announced;
+    // A device trip is in progress whose final 0x25 result (status 3) has not arrived.
+    private boolean awaitingDone;
+    private String releaseAttempt = "";
 
     private void report(boolean armed, String message) {
         Report r = new Report();
@@ -166,6 +171,7 @@ final class MotorSession {
         MotorControl.Frame stop = old.stopFrame();
         stops.addLast(new Entry(Kind.GUARD_STOP, MotorControl.guardStop(token()), 0));
         stops.addLast(new Entry(Kind.STOP_FRAME, MotorControl.canCommand(stop.id, stop.data, old.channel, 0), 0));
+        releaseAttempt = takeAttempt();
         releaseMessage = message; releaseDji = old.dji(); guardStopOk = stopFrameOk = false; releaseWrites = 0;
         releaseDeadline = now + STOP_TIMEOUT_MS;
     }
@@ -185,12 +191,21 @@ final class MotorSession {
         inFlight = null;
         if (releaseMessage != null) finishRelease(guardStopOk || stopFrameOk);
         else if (wasActive) report(false, "连接已断开；上位机未能发出停止指令，设备端看门狗会在 " + MotorControl.GUARD_TIMEOUT_MS + " ms 内自动发送停止帧");
+        if (awaitingDone) {
+            // The device's CAN result can no longer arrive: say so instead of staying silent.
+            awaitingDone = false;
+            Report r = new Report();
+            r.info = true; r.toast = true;
+            r.message = "连接已断开，未收到设备端停止帧的 CAN 发送结果，停机结果未知；请确认电机已停止";
+            listener.report(r);
+        }
     }
 
     private String takeAttempt() { String a = lastAttempt; lastAttempt = ""; return a; }
 
     private void clearSession() {
-        lastAttempt = state == State.ARMING ? key : "";
+        lastAttempt = state == State.ARMING || (state == State.ARMED && !announced) ? key : "";
+        announced = false;
         state = State.IDLE; target = null; key = ""; stream = null; hz = 0; armAccepted = false; armToken = 0;
         commands.clear();
     }
@@ -242,6 +257,7 @@ final class MotorSession {
                 return;
             case GUARD_STOP:
                 guardStopOk = status == 0; releaseWrite();
+                if (status == 0) awaitingDone = true;
                 return;
             case STOP_FRAME:
                 stopFrameOk = status == 0; releaseWrite();
@@ -263,11 +279,13 @@ final class MotorSession {
         if (sent) message += "，已发出停止 / 失能指令" + (releaseDji ? "（零给定，不代表转子已停转）" : "");
         else message += "；上位机未能发出停止指令，设备端看门狗会在 " + MotorControl.GUARD_TIMEOUT_MS + " ms 内自动发送停止帧";
         Report r = new Report();
-        r.stopSent = sent; r.message = message;
+        r.stopSent = sent; r.message = message; r.attempt = releaseAttempt;
+        releaseAttempt = "";
         listener.report(r);
     }
 
     private void armedReport(String what) {
+        announced = true;
         report(true, what + "；断线或 " + MotorControl.GUARD_TIMEOUT_MS + " ms 无心跳时设备会自动发送停止帧");
     }
 
@@ -301,12 +319,14 @@ final class MotorSession {
         if (status == MotorControl.GUARD_TRIPPED && active()) {
             boolean dji = target.dji();
             clearSession();
+            awaitingDone = true;
             Report r = new Report();
             r.tripped = true; r.toast = true; r.attempt = takeAttempt();
             r.message = why + "；保护已触发，设备正在发送" + (dji ? "零给定" : "失能") + "帧，等待发送结果";
             listener.report(r);
         } else if (status == MotorControl.GUARD_DONE) {
             int sent = p[6] & 255, failed = p[7] & 255;
+            awaitingDone = false;
             Report r = new Report();
             r.info = true; r.armed = armed(); r.key = armed() ? key : "";
             r.stopFailed = failed != 0 || sent == 0; r.toast = r.stopFailed;

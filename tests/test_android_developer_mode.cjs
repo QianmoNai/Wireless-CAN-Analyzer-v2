@@ -94,6 +94,24 @@ const {chromium}=require('playwright');
   await page.click('#androidMotorArm');await page.click('#androidMotorStop');
   await page.evaluate(()=>onNative('motorControl',{armed:false,idle:true,message:'当前没有接管的电机'}));
   assert(!(await page.locator('#androidMotorTarget').isDisabled()));
+  // Guard confirmed, enable not back, stop: the release result names the arm and unlocks.
+  await page.click('#androidMotorArm');
+  const pendingArm=(await motorCalls()).at(-1).key;
+  await page.evaluate(()=>onNative('motorControl',{armed:false,pending:true,message:'正在启用设备端看门狗…'}));
+  await page.click('#androidMotorStop');
+  await page.evaluate(()=>onNative('motorControl',{armed:false,info:true,stopFailed:true,toast:true,message:'设备端停止帧未收到 CAN ACK'}));
+  assert(await page.locator('#androidMotorTarget').isDisabled(),'a device result alone does not unlock');
+  await page.evaluate(k=>onNative('motorControl',{armed:false,stopSent:true,attempt:k,message:'已停止，已发出停止 / 失能指令'}),pendingArm);
+  assert(!(await page.locator('#androidMotorTarget').isDisabled()));
+  assert(!(await page.locator('#androidMotorArm').isDisabled()));
+  // Results that arrive after the disconnect state are still shown.
+  await page.evaluate(()=>{onNative('state',{value:'idle',message:'已断开连接'});
+   onNative('motorControl',{armed:false,stopSent:true,message:'连接即将断开，已发出停止 / 失能指令'});
+   onNative('motorControl',{armed:false,info:true,toast:true,message:'连接已断开，未收到设备端停止帧的 CAN 发送结果，停机结果未知；请确认电机已停止'})});
+  const lines=await page.locator('#androidMotorStatus .manual-result').allTextContents();
+  assert(lines[0].includes('停机结果未知')&&lines[1].includes('连接即将断开'));
+  assert.equal(await page.locator('#androidMotorStatus .manual-result').first().getAttribute('data-state'),'unknown');
+  assert(await page.locator('#toast').isVisible());
   assert.deepEqual(errors,[]);
 
   // In the desktop app its own panel takes over and this copy removes itself.

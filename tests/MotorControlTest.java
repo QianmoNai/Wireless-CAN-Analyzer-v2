@@ -270,6 +270,52 @@ public final class MotorControlTest {
         s.nextPacket(9308, true); s.written(0, 9309);
         check(!s.stopping() && !s.urgent(9310), "stop done");
 
+        // DM: guard confirmed but the enable write not back yet (page still pending), then stop.
+        s.arm(dm, "e1", 9500);
+        byte[] e1 = s.nextPacket(9500, false); s.written(0, 9501);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(e1)), 9502);
+        byte[] en = s.nextPacket(9503, false);
+        check((en[15] & 255) == 0xFC && s.armed(), "enable in flight");
+        before = reports.size();
+        s.release("已停止", 9504);
+        s.written(0, 9505); // enable callback after the cancel: no armed report
+        check(reports.size() == before, "no armed report after cancel");
+        s.nextPacket(9505, false); s.written(0, 9506);
+        s.nextPacket(9506, false); s.written(0, 9507);
+        MotorSession.Report end = reports.get(reports.size() - 1);
+        check(reports.size() == before + 1 && Boolean.TRUE.equals(end.stopSent) && end.attempt.equals("e1"), "final report names the pending arm");
+        // Disconnect before the device's CAN result: the result is reported as unknown.
+        before = reports.size();
+        s.reset();
+        MotorSession.Report unknown = reports.get(reports.size() - 1);
+        check(reports.size() == before + 1 && unknown.info && !unknown.stopFailed && unknown.toast, "unknown result after disconnect");
+        s.reset();
+        check(reports.size() == before + 1, "reported once");
+        // Stop then disconnect while the stop writes are still pending.
+        s.arm(dm, "e2", 9600);
+        byte[] e2 = s.nextPacket(9600, false); s.written(0, 9601);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(e2)), 9602);
+        s.nextPacket(9603, false); s.written(0, 9604);
+        s.release("已停止", 9605);
+        s.nextPacket(9605, false); s.written(0, 9606); // guard stop accepted
+        before = reports.size();
+        s.reset(); // direct stop frame never written
+        check(reports.size() == before + 2 && Boolean.TRUE.equals(reports.get(before).stopSent) && reports.get(before + 1).info, "release result and unknown CAN result both reported");
+        // A device result that did arrive is not followed by an unknown report.
+        s.arm(dm, "e3", 9700);
+        byte[] e3 = s.nextPacket(9700, false); s.written(0, 9701);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(e3)), 9702);
+        s.nextPacket(9703, false); s.written(0, 9704);
+        s.release("已停止", 9705);
+        s.nextPacket(9705, false); s.written(0, 9706);
+        s.nextPacket(9706, false); s.written(0, 9707);
+        byte[] failedDone = event(MotorControl.GUARD_DONE, 3, 0); failedDone[7] = 1;
+        s.event(failedDone, 9800);
+        check(reports.get(reports.size() - 1).stopFailed, "CAN failure reported");
+        before = reports.size();
+        s.reset();
+        check(reports.size() == before, "nothing unknown after a final result");
+
         // Switching motors stops the old one first.
         s.arm(dm, "k8", 9300);
         byte[] a8 = s.nextPacket(9300, false); s.written(0, 9301);

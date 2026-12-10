@@ -784,7 +784,7 @@ public class MainActivity extends Activity {
     private final TelemetryInbox received=new TelemetryInbox(512,64);
     private final AtomicBoolean receiveDrainScheduled=new AtomicBoolean();
     private boolean telemetryDeliveryPending;
-    private int pageGeneration;
+    private volatile int pageGeneration;
     private String registrySignature="";
     private final ConnectionPriority linkPriority=new ConnectionPriority();
     private boolean monitorVisible;
@@ -1070,7 +1070,11 @@ public class MainActivity extends Activity {
     private void motorReport(MotorSession.Report r){
         JSONObject data=obj("armed",r.armed,"key",r.key,"message",r.message,"streaming",r.streaming,"tripped",r.tripped,"info",r.info,"stopFailed",r.stopFailed,"toast",r.toast,"attempt",r.attempt);
         if(r.stopSent!=null)try{data.put("stopSent",r.stopSent.booleanValue());}catch(JSONException ignored){}
-        emit("motorControl",data);
+        // Bound to the page, not the connection: the result of a stop sent just
+        // before a disconnect must still reach the page after generation changed.
+        int page=pageGeneration;
+        Runnable delivery=()->{if(!closed&&pageReady&&page==pageGeneration)web.evaluateJavascript("window.onNative(\"motorControl\","+data.toString()+")",null);};
+        if(Looper.myLooper()==Looper.getMainLooper())delivery.run();else main.post(delivery);
     }
     private final Runnable motorTick=new Runnable(){public void run(){
         boolean busy;
