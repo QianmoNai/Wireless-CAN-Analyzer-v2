@@ -93,6 +93,19 @@ public final class MotorControlTest {
         check(writes.isEmpty(), "still closed");
         open[0] = true; q.resume(2);
         check(writes.size() == 1 && q.hasActive(), "resumes when the lane opens");
+        // Fragments of the active command stay back to back; the next command re-arbitrates.
+        byte[] fd = new byte[20]; fd[0] = 1; fd[1] = 0x1e; fd[16] = 10;
+        q.onWriteResult(0, 3);
+        check(q.enqueue(new byte[][]{fd, fd}, 10, 1, 0x1e, 4) && writes.size() == 2, "FD command starts");
+        p[16] = 11;
+        check(q.enqueue(new byte[][]{p}, 11, 1, 0x10, 5), "next command queued");
+        open[0] = false; // a motor stop or renewal became urgent
+        q.onWriteResult(0, 6);
+        check(writes.size() == 3, "second fragment still follows the first");
+        q.onWriteResult(0, 7);
+        check(writes.size() == 3 && !q.hasActive() && q.queued() == 1, "next manual command waits for the motor write");
+        open[0] = true; q.resume(8);
+        check(writes.size() == 4, "then it goes");
     }
 
     private static void session() {
@@ -215,6 +228,47 @@ public final class MotorControlTest {
         s.arm(dm, "k7", 9200);
         s.release("已停止", 9200);
         check(!s.stopping() && s.nextPacket(9201, false) == null, "unsent arm needs no stop");
+
+        // Cancelling before the device confirmed: only the guard is withdrawn, never a CAN frame.
+        MotorControl.Target group = new MotorControl.Target("c620", 1, 1, null, Double.NaN, Double.NaN, Double.NaN);
+        s.arm(group, "g1", 9210);
+        s.nextPacket(9210, false); s.written(0, 9211); // transport accepted, no 0x25 yet
+        before = reports.size();
+        s.release("连接即将断开", 9212);
+        check(reports.size() == before + 1 && reports.get(before).attempt.equals("g1") && !reports.get(before).armed, "unconfirmed release report");
+        byte[] w1 = s.nextPacket(9212, false);
+        check(w1[1] == 0x24 && w1[2] == MotorControl.GUARD_STOP, "guard withdrawn");
+        s.written(0, 9213);
+        check(s.nextPacket(9214, false) == null && !s.stopping(), "no zero group for an unconfirmed arm");
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(w1)), 9215);
+        check(!s.active(), "late confirmation ignored");
+        // Same while the arm write itself is still in flight.
+        s.arm(group, "g2", 9220);
+        byte[] g2 = s.nextPacket(9220, false);
+        s.release("App 已进入后台", 9221);
+        s.written(0, 9222); // callback after the cancel
+        byte[] w2 = s.nextPacket(9222, false);
+        check(w2[1] == 0x24 && w2[2] == MotorControl.GUARD_STOP, "guard withdrawn after in-flight arm");
+        s.written(0, 9223);
+        check(s.nextPacket(9224, false) == null, "still no CAN frame");
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(g2)), 9225);
+        check(!s.active(), "confirmation after cancel ignored");
+
+        // Urgency: due renewals and pending stops go before manual commands; stop budget.
+        s.arm(dm, "u1", 9300 - 100);
+        byte[] u1 = s.nextPacket(9200, false); s.written(0, 9201);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(u1)), 9202);
+        check(!s.urgent(9203), "renewal not yet due");
+        check(s.urgent(9302), "due renewal is urgent");
+        s.nextPacket(9203, true); s.written(0, 9204); // enable
+        s.nextPacket(9302, true); s.written(0, 9303); // renewal
+        check(!s.urgent(9304), "renewed");
+        s.release("已停止", 9305);
+        check(s.urgent(9305) && s.stopDeadline(9305) == 9305 + MotorSession.STOP_TIMEOUT_MS, "stop is urgent with its own deadline");
+        check(s.stopDeadline(9400) == 9305 + MotorSession.STOP_TIMEOUT_MS, "remaining budget kept");
+        s.nextPacket(9306, true); s.written(0, 9307);
+        s.nextPacket(9308, true); s.written(0, 9309);
+        check(!s.stopping() && !s.urgent(9310), "stop done");
 
         // Switching motors stops the old one first.
         s.arm(dm, "k8", 9300);

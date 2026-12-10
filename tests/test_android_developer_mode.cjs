@@ -62,6 +62,38 @@ const {chromium}=require('playwright');
   await page.evaluate(()=>onNative('developerMode',{enabled:false}));
   assert(await page.locator('#androidMotorPanel').isHidden());
   assert(!(await page.locator('#androidDeveloperSwitch').isChecked()));
+  // Delayed confirmation: the target stays locked; setpoints only for the confirmed motor.
+  await page.evaluate(()=>{onNative('developerMode',{enabled:true});onNative('state',{value:'ready',name:'CAN',transport:'ble'});
+   while(watchedMotors.length)removeWatchedMotor(watchedMotors[0]);
+   commitWatch({profile:'c620',id:1,canPort:1});commitWatch({profile:'c620',id:2,canPort:1});showTab('motor')});
+  await page.waitForTimeout(50);
+  const [keyA,keyB]=await page.evaluate(()=>[...document.querySelectorAll('#androidMotorTarget option')].map(o=>o.value));
+  await page.selectOption('#androidMotorTarget',keyA);
+  await page.click('#androidMotorArm');
+  assert(await page.locator('#androidMotorTarget').isDisabled(),'target locked while the arm is pending');
+  assert(await page.locator('#androidMotorArm').isDisabled());
+  assert(!(await page.locator('#androidMotorStop').isDisabled()),'a pending arm can be cancelled');
+  // A late report about an earlier stop does not unlock the pending arm.
+  await page.evaluate(()=>onNative('motorControl',{armed:false,stopSent:true,attempt:'',message:'已停止'}));
+  assert(await page.locator('#androidMotorTarget').isDisabled());
+  // Even if the selector changed anyway, the confirmation shows the armed motor.
+  await page.evaluate(k=>{const s=document.getElementById('androidMotorTarget');s.value=k},keyB);
+  await page.evaluate(k=>onNative('motorControl',{armed:true,key:k,message:'已接管'}),keyA);
+  assert.equal(await page.locator('#androidMotorTarget').inputValue(),keyA);
+  assert(!(await page.locator('#androidMotorSend').isDisabled()));
+  await page.evaluate(k=>{const s=document.getElementById('androidMotorTarget');s.value=k;s.onchange()},keyB);
+  assert(await page.locator('#androidMotorSend').isDisabled(),'no setpoints for a motor that is not armed');
+  await page.evaluate(k=>onNative('motorControl',{armed:false,stopSent:true,message:'已停止'}),keyA);
+  // A failed arm unlocks the target.
+  await page.click('#androidMotorArm');
+  assert(await page.locator('#androidMotorTarget').isDisabled());
+  await page.evaluate(k=>onNative('motorControl',{armed:false,attempt:k,message:'未接管：旧固件'}),keyB);
+  assert(!(await page.locator('#androidMotorTarget').isDisabled()));
+  assert(!(await page.locator('#androidMotorArm').isDisabled()));
+  // Stop while pending when the native side has nothing left: unlock.
+  await page.click('#androidMotorArm');await page.click('#androidMotorStop');
+  await page.evaluate(()=>onNative('motorControl',{armed:false,idle:true,message:'当前没有接管的电机'}));
+  assert(!(await page.locator('#androidMotorTarget').isDisabled()));
   assert.deepEqual(errors,[]);
 
   // In the desktop app its own panel takes over and this copy removes itself.

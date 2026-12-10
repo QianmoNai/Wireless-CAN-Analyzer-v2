@@ -4,7 +4,7 @@
 // again, and the device guard (0x24) stops the motor once heartbeats stop.
 (() => {
  if(window.qt&&window.qt.webChannelTransport)return;
- let developer=false,armed=false,armedKey='',keepalive=0,removed=false;
+ let developer=false,armed=false,armedKey='',pendingKey='',keepalive=0,removed=false;
  const KEEPALIVE_MS=250;
  const DJI_CONTROL={c620:16384,c610:10000,gm6020:25000}; // GM6020: voltage mode, manual v1.4 range
  const DM_CONTROL_MODES={mit:'MIT',posvel:'位置速度',velocity:'速度'};
@@ -63,7 +63,7 @@
    renderFields();
   }
   // A changed or removed motor configuration ends control of the old one.
-  if(armed&&!options.some(([value])=>value===armedKey))stop();
+  if((armed&&!options.some(([value])=>value===armedKey))||(pendingKey&&!options.some(([value])=>value===pendingKey)))stop();
  }
  function values(){
   const v={};
@@ -76,12 +76,15 @@
  }
  function syncControls(){
   const m=selectedMotor(),dm=m&&Motors.profiles[m.config.profile].family==='dm';
+  // Setpoints carry only values: the native session sends them to the motor it
+  // armed, so they are enabled only while that motor is the one shown here.
+  const controlling=armed&&!!m&&JSON.stringify(m.config)===armedKey;
   panel.hidden=!developer;
-  $('androidMotorArm').disabled=!developer||!connected||!m||armed;
-  $('androidMotorSend').disabled=!armed;
-  $('androidMotorClear').disabled=!armed||!dm;$('androidMotorZero').disabled=!armed||!dm;
-  $('androidMotorStop').disabled=!armed;
-  $('androidMotorTarget').disabled=armed;
+  $('androidMotorArm').disabled=!developer||!connected||!m||armed||!!pendingKey;
+  $('androidMotorSend').disabled=!controlling;
+  $('androidMotorClear').disabled=!controlling||!dm;$('androidMotorZero').disabled=!controlling||!dm;
+  $('androidMotorStop').disabled=!armed&&!pendingKey;
+  $('androidMotorTarget').disabled=armed||!!pendingKey;
   $('androidMotorArm').textContent=m&&!dm?'接管':'接管并使能';
  }
  function status(text,state){
@@ -93,9 +96,12 @@
   armed=value;clearInterval(keepalive);keepalive=0;
   if(armed)keepalive=setInterval(()=>send({op:'keepalive'}),KEEPALIVE_MS);
   else armedKey='';
+  if(armed)pendingKey='';
   syncControls();
  }
- function stop(){if(armed||keepalive)send({op:'stop'})}
+ function stop(){if(armed||keepalive||pendingKey)send({op:'stop'})}
+ // Show the motor the native session actually controls.
+ function showTarget(key){const select=$('androidMotorTarget');if(key&&select.value!==key&&[...select.options].some(o=>o.value===key)){select.value=key;renderFields()}}
  window.androidMotorStop=stop;
  // The desktop app's own panel owns developer mode there; remove this copy.
  function desktopOwns(){
@@ -106,9 +112,9 @@
  $('androidMotorTarget').onchange=()=>{renderFields();syncControls()};
  $('androidMotorArm').onclick=()=>{
   const m=selectedMotor();if(!m)return toast('请选择要控制的电机');
-  armedKey=JSON.stringify(m.config);
-  $('androidMotorArm').disabled=true;
-  send({op:'arm',key:armedKey,target:m.config});
+  pendingKey=JSON.stringify(m.config);
+  syncControls(); // the target stays locked until the device answers
+  send({op:'arm',key:pendingKey,target:m.config});
  };
  $('androidMotorSend').onclick=()=>{try{send({op:'setpoint',values:values(),hz:Number($('androidMotorRate').value)})}catch(e){toast(e.message)}};
  $('androidMotorClear').onclick=()=>send({op:'action',action:'clearError'});
@@ -122,20 +128,22 @@
   if(!desktopOwns()){
    if(type==='developerMode'){
     developer=!!(d&&d.enabled);$('androidDeveloperSwitch').checked=developer;
-    if(!developer)setArmed(false);
+    if(!developer){pendingKey='';setArmed(false)}
     refreshTargets();syncControls();return;
    }
    if(type==='motorControl'){
     d=d||{};
-    if(d.pending){status(d.message||'','pending');return}
-    setArmed(!!d.armed);if(d.armed&&d.key)armedKey=d.key;
+    if(d.pending){status(d.message||'','pending');syncControls();return}
+    // A report about an earlier stop must not unlock an arm still in progress.
+    if(d.idle||(d.attempt&&d.attempt===pendingKey))pendingKey='';
+    setArmed(!!d.armed);if(d.armed&&d.key){armedKey=d.key;showTarget(d.key);syncControls()}
     status(d.message||'',d.info?(d.stopFailed?'failed':'unknown'):d.armed?'success':d.tripped||d.stopSent===false?'failed':'unknown');
     if(d.toast)toast(d.message);
     return;
    }
   }
   const result=previousNative.apply(this,arguments);
-  if(type==='state'&&!removed){if(!connected&&armed)setArmed(false);syncControls()}
+  if(type==='state'&&!removed){if(!connected){pendingKey='';if(armed)setArmed(false)}syncControls()}
   return result;
  };
  const previousRender=window.renderWatchedMotors;

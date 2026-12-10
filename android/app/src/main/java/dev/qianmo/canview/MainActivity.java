@@ -1033,8 +1033,10 @@ public class MainActivity extends Activity {
                 continue;
             }
             if(event.sequence!=writeSequence)continue;
-            if(motorInFlight){motorInFlight=false;motor.written(event.status,event.arrived);manualWrites.resume(event.arrived);pumpMotor(event.arrived);continue;}
-            if(manualWrites.onWriteResult(event.status,event.arrived))continue;
+            // Re-arbitrate after every write: pending stops and due renewals go before
+            // the next manual command (its fragments still go out back to back).
+            if(motorInFlight){motorInFlight=false;motor.written(event.status,event.arrived);pumpMotor(event.arrived);manualWrites.resume(event.arrived);continue;}
+            if(manualWrites.onWriteResult(event.status,event.arrived)){pumpMotor(event.arrived);manualWrites.resume(event.arrived);continue;}
             if(!writing)continue;
             writing=false;
             FeedbackQueries.Request request=currentQueryWrite;currentQueryWrite=null;
@@ -1057,16 +1059,16 @@ public class MainActivity extends Activity {
             if(writing&&now>=writeDeadline){fail(LanTransport.commandTimeoutMessage(lan!=null));}
             queryFailure(queries.expire(now));
             for(String key:queries.recovered(now))queryStatus(key,false,"查询已停止，可重新开启");
-            FeedbackQueries.Request request=queries.poll(now,ready&&!deviceWifiMode&&!deviceUart&&devicePolling&&!writing&&!motorInFlight&&!networkBusy()&&manualWrites.queued()==0&&now>=settingsHoldUntil);
+            FeedbackQueries.Request request=queries.poll(now,ready&&!deviceWifiMode&&!deviceUart&&devicePolling&&!writing&&!motorInFlight&&!motor.urgent(now)&&!networkBusy()&&manualWrites.queued()==0&&now>=settingsHoldUntil);
             if(request!=null)writePacket(packetHex(request.packet),request);
-            else if(ready&&!deviceWifiMode&&!deviceUart&&homeTelemetrySupported&&!writing&&!motorInFlight&&!networkBusy()&&manualWrites.queued()==0&&!queries.waiting()&&now>=settingsHoldUntil&&now>=telemetryRetryAt){byte[] packet=telemetry.poll(now,true);if(packet!=null)writePacket(packetHex(packet),null);}
+            else if(ready&&!deviceWifiMode&&!deviceUart&&homeTelemetrySupported&&!writing&&!motorInFlight&&!motor.urgent(now)&&!networkBusy()&&manualWrites.queued()==0&&!queries.waiting()&&now>=settingsHoldUntil&&now>=telemetryRetryAt){byte[] packet=telemetry.poll(now,true);if(packet!=null)writePacket(packetHex(packet),null);}
         }
         control.postDelayed(this,20);
     }};
 
     // Developer-mode motor control. All MotorSession calls hold transportLock.
     private void motorReport(MotorSession.Report r){
-        JSONObject data=obj("armed",r.armed,"key",r.key,"message",r.message,"streaming",r.streaming,"tripped",r.tripped,"info",r.info,"stopFailed",r.stopFailed,"toast",r.toast);
+        JSONObject data=obj("armed",r.armed,"key",r.key,"message",r.message,"streaming",r.streaming,"tripped",r.tripped,"info",r.info,"stopFailed",r.stopFailed,"toast",r.toast,"attempt",r.attempt);
         if(r.stopSent!=null)try{data.put("stopSent",r.stopSent.booleanValue());}catch(JSONException ignored){}
         emit("motorControl",data);
     }
@@ -1098,15 +1100,17 @@ public class MainActivity extends Activity {
     /** Intentional disconnects first try to stop the motor over the still-open link (at most 500 ms). */
     private void releaseMotorBeforeDisconnect(){
         boolean wait;
+        long until;
         synchronized(transportLock){
-            if(!motor.active())return;
-            motor.release("连接即将断开",SystemClock.elapsedRealtime());
+            long now=SystemClock.elapsedRealtime();
+            // A release already in progress (stop pressed just before) keeps its remaining budget.
+            if(motor.active())motor.release("连接即将断开",now);
             wait=ready&&motor.stopping();
+            until=motor.stopDeadline(now)+20;
         }
         // Only the UI thread may wait: write completions arrive on binder or socket
         // threads and are drained by the control thread, never by this one.
         if(!wait||Looper.myLooper()!=Looper.getMainLooper()||Thread.holdsLock(transportLock))return;
-        long until=SystemClock.elapsedRealtime()+MotorSession.STOP_TIMEOUT_MS+20;
         while(SystemClock.elapsedRealtime()<until){
             synchronized(transportLock){if(!motor.stopping())return;}
             SystemClock.sleep(5);
@@ -1133,15 +1137,15 @@ public class MainActivity extends Activity {
     private void motorCommand(String json,int session){synchronized(transportLock){
         if(closed)return;
         long now=SystemClock.elapsedRealtime();
-        String op="";
+        String op="",attempt="";
         try{
             if(json==null||json.length()>4096)throw new IllegalArgumentException("电机控制参数无效");
-            JSONObject request=new JSONObject(json);op=request.optString("op");
+            JSONObject request=new JSONObject(json);op=request.optString("op");if("arm".equals(op))attempt=request.optString("key");
             switch(op){
                 case "keepalive":motor.keepalive(now);return;
                 case "stop":
                     if(motor.active())motor.release("已停止",now);
-                    else if(!motor.stopping())emit("motorControl",obj("armed",false,"key","","message","当前没有接管的电机"));
+                    else if(!motor.stopping())emit("motorControl",obj("armed",false,"key","","idle",true,"message","当前没有接管的电机"));
                     return;
                 case "arm":{
                     if(session!=generation)throw new IllegalStateException("连接已变化，请重试");
@@ -1181,7 +1185,7 @@ public class MainActivity extends Activity {
         }catch(JSONException|RuntimeException e){
             String message=e.getMessage()==null||e instanceof JSONException?"电机控制参数无效":e.getMessage();
             error(message);
-            if("arm".equals(op)&&!motor.active())emit("motorControl",obj("armed",false,"key","","message","未接管："+message));
+            if("arm".equals(op)&&!motor.active())emit("motorControl",obj("armed",false,"key","","attempt",attempt,"message","未接管："+message));
         }
     }}
 
@@ -1206,7 +1210,7 @@ public class MainActivity extends Activity {
         manualWrites=new CanWriteQueue(this::writeManualPacket,new CanWriteQueue.Listener(){
             public void submitted(CanWriteQueue.Command command){manualSubmitted(command);}
             public void failed(CanWriteQueue.Command command,String code,String message){manualWriteFailed(command,code,message);}
-        },2500,()->!motorInFlight);
+        },2500,()->!motorInFlight&&!motor.urgent(SystemClock.elapsedRealtime()));
         connectionMode=getPreferences(MODE_PRIVATE).getString("connection_mode_"+slot,"ble");
         networkAddress=getPreferences(MODE_PRIVATE).getString("network_address_"+slot,"");
         networkId=getPreferences(MODE_PRIVATE).getString("network_id_"+slot,"");networkIp=getPreferences(MODE_PRIVATE).getString("network_ip_"+slot,"");

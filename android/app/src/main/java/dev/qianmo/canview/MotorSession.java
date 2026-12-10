@@ -27,6 +27,8 @@ final class MotorSession {
         boolean armed, streaming, tripped, info, stopFailed, toast;
         Boolean stopSent;
         String key = "", message = "";
+        // Key of an arm that ended before the device confirmed it, so the page can unlock its target.
+        String attempt = "";
     }
     interface Listener { void report(Report report); }
 
@@ -68,6 +70,10 @@ final class MotorSession {
     /** Stop writes still queued or in flight. */
     boolean stopping() { return releaseMessage != null || !stops.isEmpty() || (inFlight != null && isStop(inFlight.kind)); }
     boolean writing() { return inFlight != null; }
+    /** Until when a disconnect should wait for pending stop writes. */
+    long stopDeadline(long now) { return releaseMessage != null ? releaseDeadline : now + STOP_TIMEOUT_MS; }
+    /** Work that must take the lane before the next manual command, query or telemetry write. */
+    boolean urgent(long now) { return !stops.isEmpty() || (state == State.ARMED && now >= renewAt); }
 
     private int token() {
         do nextToken++; while (nextToken == 0);
@@ -76,8 +82,11 @@ final class MotorSession {
 
     private static boolean isStop(Kind kind) { return kind == Kind.GUARD_STOP || kind == Kind.STOP_FRAME || kind == Kind.SILENT_STOP; }
 
+    private String lastAttempt = "";
+
     private void report(boolean armed, String message) {
         Report r = new Report();
+        r.attempt = takeAttempt();
         r.armed = armed; r.key = armed ? key : ""; r.message = message;
         listener.report(r);
     }
@@ -85,6 +94,7 @@ final class MotorSession {
     /** Starts arming the device guard; motor frames only follow its confirmation. */
     void arm(MotorControl.Target next, String nextKey, long now) {
         if (active()) release("已切换控制对象", now);
+        lastAttempt = "";
         target = next; key = nextKey == null ? "" : nextKey;
         state = State.ARMING;
         busyDeadline = now + BUSY_WAIT_MS;
@@ -133,13 +143,26 @@ final class MotorSession {
         return null;
     }
 
-    /** Stop the motor: guard stop first (it also flushes queued setpoints in firmware), then a direct stop frame. */
+    /**
+     * Stop the motor: guard stop first (it also flushes queued setpoints in firmware), then a direct stop frame.
+     * Before the device confirmed the guard no motor frame went out, so only the guard is withdrawn:
+     * a direct stop (a DJI zero group in particular) would hit motors this session never controlled.
+     */
     void release(String message, long now) {
         if (!active()) return;
-        boolean armSent = state == State.ARMED || armAccepted || (inFlight != null && inFlight.kind == Kind.ARM);
+        boolean confirmed = state == State.ARMED;
+        boolean armSent = confirmed || armAccepted || (inFlight != null && inFlight.kind == Kind.ARM);
         MotorControl.Target old = target;
         clearSession();
         if (!armSent) { report(false, message + "，未发送任何电机指令"); return; }
+        if (!confirmed) {
+            // The device may have armed already. The protocol has no silent disarm:
+            // a guard stop (like the 300 ms lease expiring) sends the armed stop frame
+            // once. The host itself sends no CAN frame.
+            stops.addLast(new Entry(Kind.SILENT_STOP, MotorControl.guardStop(0), 0));
+            report(false, message + "；设备尚未确认看门狗，App 未发送任何电机帧（若设备已启用看门狗，会按其停止帧收尾）");
+            return;
+        }
         MotorControl.Frame stop = old.stopFrame();
         stops.addLast(new Entry(Kind.GUARD_STOP, MotorControl.guardStop(token()), 0));
         stops.addLast(new Entry(Kind.STOP_FRAME, MotorControl.canCommand(stop.id, stop.data, old.channel, 0), 0));
@@ -164,7 +187,10 @@ final class MotorSession {
         else if (wasActive) report(false, "连接已断开；上位机未能发出停止指令，设备端看门狗会在 " + MotorControl.GUARD_TIMEOUT_MS + " ms 内自动发送停止帧");
     }
 
+    private String takeAttempt() { String a = lastAttempt; lastAttempt = ""; return a; }
+
     private void clearSession() {
+        lastAttempt = state == State.ARMING ? key : "";
         state = State.IDLE; target = null; key = ""; stream = null; hz = 0; armAccepted = false; armToken = 0;
         commands.clear();
     }
@@ -276,7 +302,7 @@ final class MotorSession {
             boolean dji = target.dji();
             clearSession();
             Report r = new Report();
-            r.tripped = true; r.toast = true;
+            r.tripped = true; r.toast = true; r.attempt = takeAttempt();
             r.message = why + "；保护已触发，设备正在发送" + (dji ? "零给定" : "失能") + "帧，等待发送结果";
             listener.report(r);
         } else if (status == MotorControl.GUARD_DONE) {
