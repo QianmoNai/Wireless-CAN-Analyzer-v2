@@ -30,7 +30,8 @@ final class LanIngress {
             if(sequence>=0)sink.control(source,session,sequence,packet[2]&255,null,arrived);
             return;
         }
-        if(type==8) {
+        // Query ACKs and developer-mode guard events take the control-worker path.
+        if(type==8||type==0x25) {
             sink.control(source,session,0,0,packet.clone(),arrived);
             return;
         }

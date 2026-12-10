@@ -25,13 +25,21 @@ final class CanWriteQueue {
     private final Writer writer;
     private final Listener listener;
     private final long timeoutMs;
+    // Closed while another owner (developer-mode motor control) holds the
+    // shared write lane; resume() starts the next command once it opens.
+    private final java.util.function.BooleanSupplier gate;
     private final ArrayDeque<Command> pending = new ArrayDeque<>();
     private Command active;
     private boolean timedOut;
 
     CanWriteQueue(Writer writer, Listener listener, long timeoutMs) {
-        this.writer = writer; this.listener = listener; this.timeoutMs = timeoutMs;
+        this(writer, listener, timeoutMs, null);
     }
+    CanWriteQueue(Writer writer, Listener listener, long timeoutMs, java.util.function.BooleanSupplier gate) {
+        this.writer = writer; this.listener = listener; this.timeoutMs = timeoutMs; this.gate = gate;
+    }
+    /** Starts the next queued command if the lane is free. */
+    void resume(long now) { pump(now); }
     boolean enqueue(byte[][] packets, int token, int channel, int kind, long now) {
         if (packets == null || packets.length == 0 || packets.length > 16 || queued() >= 16 || timedOut) return false;
         for (byte[] packet : packets) if (packet == null || packet.length != 20) return false;
@@ -82,7 +90,7 @@ final class CanWriteQueue {
         timedOut = false;
     }
     private void pump(long now) {
-        if (timedOut || active != null || pending.isEmpty()) return;
+        if (timedOut || active != null || pending.isEmpty() || (gate != null && !gate.getAsBoolean())) return;
         active = pending.removeFirst();
         active.deadline = now + timeoutMs;
         if (!writeCurrent(active)) {

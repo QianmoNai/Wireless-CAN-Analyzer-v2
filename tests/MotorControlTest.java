@@ -1,0 +1,236 @@
+package dev.qianmo.canview;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+
+/** Frame encodings match desktop/can_scope/motor_control.py; session order and stop paths. */
+public final class MotorControlTest {
+    private static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
+    private static String hex(byte[] data) {
+        StringBuilder out = new StringBuilder();
+        for (byte b : data) out.append(String.format("%02x", b & 255));
+        return out.toString();
+    }
+    private static Map<String, Double> values(Object... pairs) {
+        Map<String, Double> out = new HashMap<>();
+        for (int i = 0; i < pairs.length; i += 2) out.put((String) pairs[i], ((Number) pairs[i + 1]).doubleValue());
+        return out;
+    }
+    private static void refused(Runnable action, String message) {
+        try { action.run(); } catch (IllegalArgumentException expected) { return; }
+        throw new AssertionError(message);
+    }
+    private static byte[] event(int status, int reason, int token) {
+        byte[] p = new byte[20]; p[0] = 1; p[1] = 0x25; p[2] = (byte) status; p[4] = (byte) reason;
+        p[16] = (byte) token; p[17] = (byte) (token >> 8); p[18] = (byte) (token >> 16); p[19] = (byte) (token >>> 24);
+        return p;
+    }
+
+    public static void main(String[] args) {
+        encodings();
+        session();
+        gate();
+        System.out.println("MotorControlTest: frame encodings, guard packets, arm/renew/stream order, trips and stop paths PASS");
+    }
+
+    private static void encodings() {
+        MotorControl.Target mit = new MotorControl.Target("dm4310", 2, 1, "mit", 12.5, 30, 10);
+        MotorControl.Frame f = mit.setpoint(values("p", 1.0, "v", -2.5, "kp", 10, "kd", 1, "t", 0.5));
+        check(f.id == 1 && hex(f.data).equals("8a3c754051333865"), "MIT packing matches desktop");
+        f = mit.stopFrame();
+        check(f.id == 1 && hex(f.data).equals("fffffffffffffffd"), "DM stop = disable");
+        check(hex(mit.enableFrame().data).equals("fffffffffffffffc"), "DM enable");
+        refused(() -> mit.setpoint(values("p", 13, "v", 0, "kp", 0, "kd", 0, "t", 0)), "position out of range");
+        refused(() -> mit.setpoint(values("p", 0, "v", 0, "kp", 0, "kd", 0)), "missing torque");
+        refused(() -> mit.setpoint(values("p", 12.5, "v", 30, "kp", 500, "kd", 5, "t", 9.991)), "special-command collision");
+
+        MotorControl.Target posvel = new MotorControl.Target("dm4310", 1, 3, "posvel", 12.5, 30, 10);
+        f = posvel.setpoint(values("p", 1.5, "v", 2));
+        check(f.id == 0x103 && hex(f.data).equals("0000c03f00000040"), "position-speed float pair");
+        check(posvel.stopFrame().id == 0x103, "special commands use the mode-offset ID");
+        refused(() -> posvel.setpoint(values("p", 1, "v", -1)), "negative speed limit");
+        MotorControl.Target velocity = new MotorControl.Target("dm4310", 1, 3, "velocity", 12.5, 30, 10);
+        f = velocity.setpoint(values("v", -3.25));
+        check(f.id == 0x203 && hex(f.data).equals("000050c0"), "velocity float");
+
+        MotorControl.Target c620 = new MotorControl.Target("c620", 1, 6, null, Double.NaN, Double.NaN, Double.NaN);
+        f = c620.setpoint(values("raw", -1000));
+        check(f.id == 0x1FF && hex(f.data).equals("0000fc1800000000"), "C620 ID 6 in group 0x1FF slot 1");
+        check(hex(c620.stopFrame().data).equals("0000000000000000") && c620.enableFrame() == null, "DJI stop zeroes the group");
+        refused(() -> c620.special("enable"), "DJI has no special commands");
+        refused(() -> c620.setpoint(values("raw", 16385)), "C620 limit");
+        MotorControl.Target gm = new MotorControl.Target("gm6020", 2, 2, null, Double.NaN, Double.NaN, Double.NaN);
+        check(hex(gm.setpoint(values("raw", 25000)).data).equals("000061a800000000") && gm.group == 0x1FF, "GM6020 voltage group");
+        refused(() -> gm.setpoint(values("raw", 25001)), "GM6020 manual v1.4 limit");
+
+        refused(() -> new MotorControl.Target("gm3510", 1, 1, null, 0, 0, 0), "GM3510 not controllable");
+        refused(() -> new MotorControl.Target("dm_imu_l1", 1, 1, "mit", 1, 1, 1), "IMU not controllable");
+        refused(() -> new MotorControl.Target("dm4310", 1, 1, "forcepos", 1, 1, 1), "force-position not supported");
+        refused(() -> new MotorControl.Target("dm4310", 1, 0x700, "velocity", 1, 1, 1), "offset ID beyond 0x7FE");
+        refused(() -> new MotorControl.Target("dm_custom", 1, 1, "mit", Double.NaN, 1, 1), "custom limits required");
+        refused(() -> new MotorControl.Target("c610", 3, 1, null, 0, 0, 0), "channel");
+        refused(() -> new MotorControl.Target("c610", 1, 9, null, 0, 0, 0), "DJI ID");
+
+        check(hex(MotorControl.guardArm(0, 2, 0x1FF, new byte[8], 0x1234)).equals("01240110ff010000000000000000000034120000"), "arm packet");
+        check(hex(MotorControl.guardRenew(0)).equals("0124020000000000000000000000000000000000"), "renew packet");
+        check(hex(MotorControl.guardStop(7)).equals("0124030000000000000000000000000007000000"), "stop packet");
+        byte[] enable = MotorControl.canCommand(0x101, mit.enableFrame().data, 2, 0);
+        check(hex(enable).equals("0110200801010000fffffffffffffffc00000000"), "CAN2 standard frame");
+    }
+
+    /** Manual sends wait while a motor write holds the shared lane. */
+    private static void gate() {
+        ArrayList<byte[]> writes = new ArrayList<>();
+        boolean[] open = {false};
+        CanWriteQueue q = new CanWriteQueue(p -> { writes.add(p); return true; }, new CanWriteQueue.Listener() {
+            public void submitted(CanWriteQueue.Command c) {}
+            public void failed(CanWriteQueue.Command c, String code, String message) { throw new AssertionError(code); }
+        }, 100, () -> open[0]);
+        byte[] p = new byte[20]; p[0] = 1; p[1] = 0x10; p[16] = 9;
+        check(q.enqueue(new byte[][]{p}, 9, 1, 0x10, 0) && writes.isEmpty() && !q.hasActive() && q.queued() == 1, "closed gate holds the command");
+        q.resume(1);
+        check(writes.isEmpty(), "still closed");
+        open[0] = true; q.resume(2);
+        check(writes.size() == 1 && q.hasActive(), "resumes when the lane opens");
+    }
+
+    private static void session() {
+        ArrayList<MotorSession.Report> reports = new ArrayList<>();
+        MotorSession s = new MotorSession(reports::add, 0x40);
+        MotorControl.Target dm = new MotorControl.Target("dm4310", 1, 1, "mit", 12.5, 30, 10);
+        check(s.nextPacket(0, false) == null, "idle session writes nothing");
+        check(s.setpoint(values("p", 0, "v", 0, "kp", 0, "kd", 0, "t", 0), 0, 0) != null, "setpoint before arm");
+
+        s.arm(dm, "k1", 0);
+        byte[] arm = s.nextPacket(0, false);
+        check(arm[1] == 0x24 && arm[2] == 1 && hex(arm).substring(16, 32).equals("fffffffffffffffd"), "arm carries the stop frame");
+        check(s.nextPacket(1, false) == null, "one write in flight");
+        s.written(0, 2);
+        check(s.nextPacket(3, false) == null, "no motor frame before the guard confirms");
+        int token = MotorControl.token(arm);
+        s.event(event(MotorControl.GUARD_OK, 0, token + 1), 4);
+        check(!s.armed(), "foreign token ignored");
+        s.event(event(MotorControl.GUARD_OK, 0, token), 5);
+        check(s.armed(), "armed after confirmation");
+        byte[] enable = s.nextPacket(6, false);
+        check(enable[1] == 0x10 && (enable[15] & 255) == 0xFC, "enable first");
+        s.written(0, 7);
+        check(reports.get(reports.size() - 1).armed && reports.get(reports.size() - 1).key.equals("k1"), "armed report");
+        check(s.nextPacket(8, false) == null, "renewal waits for its period");
+        byte[] renew = s.nextPacket(105, false);
+        check(renew[1] == 0x24 && renew[2] == 2 && MotorControl.token(renew) == 0, "silent renewal at 100 ms");
+        s.written(0, 106);
+
+        check(s.setpoint(values("p", 0, "v", 1, "kp", 0, "kd", 1, "t", 0), 50, 110) == null, "stream accepted");
+        byte[] stream = s.nextPacket(110, false);
+        check(stream[1] == 0x10 && MotorControl.token(stream) == 0, "streamed setpoint, token 0");
+        s.written(0, 111);
+        check(s.nextPacket(115, false) == null, "50 Hz spacing");
+        check(s.nextPacket(130, true) == null, "manual command goes before streaming");
+        check(s.nextPacket(130, false) != null, "next stream frame");
+        s.written(0, 131);
+        byte[] due = s.nextPacket(210, false);
+        check(due[1] == 0x24 && due[2] == 2, "renewal outranks streaming");
+        s.written(0, 211);
+        check(s.action("setZero", 212) == null, "action queued");
+        byte[] zero = s.nextPacket(212, false);
+        check((zero[15] & 255) == 0xFE, "one-shot command before the stream");
+        s.written(0, 213);
+
+        // Explicit stop: guard stop, then the direct stop frame, then one report.
+        int before = reports.size();
+        s.release("已停止", 220);
+        check(!s.active() && s.stopping(), "stopping");
+        byte[] guardStop = s.nextPacket(220, false);
+        check(guardStop[2] == MotorControl.GUARD_STOP && MotorControl.token(guardStop) != 0, "guard stop first");
+        s.written(0, 221);
+        byte[] direct = s.nextPacket(221, false);
+        check((direct[15] & 255) == 0xFD, "direct disable");
+        s.written(0, 222);
+        check(!s.stopping() && reports.size() == before + 1 && Boolean.TRUE.equals(reports.get(before).stopSent), "stop reported as sent");
+        check(s.nextPacket(400, false) == null, "nothing after release");
+
+        // Old firmware rejects 0x24: no motor frame is ever sent.
+        s.arm(dm, "k2", 500);
+        s.nextPacket(500, false);
+        s.written(19, 501);
+        check(!s.active() && !reports.get(reports.size() - 1).armed, "rejected arm");
+        check(s.nextPacket(502, false) == null, "no frames after rejected arm");
+
+        // Missing reply: arm times out and sends a silent guard stop.
+        s.arm(dm, "k3", 600);
+        s.nextPacket(600, false); s.written(0, 601);
+        s.tick(1700);
+        check(!s.active(), "arm reply timeout");
+        byte[] silent = s.nextPacket(1700, false);
+        check(silent[1] == 0x24 && silent[2] == MotorControl.GUARD_STOP, "silent stop after lost reply");
+        s.written(0, 1701);
+
+        // Busy slot: retry after 50 ms with a new token.
+        s.arm(dm, "k4", 2000);
+        byte[] first = s.nextPacket(2000, false); s.written(0, 2001);
+        s.event(event(MotorControl.GUARD_REJECTED, MotorControl.GUARD_REASON_BUSY, MotorControl.token(first)), 2002);
+        check(s.nextPacket(2010, false) == null, "busy retry waits");
+        byte[] retry = s.nextPacket(2060, false);
+        check(retry[1] == 0x24 && MotorControl.token(retry) != MotorControl.token(first), "busy retry");
+        s.written(0, 2061);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(retry)), 2062);
+        check(s.armed(), "armed after retry");
+        s.nextPacket(2063, false); s.written(0, 2064);
+
+        // Device trip (token 0) ends control without host stop frames.
+        s.event(event(MotorControl.GUARD_TRIPPED, 1, 0), 2100);
+        MotorSession.Report trip = reports.get(reports.size() - 1);
+        check(!s.active() && trip.tripped && trip.toast && !s.stopping(), "trip");
+        byte[] done = event(MotorControl.GUARD_DONE, 1, 0); done[6] = 1;
+        s.event(done, 2200);
+        check(reports.get(reports.size() - 1).info && !reports.get(reports.size() - 1).stopFailed, "done with ACK");
+
+        // Page keepalive timeout releases.
+        s.arm(dm, "k5", 3000);
+        byte[] a5 = s.nextPacket(3000, false); s.written(0, 3001);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(a5)), 3002);
+        s.nextPacket(3003, false); s.written(0, 3004);
+        s.keepalive(5000);
+        s.tick(7900);
+        check(s.armed(), "keepalive extends");
+        s.tick(8100);
+        check(!s.active() && s.stopping(), "UI timeout releases");
+        // The link stays busy: after 500 ms the release reports that the guard takes over.
+        s.tick(8700);
+        MotorSession.Report late = reports.get(reports.size() - 1);
+        check(Boolean.FALSE.equals(late.stopSent) && !s.stopping(), "unsent stop reported");
+
+        // A lost connection resets everything and reports once.
+        s.arm(dm, "k6", 9000);
+        byte[] a6 = s.nextPacket(9000, false); s.written(0, 9001);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(a6)), 9002);
+        before = reports.size();
+        s.reset();
+        check(!s.active() && reports.size() == before + 1 && !reports.get(before).armed, "reset reports");
+        check(s.nextPacket(9100, false) == null, "nothing after reset");
+
+        // Releasing before the arm left the phone sends nothing.
+        s.arm(dm, "k7", 9200);
+        s.release("已停止", 9200);
+        check(!s.stopping() && s.nextPacket(9201, false) == null, "unsent arm needs no stop");
+
+        // Switching motors stops the old one first.
+        s.arm(dm, "k8", 9300);
+        byte[] a8 = s.nextPacket(9300, false); s.written(0, 9301);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(a8)), 9302);
+        s.nextPacket(9303, false); s.written(0, 9304);
+        MotorControl.Target dji = new MotorControl.Target("c610", 2, 1, null, Double.NaN, Double.NaN, Double.NaN);
+        s.arm(dji, "k9", 9400);
+        byte[] s1 = s.nextPacket(9400, false); s.written(0, 9401);
+        byte[] s2 = s.nextPacket(9401, false); s.written(0, 9402);
+        byte[] a9 = s.nextPacket(9402, false);
+        check(s1[2] == MotorControl.GUARD_STOP && (s2[15] & 255) == 0xFD && a9[2] == MotorControl.GUARD_ARM && (a9[3] & 255) == 0x10, "old motor stopped before the new arm on CAN2");
+        s.written(0, 9403);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(a9)), 9404);
+        check(s.armed() && reports.get(reports.size() - 1).armed, "DJI armed without enable");
+        byte[] r9 = s.nextPacket(9405, false);
+        check(r9 == null, "DJI sends no enable");
+    }
+}

@@ -2,7 +2,7 @@
 
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
 
-桌面与 Android 共用 `android/app/src/main/assets/motors.js`。当前电机界面用于经典 CAN 反馈监控与达妙状态查询；只有桌面端开发者模式提供受看门狗保护的使能、给定和停止，不提供回零、模式写入或完整参数管理界面。型号与量程见 [MOTOR_CATALOG.md](MOTOR_CATALOG.md)。
+桌面与 Android 共用 `android/app/src/main/assets/motors.js`。当前电机界面用于经典 CAN 反馈监控与达妙状态查询；桌面端与 Android 的开发者模式提供受看门狗保护的使能、给定和停止，不提供回零、模式写入或完整参数管理界面。型号与量程见 [MOTOR_CATALOG.md](MOTOR_CATALOG.md)。
 
 ## 按入口区分能力
 
