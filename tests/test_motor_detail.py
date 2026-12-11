@@ -13,6 +13,17 @@ with sync_playwright() as p:
  page.evaluate("onNative('state',{value:'ready',name:'底盘-CAN'});commitWatch({profile:'c620',id:1,name:'左轮'});commitWatch({profile:'c620',id:2,name:'右轮'});commitWatch({profile:'dm4310',id:3,name:'关节',master:0,mode:'mit',limits:{p:12.5,v:30,t:10}});commitWatch({profile:'dm4310',id:4,master:0,mode:'mit',limits:{p:12.5,v:30,t:10}});dashboardOpen(JSON.stringify(watchedMotors[0].config));onNative('detailSupport',{supported:true,channel:'设备 1 · 底盘-CAN'});onNative('telemetryMode',{mode:2})")
  assert page.locator('#view-detail').is_visible() and not page.locator('.tabs').is_visible() and not page.locator('#view-motor').is_visible()
  assert page.locator('#detailSource').inner_text()=='设备 1 · 底盘-CAN'
+ # Three peer tabs; developer mode is one of them, not a separate block.
+ assert page.locator('.detail-tabs [role=tab]').all_inner_texts()==['开发者模式','参数曲线','CAN 数据流']
+ assert page.locator('#detailChartsPanel').is_visible() and not page.locator('#detailDevPanel').is_visible()
+ page.locator('#detailDevTab').click()
+ assert page.locator('#detailDevTab').get_attribute('aria-selected')=='true' and page.locator('#detailChartsTab').get_attribute('aria-selected')=='false'
+ assert not page.locator('#detailChartsPanel').is_visible() and not page.locator('#detailStreamPanel').is_visible()
+ assert '开发者模式未开启' in page.locator('#detailDevHintText').inner_text()
+ assert page.locator('#mvcPanel').count()==1 and page.locator('#detailDevPanel #mvcPanel').count()==1
+ page.locator('#detailStreamTab').click()
+ assert page.locator('#detailStreamPanel').is_visible() and not page.locator('#detailDevPanel').is_visible()
+ page.locator('#detailChartsTab').click()
  assert not page.locator('#detailQueryPanel').is_visible()
  assert page.locator('#detailSampleSave').is_disabled()
  page.evaluate("onNative('detailSupport',{supported:true,maxHz:1000,channel:'设备 1 · 底盘-CAN'})")

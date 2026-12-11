@@ -641,7 +641,7 @@ public class MainActivity extends Activity {
     private void setDeveloperMode(boolean enabled){
         developerMode=enabled;
         for(DevicePanel p:panels)p.developerModeChanged(enabled);
-        if(enabled)Toast.makeText(this,"开发者模式已开启：可在「电机」页控制电机",Toast.LENGTH_SHORT).show();
+        if(enabled)Toast.makeText(this,"开发者模式已开启：可在电机详情页「开发者模式」标签控制电机",Toast.LENGTH_SHORT).show();
     }
     void appUpdateNotice(String message,boolean busy){
         if(homeReady)home.evaluateJavascript("window.appUpdateStatus&&window.appUpdateStatus("+JSONObject.quote(message)+","+busy+")",null);

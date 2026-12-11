@@ -66,9 +66,8 @@ const {chromium}=require('playwright');
   // Esc during a short drag that ends over the same card: no click/detail, and the armed motor still gets its stop.
   await page.evaluate(()=>{onNative('developerMode',{enabled:true});onNative('state',{value:'ready',name:'CAN',transport:'ble'});commitWatch({profile:'dm4310',id:1,name:'M',master:0x11,pollHz:100,mode:'mit',limits:{p:12.5,v:30,t:10},canPort:1});publishDashboard()});
   assert.deepEqual(await names(),['D','A','E','M']);
-  await page.click('#motorControlArm');
-  const arm=await page.evaluate(()=>calls.filter(c=>c[0]==='motorControl').at(-1)[1]);
-  await page.evaluate(k=>{onNative('motorControl',{armed:true,key:k,message:'已接管'});calls.length=0},arm.key);
+  const armKey=await page.evaluate(()=>JSON.stringify(watchedMotors.find(m=>m.config.name==='M').config));
+  await page.evaluate(k=>{motorControlSend({op:'arm',key:k});onNative('motorControl',{armed:true,key:k,message:'已接管'});calls.length=0},armKey);
   const m=await box(3);
   await page.mouse.move(m.x+30,m.y+30);await page.mouse.down();await page.mouse.move(m.x+50,m.y+42,{steps:4});
   assert.equal(await page.locator('.desktop-motor-ghost').count(),1);

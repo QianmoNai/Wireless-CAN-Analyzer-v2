@@ -105,7 +105,7 @@ function openMotorDetail(m){
  detailSeries=p.rawAngle?[{label:'机械角度',key:'position',unit:'raw',display:'angle'},{label:'输出转矩',key:'effort',unit:'raw',display:'effort'}]:p.family==='imu'?Motors.imuSeries():[{label:dm?'位置':'转子角度',key:'position',unit:dm?'rad':'°',display:'angle'},{label:'速度',key:'speed',unit:dm?'rad/s':'rpm',display:'speed'},{label:dm?'扭矩':'电流反馈',key:'effort',unit:dm?'N·m':'raw',display:'effort'},{label:dm?'温度 · 电机 / MOS':'温度',key:'temperature',extra:dm?'mosTemperature':null,unit:'°C',display:'temperature'}];
  const root=$('detailPlots');root.replaceChildren();for(const s of detailSeries){const card=document.createElement('article');card.className='detail-plot';card.tabIndex=0;card.setAttribute('role','button');card.setAttribute('aria-haspopup','dialog');card.setAttribute('aria-controls','detailChartFullscreen');card.setAttribute('aria-label','放大'+s.label+'曲线');card.innerHTML='<div class="detail-plot-title"><h3></h3><span class="detail-expand" aria-hidden="true">↗</span></div><div class="detail-number">—</div><div class="detail-scale"><span></span><span></span></div><svg viewBox="0 0 400 140" preserveAspectRatio="none" role="img"><path d="M0 20H400 M0 70H400 M0 120H400" stroke="#243044" stroke-dasharray="3 5"/><path class="trace" stroke="#65e6cb" stroke-width="2" fill="none" vector-effect="non-scaling-stroke"/><path class="trace-extra" stroke="#83aaff" stroke-width="2" fill="none" vector-effect="non-scaling-stroke"/></svg><div class="detail-axis"><span></span><span></span></div>';card.querySelector('h3').textContent=s.label+' · '+s.unit;card.querySelector('svg').setAttribute('aria-label',s.label+'动态曲线');card.addEventListener('click',()=>openDetailChart(s.key));card.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openDetailChart(s.key)}});root.append(card);s.card=card;}
  if(detailPlotObserver)for(const s of detailSeries)detailPlotObserver.observe(s.card);
- clearDetail();resetDetailStream();showDetailTab('charts');publishDashboard();if(window.CanAndroid&&typeof CanAndroid.showDetail==='function')CanAndroid.showDetail(JSON.stringify(c));
+ clearDetail();resetDetailStream();showDetailTab(detailDefaultTab(c));publishDashboard();if(window.CanAndroid&&typeof CanAndroid.showDetail==='function')CanAndroid.showDetail(JSON.stringify(c));
  window.scrollTo(0,0);refreshDetail();
 }
 function closeMotorDetail(notify=true,target='motor'){closeDetailChartFullscreen();if(!detailMotor)return;if(detailPlotObserver)detailPlotObserver.disconnect();cancelDetailPaint();detailMotor=null;detailReady=false;clearDetail();resetDetailStream();document.body.classList.remove('motor-detail');renderChannelTab(target);if(notify&&window.CanAndroid&&typeof CanAndroid.leaveDetail==='function')CanAndroid.leaveDetail()}
@@ -202,7 +202,7 @@ function drawDetailSeries(s,root,points,span,start,width,height){
 }
 function detailQueryToggle(enabled){if(detailMotor)setMotorPolling(JSON.stringify(detailMotor.config),enabled)}
 function detailQueryRate(hz){if(detailMotor)setMotorQueryHz(JSON.stringify(detailMotor.config),hz);refreshDetail()}
-setInterval(()=>{if(!detailMotor)return;if(!connected){closeDetailChartFullscreen();if(detailSamples.length||detailReady){detailReady=false;clearDetail();resetDetailStream();resetDetailRates();}}requestDetailPaint()},100);
+setInterval(()=>{if(!detailMotor)return;refreshDetailDevHint();if(!connected){closeDetailChartFullscreen();if(detailSamples.length||detailReady){detailReady=false;clearDetail();resetDetailStream();resetDetailRates();}}requestDetailPaint()},100);
 
 // Reuse event11 payloads: no second subscription or additional BLE traffic.
 const detailFrameHistory=new RingBuffer(rxSaveLimit);
@@ -212,11 +212,30 @@ let detailStreamPaintAt=0;
 const detailStreamPageSize=40;
 const detailStreamRows=[];
 let detailStreamEmpty=null;
+// Three peer tabs: developer mode (visual control), charts and CAN stream.
 function showDetailTab(tab){
  closeDetailChartFullscreen();
- const stream=tab==='stream';$('detailChartsPanel').hidden=stream;$('detailStreamPanel').hidden=!stream;
- $('detailChartsTab').setAttribute('aria-selected',String(!stream));$('detailStreamTab').setAttribute('aria-selected',String(stream));
- if(stream)renderDetailStream();else drawDetail();
+ if(tab!=='dev'&&tab!=='stream')tab='charts';
+ for(const [name,panel,button] of [['dev','detailDevPanel','detailDevTab'],['charts','detailChartsPanel','detailChartsTab'],['stream','detailStreamPanel','detailStreamTab']]){
+  $(panel).hidden=name!==tab;$(button).setAttribute('aria-selected',String(name===tab));
+ }
+ if(tab==='stream')renderDetailStream();else if(tab==='charts')drawDetail();else refreshDetailDevHint();
+}
+// The developer tab always exists; while visual control is unavailable it says why.
+let detailDeveloperMode=false;
+window.addEventListener('developermode',e=>{detailDeveloperMode=!!(e.detail&&e.detail.enabled);refreshDetailDevHint()});
+function detailDevMessage(){
+ if(!detailDeveloperMode)return '开发者模式未开启。请先在「应用设置」中开启（会弹出风险提示），开启后可在这里直接控制当前电机。';
+ const c=detailMotor&&detailMotor.config,p=c&&Motors.profiles[c.profile];
+ if(p&&(p.family==='imu'||c.profile==='dm_imu_l1'))return 'IMU 不支持电机控制。';
+ return '当前型号不支持可视化控制；支持达妙电机和大疆 C620 / C610 / GM6020。';
+}
+// With developer mode on, a controllable motor opens on its control tab.
+function detailDefaultTab(c){return detailDeveloperMode&&typeof motorVisualControllable==='function'&&motorVisualControllable(c)?'dev':'charts'}
+function refreshDetailDevHint(){
+ const box=$('detailDevHint');if(!box)return;
+ const control=$('mvcPanel'),show=!control||control.hidden;
+ box.hidden=!show;if(show)$('detailDevHintText').textContent=detailDevMessage();
 }
 function resetDetailStream(){
  detailFrameHistory.resize(rxSaveLimit);detailFrameHistory.clear();detailStreamFrozen=null;detailStreamPage=0;detailStreamDirty=true;
