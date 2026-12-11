@@ -126,7 +126,7 @@ if(typeof document==='undefined'||!document.getElementById('view-detail'))return
 const PID_MAX=1e6,MIN_SAMPLE_HZ=50,STALE_MS=300,FIRST_FEEDBACK_MS=800,KEEPALIVE_MS=250,TTL_MS=300,MODE_READ_MS=1200,HISTORY_MS=10000;
 let developer=false,motor=null,key='',driveMode=null,modeSource='',modeTimer=0,modeTries=0,modeWaitSince=0;
 let nudgeScale=1,nudgeRepeat=0,nudgePress=null;
-let faultSamples=0,faultStamp=0,phase='idle',settings=null,sp=null,loop=0,keepalive=0,housekeeping=0,st=null,armedAt=0,lastTick=0,lastSample=0,history=[];
+let pendingKind=null,faultSamples=0,faultStamp=0,phase='idle',settings=null,sp=null,loop=0,keepalive=0,housekeeping=0,st=null,armedAt=0,lastTick=0,lastSample=0,history=[];
 const send=request=>{if(typeof root.motorControlSend==='function')root.motorControlSend(request)};
 const el=id=>document.getElementById(id);
 
@@ -362,7 +362,16 @@ function setTarget(value){
  const [lo,hi]=targetRange();if(!Number.isFinite(value))return;
  settings.target=clamp(value,lo,hi);el('mvcTarget').value=el('mvcTargetNumber').value=targetText(settings.target);
 }
+// While running, a switch is applied by the next control step, after it has
+// taken the latest feedback: the range check, the new target and the next
+// output all use the same sample (a sample landing between two steps cannot
+// slip past the check).
 function selectKind(kind){
+ if(!sp||!sp.kinds.includes(kind)||settings.kind===kind)return;
+ if(st){pendingKind=kind;return}
+ applyKind(kind);
+}
+function applyKind(kind){
  if(!sp||!sp.kinds.includes(kind)||settings.kind===kind)return;
  // The present position must be a valid target as it is: clamping it into the
  // travel window would command a move the moment the mode changes.
@@ -416,13 +425,13 @@ function arm(){
  send({op:'arm',key,target});
 }
 function begin(){
- phase='waiting';armedAt=Date.now();st=null;lastTick=0;lastSample=0;faultSamples=0;faultStamp=0;history=[];
+ phase='waiting';armedAt=Date.now();st=null;pendingKind=null;lastTick=0;lastSample=0;faultSamples=0;faultStamp=0;history=[];
  clearInterval(keepalive);keepalive=setInterval(()=>send({op:'keepalive'}),KEEPALIVE_MS);
  clearInterval(loop);loop=setInterval(tick,1000/Number(el('mvcRate').value));
  sync();
 }
 function halt(){
- clearInterval(loop);clearInterval(keepalive);loop=keepalive=0;
+ clearInterval(loop);clearInterval(keepalive);loop=keepalive=0;pendingKind=null;
  if(active()){phase='idle';st=null;sync()}
 }
 function stopMotor(reason,state){
@@ -475,6 +484,7 @@ function tick(){
  }
  if(m.unwrap)st.unwrap=m.unwrap;
  st.pos=m.pos;st.speed=m.speed;
+ if(pendingKind){const k=pendingKind;pendingKind=null;applyKind(k)}
  const dt=lastTick?Math.min(.2,(now-lastTick)/1000):0;lastTick=now;
  // step() works relative to the takeover position.
  const values=step(sp,settings.kind==='position'?{...settings,target:settings.target-st.start}:settings,st,{pos:st.pos-st.start,speed:st.speed},dt);
