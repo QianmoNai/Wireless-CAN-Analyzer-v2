@@ -39,6 +39,15 @@ public class FirmwareTargetTest {
   check(target.blocks("panel1","192.168.1.21"),"owner cannot reconnect anywhere during the upgrade");
   check(target.busy(),"config import is blocked while running");
   check(target.release(second)&&!target.busy()&&!target.blocks("panel2","192.168.1.20"),"released after the result");
+  // Different spellings of one IPv4 endpoint are the same analyzer.
+  check(LanTransport.canonicalIp("192.168.01.122").equals("192.168.1.122")&&LanTransport.canonicalIp("010.000.001.007").equals("10.0.1.7"),"canonical ip");
+  int spelled=target.reserve("panel1","192.168.001.122");
+  check(spelled!=0&&target.ip().equals("192.168.1.122"),"reservation stores the canonical ip");
+  for(String same:new String[]{"192.168.1.122","192.168.01.122","192.168.001.122"})check(target.blocks("panel2",same),"same endpoint blocked: "+same);
+  check(!target.blocks("panel2","192.168.1.123")&&!target.blocks("panel2","192.168.11.22"),"different endpoints stay available");
+  check(target.blocks("panel2","not-an-ip"),"unparsable address is held");
+  check(target.release(spelled),"release spelled");
+  check(target.reserve("panel1","192.168.1.256")==0,"invalid ip cannot be reserved");
   check(target.reserve("panel1","")==0&&target.reserve(null,"192.168.1.20")==0,"needs a panel and ip");
   System.out.println("FirmwareTarget: unique request codes, pick/cancel/reselect, stale results, pinned IP and import guard PASS");
  }

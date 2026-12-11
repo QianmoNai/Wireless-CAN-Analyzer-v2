@@ -934,7 +934,7 @@ public class MainActivity extends Activity {
     }
     private void connectLan(String ip){
         if(closed||!foreground||!pageReady||configBusy||networkBusy()||ready||lanConnecting)return;
-        try{LanTransport.validateIp(ip);}catch(IllegalArgumentException e){error(e.getMessage());return;}
+        try{ip=LanTransport.canonicalIp(ip);}catch(IllegalArgumentException e){error(e.getMessage());return;}
         // Hold the upgrading analyzer's address for the whole transfer and post-reboot check.
         if(firmwareTarget.blocks(this,ip)){error(firmwareTarget.owns(this)?"固件升级进行中，请等待结果后再连接":"分析仪 "+ip+" 正在升级固件，请等待结果后再连接");return;}
         for(DevicePanel p:panels)if(p!=this&&(p.ready||p.lanConnecting)&&ip.equals(p.networkIp)){error("分析仪已由设备 "+p.slot+" 连接");return;}

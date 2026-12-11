@@ -22,6 +22,8 @@ final class LanTransport implements AutoCloseable {
  LanTransport(Listener listener){this(listener,ip->new Socket());}
  LanTransport(Listener listener,SocketOpener sockets){this.listener=listener;this.sockets=Objects.requireNonNull(sockets);}
  static String validateIp(String ip){if(ip==null||!ip.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}"))throw new IllegalArgumentException("请输入设备的 IPv4 地址");for(String part:ip.split("\\."))if(Integer.parseInt(part)>255)throw new IllegalArgumentException("IP 地址无效");return ip;}
+ /** One spelling per endpoint: "192.168.01.122" and "192.168.1.122" are the same device. */
+ static String canonicalIp(String ip){validateIp(ip);StringBuilder out=new StringBuilder();for(String part:ip.split("\\.")){if(out.length()>0)out.append('.');out.append(Integer.parseInt(part));}return out.toString();}
  void connect(String ip,int port){new Thread(()->{
   try{
    validateIp(ip);

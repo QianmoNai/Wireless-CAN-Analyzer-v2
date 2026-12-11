@@ -15,7 +15,8 @@ final class FirmwareTarget<P> {
  /** Returns a non-zero operation id, or 0 when another upgrade holds the reservation. */
  synchronized int reserve(P panel,String targetIp){
   if(owner!=null||panel==null||targetIp==null||targetIp.isEmpty())return 0;
-  owner=panel;ip=targetIp;phase=Phase.PICKING;
+  String canonical=canonical(targetIp);if(canonical==null)return 0;
+  owner=panel;ip=canonical;phase=Phase.PICKING;
   if(++operation==0)operation=1;
   return operation;
  }
@@ -29,5 +30,11 @@ final class FirmwareTarget<P> {
  synchronized Phase phase(){return phase;}
  synchronized boolean owns(P panel){return owner!=null&&owner==panel;}
  /** A connection from this panel to this IP would disturb the upgrade. */
- synchronized boolean blocks(P panel,String targetIp){return owner!=null&&(owner==panel||ip.equals(targetIp));}
+ synchronized boolean blocks(P panel,String targetIp){
+  if(owner==null)return false;if(owner==panel)return true;
+  String canonical=canonical(targetIp);
+  // An address that cannot be parsed cannot be connected either; hold it anyway.
+  return canonical==null||ip.equals(canonical);
+ }
+ private static String canonical(String ip){try{return LanTransport.canonicalIp(ip);}catch(RuntimeException e){return null;}}
 }
