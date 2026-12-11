@@ -143,7 +143,7 @@ Qt CAN 台架支持 `--zoom 1.5`、`--detail-window 60` 和 `--freeze-after 45 -
 
 `BleNotificationsTest` 运行实际 Android 纯 Java 拆包器，覆盖旧/批量 UUID 选择、MTU23 单条、2/10/12 条通知、顺序、分拆所有权及整包非法时零投递。实体安卓测试另需手机和授权 ADB，主机测试不能替代手机 GATT 协商与吞吐验证。
 
-`LanSubnetTest` 覆盖 IPv4 非整字节前缀和边界、IPv6/默认路由排除。`LanTransportTest` 使用真实本地 TLS 服务器验证 socket 注入仍执行证书和令牌校验，并检查空闲连接可及时关闭；Android 的 Conscrypt 与主线程网络限制仍须手机检查。
+`LanSubnetTest` 覆盖 IPv4 非整字节前缀和边界、IPv6/默认路由排除。`LanTransportTest` 使用真实本地 TLS 服务器验证 socket 注入仍执行证书和令牌校验，并检查空闲连接可及时关闭；Android 的 Conscrypt 与主线程网络限制仍须手机检查。`FirmwareOtaTest` 用按 `firmware_ota.c` 行为的本地 TLS 对端验证手机 Wi-Fi OTA：镜像校验、传输哈希、设备拒绝、已是目标构建、BOOT 回执完整 / 半截 / 缺失 / FAIL 四种情况以及提交后取消；`test_android_firmware_ota.cjs` 检查设置页入口只在安卓桥接存在且 Wi-Fi 已连接时可用。
 
 ### Android CAN 实机六阶段
 

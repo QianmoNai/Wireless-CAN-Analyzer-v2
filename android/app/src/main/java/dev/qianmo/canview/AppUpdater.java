@@ -22,7 +22,7 @@ import java.util.*;
  * shows its own confirmation.
  */
 final class AppUpdater {
-    static final int PICK_APK=22,UNKNOWN_SOURCES=23;
+    static final int PICK_APK=RequestCodes.PICK_APK,UNKNOWN_SOURCES=RequestCodes.UNKNOWN_SOURCES;
     private final MainActivity activity;
     private int generation;
     private boolean busy,closed;
