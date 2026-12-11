@@ -159,6 +159,23 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.mouse.move(box.x+2,midY);await page.mouse.down();await page.waitForTimeout(100);await page.mouse.move(box.x-3,midY);await page.waitForTimeout(500);await page.mouse.up();
   assert.equal(await targetNow(),leftAt,'a tap that slides out before repeating does nothing');
   await page.click('#mvcPlus');assert.equal(await targetNow(),Number((leftAt+.01).toPrecision(12)),'a plain tap still steps');
+  // A cancelled press stays cancelled however long it is held: slide out, wait
+  // past any timeout, slide back and release on the button → no extra step.
+  const before=await targetNow();
+  await page.mouse.move(box.x+2,midY);await page.mouse.down();await page.waitForTimeout(600);
+  await page.mouse.move(box.x-3,midY);const outAt=await targetNow();assert(outAt>before);
+  await page.waitForTimeout(1200);await page.mouse.move(box.x+box.width/2,midY);await page.waitForTimeout(100);await page.mouse.up();await page.waitForTimeout(150);
+  assert.equal(await targetNow(),outAt,'no step when a cancelled press is released back on the button');
+  await page.click('#mvcPlus');assert.equal(await targetNow(),Number((outAt+.01).toPrecision(12)),'the next tap steps');
+  await page.focus('#mvcPlus');await page.keyboard.press('Enter');assert.equal(await targetNow(),Number((outAt+.02).toPrecision(12)),'keyboard activation steps');
+  // Same with real touch input (implicit capture, held 1.25 s outside, lifted outside).
+  const cdp=await page.context().newCDPSession(page),touch=(type,x)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y:midY}]});
+  const touchBefore=await targetNow();
+  await touch('touchStart',box.x+2);await page.waitForTimeout(600);await touch('touchMove',box.x-3);const touchOut=await targetNow();assert(touchOut>touchBefore,'touch hold repeats');
+  await page.waitForTimeout(1250);await touch('touchEnd');await page.waitForTimeout(300);
+  assert.equal(await targetNow(),touchOut,'touch: no steps after sliding out, none on lift');
+  await touch('touchStart',box.x+box.width/2);await touch('touchEnd');await page.waitForTimeout(300);
+  assert.equal(await targetNow(),Number((touchOut+.01).toPrecision(12)),'touch: the next tap steps once');
   // Tiny limits: the target shows the finest step (±0.01 N·m → fine 0.00001).
   await page.evaluate(()=>{const t=document.getElementById('mvcOutLimit');t.value='0.01';t.dispatchEvent(new Event('change'))});
   await page.click('#mvcZero');await page.click('#mvcSteps button:nth-child(1)');
@@ -166,6 +183,16 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   const targetField=()=>page.locator('#mvcTargetNumber').inputValue();
   await page.click('#mvcPlus');assert.equal(await targetField(),'0.00001');
   await page.click('#mvcPlus');assert.equal(await targetField(),'0.00002');
+  await page.click('#mvcMinus');await page.click('#mvcMinus');assert.equal(await targetField(),'0');
+  assert.equal(await page.locator('#mvcTarget').inputValue(),'0','slider follows the field');
+  // Even smaller (0.0001 → fine 1e-7): labels and fields stay plain non-zero decimals.
+  await page.evaluate(()=>{const t=document.getElementById('mvcOutLimit');t.value='0.0001';t.dispatchEvent(new Event('change'))});
+  assert.equal((await page.locator('#mvcPlus').textContent()).trim(),'＋ 0.0000001');
+  assert.equal(await page.locator('#mvcPlus').getAttribute('aria-label'),'增加 0.0000001 N·m');
+  assert.deepEqual(await page.locator('#mvcSteps button').allTextContents(),['0.0000001 N·m','0.000001 N·m','0.00001 N·m']);
+  await page.click('#mvcPlus');assert.equal(await targetField(),'0.0000001');
+  assert.equal(Number(await page.locator('#mvcTarget').inputValue()),1e-7,'slider value is not quantized away');
+  await page.click('#mvcPlus');assert.equal(await targetField(),'0.0000002');
   await page.click('#mvcMinus');await page.click('#mvcMinus');assert.equal(await targetField(),'0');
   await page.evaluate(()=>{const t=document.getElementById('mvcOutLimit');t.value='2';t.dispatchEvent(new Event('change'))});
   await page.click('#mvcSteps button:nth-child(2)');

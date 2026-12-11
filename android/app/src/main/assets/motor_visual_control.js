@@ -125,7 +125,7 @@ if(typeof document==='undefined'||!document.getElementById('view-detail'))return
 // Position unwrapping and the stale-feedback check need dense feedback.
 const PID_MAX=1e6,MIN_SAMPLE_HZ=50,STALE_MS=300,FIRST_FEEDBACK_MS=800,KEEPALIVE_MS=250,TTL_MS=300,MODE_READ_MS=1200,HISTORY_MS=10000;
 let developer=false,motor=null,key='',driveMode=null,modeSource='',modeTimer=0,modeTries=0,modeWaitSince=0;
-let nudgeScale=1,nudgeRepeat=0,nudgeRepeated=false,nudgePointer=null,nudgeSuppressTimer=0;
+let nudgeScale=1,nudgeRepeat=0,nudgePress=null;
 let faultSamples=0,faultStamp=0,phase='idle',settings=null,sp=null,loop=0,keepalive=0,housekeeping=0,st=null,armedAt=0,lastTick=0,lastSample=0,history=[];
 const send=request=>{if(typeof root.motorControlSend==='function')root.motorControlSend(request)};
 const el=id=>document.getElementById(id);
@@ -307,7 +307,7 @@ function blocker(){
 function configureTarget(){
  const [lo,hi,unit,label]=targetRange(),t=el('mvcTarget'),n=el('mvcTargetNumber');
  settings.target=clamp(settings.target,lo,hi);
- t.min=n.min=lo;t.max=n.max=hi;t.step=(hi-lo)/400||'any';n.step='any';t.value=n.value=targetText(settings.target);
+ t.min=n.min=lo;t.max=n.max=hi;t.step=n.step='any';t.value=n.value=targetText(settings.target);
  configureNudges();
  el('mvcTargetLabel').textContent=label+' · '+unit;
  for(const b of el('mvcKinds').children)b.setAttribute('aria-pressed',String(b.dataset.kind===settings.kind));
@@ -315,14 +315,18 @@ function configureTarget(){
 }
 // Target shown with enough decimals for the finest step (at least 4), so every
 // press stays visible even with tiny limits.
-function targetDecimals(){const s=currentNudge(NUDGE_SCALES[0]);return s>0?Math.min(12,Math.max(4,-Math.floor(Math.log10(s)))):4}
-function targetText(v){return Number(v.toFixed(targetDecimals()))}
+function targetDecimals(){const s=currentNudge(NUDGE_SCALES[0]);return s>0?Math.min(15,Math.max(4,stepDecimals(s))):4}
+function targetText(v){return fixedText(v,targetDecimals())}
+// Plain decimal text (never 1e-7), trailing zeros dropped.
+function fixedText(v,d){if(!Number.isFinite(v))return '—';let t=v.toFixed(d);if(d>0)t=t.replace(/0+$/,'').replace(/\.$/,'');return t==='-0'?'0':t}
+function stepDecimals(s){return Math.max(0,-Math.floor(Math.log10(s)+1e-9))}
+function stepText(s){return fixedText(s,stepDecimals(s))}
 function currentNudge(scale){const [lo,hi]=targetRange();return nudgeStep(lo,hi,scale===undefined?nudgeScale:scale)}
 function configureNudges(){
  const unit=targetRange()[2],stepNow=currentNudge();
- el('mvcMinus').textContent='− '+number(stepNow,6);el('mvcPlus').textContent='＋ '+number(stepNow,6);
- el('mvcMinus').setAttribute('aria-label','减少 '+number(stepNow,6)+' '+unit);el('mvcPlus').setAttribute('aria-label','增加 '+number(stepNow,6)+' '+unit);
- for(const b of el('mvcSteps').children){const s=Number(b.dataset.scale);b.textContent=number(currentNudge(s),6)+' '+unit;b.setAttribute('aria-pressed',String(s===nudgeScale))}
+ el('mvcMinus').textContent='− '+stepText(stepNow);el('mvcPlus').textContent='＋ '+stepText(stepNow);
+ el('mvcMinus').setAttribute('aria-label','减少 '+stepText(stepNow)+' '+unit);el('mvcPlus').setAttribute('aria-label','增加 '+stepText(stepNow)+' '+unit);
+ for(const b of el('mvcSteps').children){const s=Number(b.dataset.scale);b.textContent=stepText(currentNudge(s))+' '+unit;b.setAttribute('aria-pressed',String(s===nudgeScale))}
 }
 function nudge(dir){const s=currentNudge();if(s>0)setTarget(nudgeTarget(settings.target,s,dir))}
 function stopNudgeRepeat(){clearTimeout(nudgeRepeat);clearInterval(nudgeRepeat);nudgeRepeat=0}
@@ -446,7 +450,7 @@ function paint(){
  if(panel.hidden||!motor)return;
  const k=settings&&settings.kind,unit=!sp||sp.error||sp.needMode?'':k==='torque'?(sp.family==='dji'?'raw':sp.outUnit):k==='speed'?sp.speedUnit:sp.posUnit;
  const running=phase==='running'&&st;
- el('mvcTargetValue').textContent=running?(k==='torque'&&sp.family==='dji'?number(st.output):number(st.ref,targetDecimals()))+' '+unit:settings?number(settings.target,targetDecimals())+' '+unit:'—';
+ el('mvcTargetValue').textContent=running?(k==='torque'&&sp.family==='dji'?number(st.output):targetText(st.ref))+' '+unit:settings?targetText(settings.target)+' '+unit:'—';
  const v=motor.feedback&&motor.feedback.values;
  const actual=k==='torque'?v&&v.effort:k==='speed'?v&&v.speed:running?st.pos-st.start:null;
  el('mvcActualValue').textContent=(Number.isFinite(actual)?number(actual)+' '+(k==='torque'&&sp.family==='dji'?'raw':unit):'—')+(k==='torque'&&sp&&sp.family==='dji'?' · 反馈电流':'');
@@ -467,24 +471,28 @@ el('mvcTargetNumber').onchange=e=>setTarget(Number(e.target.value));
 // Tap = one step; hold = repeat (after 400 ms, every 80 ms) until released or
 // the finger leaves the button. Touch captures the pointer implicitly, so
 // pointerleave only comes on lift: pointermove checks the button bounds itself.
-// After a hold or a slide-out the trailing click is swallowed.
-function endNudgeGesture(suppress){
- stopNudgeRepeat();nudgePointer=null;
- if(suppress)nudgeRepeated=true;
- clearTimeout(nudgeSuppressTimer);if(nudgeRepeated)nudgeSuppressTimer=setTimeout(()=>{nudgeRepeated=false},600);
-}
+// A press that repeated or left the button gives no step on its own click,
+// however long it is held afterwards and wherever it is released. The mark
+// lives until the next press; keyboard clicks (detail 0) always step.
+function cancelNudgePress(){stopNudgeRepeat();if(nudgePress)nudgePress.swallow=true}
 for(const b of panel.querySelectorAll('[data-nudge]')){
  const dir=Number(b.dataset.nudge);
- b.onclick=()=>{if(nudgeRepeated){nudgeRepeated=false;clearTimeout(nudgeSuppressTimer);return}nudge(dir)};
- b.onpointerdown=e=>{if(e.button!==0||b.disabled)return;stopNudgeRepeat();clearTimeout(nudgeSuppressTimer);nudgeRepeated=false;nudgePointer=e.pointerId;
-  nudgeRepeat=setTimeout(()=>{nudgeRepeated=true;nudge(dir);nudgeRepeat=setInterval(()=>{if(b.disabled)return stopNudgeRepeat();nudge(dir)},80)},400)};
+ b.onclick=e=>{if(e.detail>0&&nudgePress&&nudgePress.button===b&&nudgePress.swallow)return;nudge(dir)};
+ b.onpointerdown=e=>{
+  stopNudgeRepeat();nudgePress=null;
+  if(e.button!==0||b.disabled)return;
+  const press=nudgePress={id:e.pointerId,button:b,swallow:false,live:true};
+  nudgeRepeat=setTimeout(()=>{press.swallow=true;nudge(dir);nudgeRepeat=setInterval(()=>{if(b.disabled)return stopNudgeRepeat();nudge(dir)},80)},400);
+ };
+ const mine=e=>nudgePress&&nudgePress.button===b&&nudgePress.live&&e.pointerId===nudgePress.id;
  b.addEventListener('pointermove',e=>{
-  if(e.pointerId!==nudgePointer)return;
+  if(!mine(e))return;
   const r=b.getBoundingClientRect();
-  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)endNudgeGesture(true);
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom){cancelNudgePress();nudgePress.live=false}
  });
- b.addEventListener('pointerleave',e=>{if(e.pointerId===nudgePointer)endNudgeGesture(true)});
- for(const type of ['pointerup','pointercancel'])b.addEventListener(type,e=>{if(e.pointerId===nudgePointer)endNudgeGesture(type==='pointercancel')});
+ b.addEventListener('pointerleave',e=>{if(mine(e)){cancelNudgePress();nudgePress.live=false}});
+ b.addEventListener('pointerup',e=>{if(mine(e)){stopNudgeRepeat();nudgePress.live=false}});
+ b.addEventListener('pointercancel',e=>{if(mine(e)){cancelNudgePress();nudgePress.live=false}});
  b.oncontextmenu=e=>e.preventDefault();
 }
 for(const b of el('mvcSteps').children)b.onclick=()=>{nudgeScale=Number(b.dataset.scale);if(settings)configureNudges()};
