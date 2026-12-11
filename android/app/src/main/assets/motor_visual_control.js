@@ -206,14 +206,15 @@ function tuningMode(){return sp&&sp.family==='dji'?'dji':driveMode}
 function savedTuning(){
  try{const all=root.ConfigIO&&ConfigIO.readField('controlTuning'),t=all&&all[ConfigIO.motorRateKey(motor.config)];return t&&t[tuningMode()]||null}catch(e){return null}
 }
+// Without a saved entry the motor / mode starts from the defaults, including 50 Hz.
 function applyTuning(t){
+ if(!active())el('mvcRate').value=String(t&&t.rate||50);
  if(!t)return;
  if(t.kind&&sp.kinds.includes(t.kind))settings.kind=t.kind;
  if(Number.isFinite(t.outLimit))settings.outLimit=clamp(t.outLimit,0,sp.outMax);
  if(Number.isFinite(t.speedLimit))settings.speedLimit=clamp(t.speedLimit,0,sp.speedMax);
  if(Number.isFinite(t.travel))settings.travel=clamp(t.travel,0,sp.travelMax);
  if(sp.host){if(t.speed)settings.speed={...t.speed};if(t.position)settings.position={...t.position}}
- if(t.rate&&!active())el('mvcRate').value=String(t.rate);
 }
 function saveTuning(){
  if(!root.ConfigIO||!motor||!settings||!sp||sp.error||sp.needMode)return;

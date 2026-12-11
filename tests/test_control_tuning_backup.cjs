@@ -52,6 +52,9 @@ const IO=require('../android/app/src/main/assets/config_io.js');
   // Another motor keeps its own defaults; coming back restores the first motor's values.
   await source.evaluate(()=>{closeMotorDetail();openMotorDetail(watchedMotors[1])});
   assert.equal(await source.locator('#mvcSpKp').inputValue(),'30','GM6020 default speed Kp');
+  assert.equal(await source.locator('#mvcRate').inputValue(),'50','an untuned motor starts at 50 Hz, not the previous motor\'s rate');
+  await set(source,'mvcSpKp','31');
+  assert.equal(await source.evaluate(()=>ConfigIO.exportChannel(1,'','').controlTuning[ConfigIO.motorRateKey(watchedMotors[1].config)].dji.rate),50);
   await source.evaluate(()=>{closeMotorDetail();openMotorDetail(watchedMotors[0])});
   assert.deepEqual(await fields(source),tuned,'saved tuning restored when the detail page reopens');
   assert.equal(await source.locator('#mvcKinds button[aria-pressed="true"]').textContent(),'位置控制');
@@ -83,10 +86,36 @@ const IO=require('../android/app/src/main/assets/config_io.js');
   const after=await target.evaluate(()=>ConfigIO.exportChannel(1,'底盘','').controlTuning);
   assert.deepEqual(Object.keys(after),[gmKey]);assert.equal(after[gmKey].dji.speed.kp,13);
 
+  // Removing a motor drops its tuning at once; undo brings it back; a new motor at the same address starts from defaults.
+  const removal=await open('removal.local');
+  await removal.evaluate(()=>{commitWatch({profile:'c620',name:'A',id:1,canPort:1});onNative('developerMode',{enabled:true});openMotorDetail(watchedMotors[0])});
+  await set(removal,'mvcSpKp','7.5');
+  const aKey=await removal.evaluate(()=>ConfigIO.motorRateKey(watchedMotors[0].config));
+  await removal.evaluate(()=>{closeMotorDetail();removeWatchedMotor(watchedMotors[0])});
+  assert.deepEqual(await removal.evaluate(()=>ConfigIO.readField('controlTuning')),{},'stored tuning pruned with the roster');
+  await removal.evaluate(()=>undoWatchRemove());
+  assert.equal(await removal.evaluate(k=>ConfigIO.readField('controlTuning')[k].dji.speed.kp,aKey),7.5,'undo restores the tuning');
+  await removal.evaluate(()=>{removeWatchedMotor(watchedMotors[0]);commitWatch({profile:'c620',name:'B',id:1,canPort:1});openMotorDetail(watchedMotors[0])});
+  assert.equal(await removal.locator('#mvcSpKp').inputValue(),'4','re-added address gets the C620 default');
+
+  // Damiao: a drive mode opened for the first time starts at 50 Hz and its own defaults.
+  const dm=await open('dm.local');
+  await dm.evaluate(()=>{commitWatch({profile:'dm4310',id:1,master:0x11,pollHz:100,mode:'mit',limits:{p:12.5,v:30,t:10},canPort:1});onNative('developerMode',{enabled:true});openMotorDetail(watchedMotors[0])});
+  await set(dm,'mvcManualSelect','mit');
+  await set(dm,'mvcRate','100');await set(dm,'mvcSpeedLimit','4');
+  await set(dm,'mvcManualSelect','velocity');
+  assert.equal(await dm.locator('#mvcRate').inputValue(),'50');
+  await set(dm,'mvcSpeedLimit','3');
+  const dmTuning=await dm.evaluate(()=>ConfigIO.exportChannel(1,'','').controlTuning[ConfigIO.motorRateKey(watchedMotors[0].config)]);
+  assert.equal(dmTuning.mit.rate,100);assert.equal(dmTuning.mit.speedLimit,4);
+  assert.equal(dmTuning.velocity.rate,50);assert.equal(dmTuning.velocity.speedLimit,3);
+  await set(dm,'mvcManualSelect','mit');
+  assert.equal(await dm.locator('#mvcRate').inputValue(),'100','switching back restores the MIT rate');
+
   // Out-of-range PID input is rejected and not saved.
   await set(target,'mvcSpKp','2000000');
   assert.equal(await target.evaluate(k=>ConfigIO.readField('controlTuning')[k].dji.speed.kp,gmKey),13);
   assert.deepEqual(errors,[]);
-  console.log('Control tuning backup: per-motor/per-mode save, restore on reopen, export/parse/install round trip, roster pruning, validation, no motor commands PASS');
+  console.log('Control tuning backup: per-motor/per-mode save, restore on reopen, export/parse/install round trip, roster pruning, removal / undo / re-add, per-mode default rate, validation, no motor commands PASS');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});

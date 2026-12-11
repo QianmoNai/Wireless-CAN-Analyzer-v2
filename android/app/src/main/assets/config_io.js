@@ -72,11 +72,15 @@ function backup(raw){obj(raw,'配置文件');if(raw.format!=='can-scope-config')
 function parse(text){if(typeof text!=='string'||text.length>1048576)fail('配置文件超过 1 MB');return backup(JSON.parse(text.replace(/^\uFEFF/,'')))}
 function readRecord(){const text=localStorage.getItem(KEY);return text?obj(JSON.parse(text),'本地配置'):null}
 function readField(key){const saved=readRecord();return saved?saved[key]:JSON.parse(localStorage.getItem(key)||'null')}
-function writeField(key,value){const saved=readRecord()||{watchedMotors:readField('watchedMotors')||[],historyLimits:readField('historyLimits')||{rx:300,tx:300}};saved[key]=value;localStorage.setItem(KEY,JSON.stringify(saved))}
+function writeFields(values){const saved=readRecord()||{watchedMotors:readField('watchedMotors')||[],historyLimits:readField('historyLimits')||{rx:300,tx:300}};Object.assign(saved,values);localStorage.setItem(KEY,JSON.stringify(saved))}
+function writeField(key,value){writeFields({[key]:value})}
+// Roster save: tuning of motors no longer listed is dropped in the same write,
+// so a removed motor's PID never comes back with a new motor at that address.
+function writeRoster(configs){const keys=new Set(configs.map(motorRateKey)),old=readField('controlTuning')||{},tuning={};for(const k in old)if(keys.has(k))tuning[k]=old[k];writeFields({watchedMotors:configs,controlTuning:tuning})}
 function install(raw,revision){try{const c=channel(raw);if(typeof revision!=='string'||!revision)fail('缺少导入标识');let old=null;try{old=readRecord()}catch(e){}if(old&&old.revision===revision)return {ok:true,reload:false};
  // One atomic localStorage replacement: no half-written roster/limits pair.
  localStorage.setItem(KEY,JSON.stringify({revision,watchedMotors:c.motors,historyLimits:c.historyLimits,detailRates:c.detailRates||{},controlTuning:c.controlTuning||{}}));return {ok:true,reload:true};
  }catch(e){return {ok:false,error:e.message}}}
 function exportChannel(slot,name,address,lastSuccessfulDevice){if(typeof watchBusy==='function'&&watchBusy())fail('请等待设备 '+slot+' 的操作完成再导出');return channel({slot,name,address,lastSuccessfulDevice,historyLimits:{rx:rxSaveLimit,tx:txSaveLimit},motors:watchedMotors.map(m=>m.config),detailRates:readField('detailRates')||{},controlTuning:readField('controlTuning')||{}})}
-const api={motorRateKey,tuningEntry,backup,parse,channel,readField,writeField,install,exportChannel};root.ConfigIO=api;if(typeof module!=='undefined')module.exports=api;
+const api={motorRateKey,tuningEntry,backup,parse,channel,readField,writeField,writeRoster,install,exportChannel};root.ConfigIO=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window==='undefined'?globalThis:window);
