@@ -109,6 +109,11 @@ class Channel:
         self.usb_wifi_operation = None
         self.developer = False
         self.control = None
+        # A trip event seen while an arm is waiting for its reply. The reply
+        # and the trip can arrive in one receive batch, before control_arm()
+        # resumes and installs the session.
+        self.arming = False
+        self.arm_trip = None
         self.control_lock = asyncio.Lock()
         # Serializes every transport write of this channel (owner, UART,
         # motor control): one write in flight, in submission order.
@@ -1179,7 +1184,9 @@ class Channel:
     def guard_report(self, p):
         """Asynchronous guard events: a trip, then the stop frames' CAN result."""
         reason = mc.GUARD_REASONS.get(p[4]) or '设备端看门狗已触发'
-        if p[2] == mc.GUARD_TRIPPED and self.control:
+        if p[2] == mc.GUARD_TRIPPED and not self.control and self.arming:
+            self.arm_trip = p
+        elif p[2] == mc.GUARD_TRIPPED and self.control:
             dji = self.control['target'].family == 'dji'
             self.control = None
             self.emit('motorControl', dict(armed=False, tripped=True,
@@ -1214,6 +1221,13 @@ class Channel:
         target = mc.Target(raw)
         if self.control:
             await self.control_release('已切换控制对象')
+        self.arming, self.arm_trip = True, None
+        try:
+            await self.control_arm_session(target, key)
+        finally:
+            self.arming, self.arm_trip = False, None
+
+    async def control_arm_session(self, target, key):
         generation = self.epoch
         stop_id, stop_data = target.stop_frame()
         deadline = time.monotonic() + GUARD_BUSY_WAIT
@@ -1233,6 +1247,16 @@ class Channel:
             raise ValueError('设备拒绝启用断线保护：' + (mc.GUARD_REASONS.get(reply[4]) or f'状态 {reply[2]}'))
         if self.closed or generation != self.epoch or not self.ready:
             raise ConnectionError('连接已变化，未接管')  # disconnect tripped the guard
+        if self.arm_trip is not None:
+            # The device tripped while the arm reply was on its way. Withdraw
+            # the lease in case the trip was an older one; no motor frame went out.
+            trip = self.arm_trip
+            try:
+                await self.write(mc.guard_stop(self.next_token()))
+            except Exception:
+                pass
+            raise ValueError((mc.GUARD_REASONS.get(trip[4]) or '设备端看门狗已触发') + mc.guard_heartbeats(trip) +
+                             '：接管确认后保护立即触发，未发送使能或给定') from None
         now = time.monotonic()
         control = self.control = dict(target=target, key=key if isinstance(key, str) else '', frame=None, hz=0,
                                       next_at=now, renew_at=now + GUARD_RENEW_SECONDS, seen=now)
@@ -1240,9 +1264,15 @@ class Channel:
         # the reply already spent part of it on the link: renew right away,
         # ahead of the enable frame, instead of one renewal period later.
         try:
-            await self.write(mc.guard_renew(), control)
+            renewed = await self.write(mc.guard_renew(), control)
         except Exception:
-            pass  # Link loss is reported by the transport; the device guard stops the motor.
+            renewed = False
+        if not renewed:
+            # No motor frame has gone out yet: end the takeover instead of
+            # enabling a motor whose lease may expire unrenewed.
+            if self.control is control:
+                await self.control_release('首条心跳发送失败')
+            raise ValueError('首条心跳发送失败，已停止接管，未发送使能或给定') from None
         control['renew_at'] = time.monotonic() + GUARD_RENEW_SECONDS
         enable = target.enable_frame()
         if enable:

@@ -33,7 +33,7 @@ final class MotorSession {
     interface Listener { void report(Report report); }
 
     enum State { IDLE, ARMING, ARMED }
-    enum Kind { ARM, ENABLE, ONCE, RENEW, STREAM, GUARD_STOP, STOP_FRAME, SILENT_STOP, PROBE }
+    enum Kind { ARM, ENABLE, ONCE, FIRST_RENEW, RENEW, STREAM, GUARD_STOP, STOP_FRAME, SILENT_STOP, PROBE }
 
     private static final class Entry {
         final Kind kind; final byte[] packet; final long notBefore;
@@ -49,6 +49,9 @@ final class MotorSession {
     private int nextToken;
     private int armToken;
     private boolean armAccepted;
+    // The first renewal after the arm reply has not been written yet. Its
+    // failure ends the takeover before any enable or setpoint goes out.
+    private boolean firstRenew;
     private long armDeadline, busyDeadline, renewAt, seen, nextAt;
     private byte[] stream;
     private int hz;
@@ -226,7 +229,7 @@ final class MotorSession {
     private void clearSession() {
         lastAttempt = state == State.ARMING || (state == State.ARMED && !announced) ? key : "";
         announced = false;
-        state = State.IDLE; target = null; key = ""; stream = null; hz = 0; ttl = 0; expires = 0; armAccepted = false; armToken = 0;
+        state = State.IDLE; target = null; key = ""; stream = null; hz = 0; ttl = 0; expires = 0; armAccepted = false; armToken = 0; firstRenew = false;
         commands.clear();
     }
 
@@ -237,7 +240,7 @@ final class MotorSession {
         if (!stops.isEmpty()) entry = stops.removeFirst();
         else if (state == State.ARMED && now >= renewAt) {
             renewAt = now + RENEW_MS;
-            entry = new Entry(Kind.RENEW, MotorControl.guardRenew(0), 0);
+            entry = new Entry(firstRenew ? Kind.FIRST_RENEW : Kind.RENEW, MotorControl.guardRenew(0), 0);
         } else if (!commands.isEmpty() && commands.peekFirst().notBefore <= now) entry = commands.removeFirst();
         else if (!probes.isEmpty()) entry = probes.removeFirst();
         else if (state == State.ARMED && stream != null && now >= nextAt && !manualQueued) {
@@ -268,6 +271,12 @@ final class MotorSession {
                     return;
                 }
                 armAccepted = true; armDeadline = now + ARM_REPLY_MS;
+                return;
+            case FIRST_RENEW:
+                firstRenew = false;
+                if (!armed()) return;
+                if (status != 0) release("首条心跳发送失败（状态 " + status + "），已停止接管，未发送使能或给定", now);
+                else if (target.enableFrame() == null) armedReport("已接管");
                 return;
             case ENABLE:
                 if (status != 0 && active()) release("使能指令发送失败（状态 " + status + "），已停止接管", now);
@@ -332,10 +341,10 @@ final class MotorSession {
             // The device started its 300 ms lease when it accepted the arm and the
             // reply already spent part of it on the link: the first renewal is due
             // now, and next() puts it on the lane ahead of the enable frame.
-            seen = now; renewAt = now;
+            seen = now; renewAt = now; firstRenew = true;
+            // The armed report waits for the first renewal (and the enable frame, if any).
             MotorControl.Frame enable = target.enableFrame();
             if (enable != null) commands.addFirst(new Entry(Kind.ENABLE, MotorControl.canCommand(enable.id, enable.data, target.channel, 0), 0));
-            else armedReport("已接管");
             return;
         }
         String why = MotorControl.guardReason(reason);

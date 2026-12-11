@@ -349,11 +349,45 @@ public final class MotorControlTest {
         check(s1[2] == MotorControl.GUARD_STOP && (s2[15] & 255) == 0xFD && a9[2] == MotorControl.GUARD_ARM && (a9[3] & 255) == 0x10, "old motor stopped before the new arm on CAN2");
         s.written(0, 9403);
         s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(a9)), 9404);
-        check(s.armed() && reports.get(reports.size() - 1).armed, "DJI armed without enable");
+        int beforeDji = reports.size();
         byte[] r9 = s.nextPacket(9405, false);
         check(r9 != null && r9[1] == 0x24 && r9[2] == 2, "DJI renews right after the arm reply");
+        check(s.armed() && reports.size() == beforeDji, "armed report waits for the first renewal");
         s.written(0, 9406);
+        check(reports.get(reports.size() - 1).armed, "DJI armed without enable");
         check(s.nextPacket(9407, false) == null, "DJI sends no enable");
+
+        // A failed first renewal ends the takeover: no enable, no setpoint.
+        s.release("已停止", 9410);
+        while (s.stopping()) { s.nextPacket(9411, false); s.written(0, 9411); }
+        s.arm(dm, "f1", 9500);
+        byte[] f1 = s.nextPacket(9500, false); s.written(0, 9501);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(f1)), 9502);
+        check(s.setpoint(values("p", 0, "v", 1, "kp", 0, "kd", 1, "t", 0), 50, 9502) == null, "stream queued before the renewal is out");
+        byte[] fr = s.nextPacket(9502, false);
+        check(fr[1] == 0x24 && fr[2] == 2, "first renewal");
+        int beforeFail = reports.size();
+        s.written(7, 9503);
+        check(!s.active() && s.stopping(), "failed first renewal releases");
+        byte[] fs1 = s.nextPacket(9503, false); s.written(0, 9504);
+        byte[] fs2 = s.nextPacket(9504, false); s.written(0, 9505);
+        check(fs1[2] == MotorControl.GUARD_STOP && (fs2[15] & 255) == 0xFD, "guard stop and disable only");
+        MotorSession.Report failed = reports.get(reports.size() - 1);
+        check(reports.size() == beforeFail + 1 && !failed.armed && failed.message.contains("首条心跳发送失败"), "failure reported once");
+        check(s.nextPacket(9600, false) == null, "no enable and no setpoint after the failure");
+
+        byte[] stopDone = event(MotorControl.GUARD_DONE, 3, 0); stopDone[6] = 1;
+        s.event(stopDone, 9600);
+        // The link drops while the first renewal is in flight: nothing more goes out.
+        s.arm(dm, "f2", 9700);
+        byte[] f2 = s.nextPacket(9700, false); s.written(0, 9701);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(f2)), 9702);
+        s.nextPacket(9702, false);
+        int beforeDrop = reports.size();
+        s.reset();
+        s.written(0, 9703); // late callback after the reset
+        check(!s.active() && reports.size() == beforeDrop + 1 && !reports.get(beforeDrop).armed, "lost link reported once");
+        check(s.nextPacket(9800, false) == null, "no enable after the lost link");
     }
 
     /** Visual control: CTRL_MODE read probe and quiet setpoints with a TTL. */
