@@ -130,6 +130,20 @@ const IO=require('../android/app/src/main/assets/config_io.js');
   // Out-of-range PID input is rejected and not saved.
   await set(target,'mvcSpKp','2000000');
   assert.equal(await target.evaluate(k=>ConfigIO.readField('controlTuning')[k].dji.speed.kp,gmKey),13);
+  // A zero output limit (allowed minimum) saves, shows a zero step and reopens.
+  const zero=await open('zero.local');
+  await zero.evaluate(()=>{onNative('state',{value:'ready',name:'CAN',transport:'ble'});commitWatch({profile:'c620',name:'Z',id:3,canPort:1});onNative('developerMode',{enabled:true});openMotorDetail(watchedMotors[0])});
+  const zeroKey=await zero.evaluate(()=>ConfigIO.motorRateKey(watchedMotors[0].config)),savedOut=()=>zero.evaluate(k=>ConfigIO.readField('controlTuning')[k].dji.outLimit,zeroKey);
+  assert.equal(await zero.locator('#mvcKinds button[aria-pressed="true"]').textContent(),'电流控制');
+  await set(zero,'mvcOutLimit','1200');assert.equal(await savedOut(),1200);
+  await set(zero,'mvcOutLimit','0');assert.equal(await savedOut(),0,'zero limit is saved');
+  assert.equal((await zero.locator('#mvcPlus').textContent()).trim(),'＋ 0');
+  assert.deepEqual(await zero.locator('#mvcSteps button').allTextContents(),['0 raw','0 raw','0 raw']);
+  assert.equal(await zero.locator('#mvcTargetNumber').inputValue(),'0');
+  await zero.evaluate(()=>{closeMotorDetail();openMotorDetail(watchedMotors[0])});
+  assert.equal(await zero.locator('#mvcOutLimit').inputValue(),'0','zero limit reopens as 0');
+  assert.equal((await zero.locator('#mvcPlus').textContent()).trim(),'＋ 0');
+  assert.equal(await zero.evaluate(()=>ConfigIO.exportChannel(1,'','').controlTuning[ConfigIO.motorRateKey(watchedMotors[0].config)].dji.outLimit),0,'and exports as 0');
   assert.deepEqual(errors,[]);
   console.log('Control tuning backup: per-motor/per-mode save, restore on reopen, export/parse/install round trip, roster pruning, removal / undo (incl. storage failure) / re-add, per-mode default rate, validation, no motor commands PASS');
  }finally{await browser.close()}

@@ -39,6 +39,15 @@ const V=require('../android/app/src/main/assets/motor_visual_control.js');
  const pv=V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},'posvel'),pvState={start:12,ref:0};
  const frame=V.step(pv,{kind:'position',target:3,outLimit:10,speedLimit:2,travel:3.14,speed:{},position:{}},pvState,{pos:0,speed:0},10);
  assert.deepEqual(frame,{p:12.5,v:2},'position-speed target stays inside ±P_MAX');
+ // +/- step: a power of ten near 1 % of the span, ×0.1 / ×1 / ×10.
+ assert.equal(V.nudgeStep(-3000,3000,1),10,'C620 current ±3000: 10 raw (was 300)');
+ assert.deepEqual(V.NUDGE_SCALES.map(s=>V.nudgeStep(-3000,3000,s)),[1,10,100]);
+ assert.equal(V.nudgeStep(-1500,1500,1),10,'speed ±1500 rpm: 10 rpm (was 150)');
+ assert.equal(V.nudgeStep(-36000,36000,1),100,'position ±36000°: 100° (was 3600°)');
+ assert.equal(V.nudgeStep(-5,5,1),.1,'DM speed ±5 rad/s: 0.1 (was 0.5)');
+ assert.equal(V.nudgeStep(-2,2,.1),.001);assert.equal(V.nudgeStep(-3.14,3.14,1),.01,'DM position ±3.14 rad: 0.01 (was 0.314)');
+ assert.equal(V.nudgeStep(0,0,1),0);
+ assert.equal(V.nudgeTarget(.1,.1,1),.2,'no float noise');assert.equal(V.nudgeTarget(.3,.1,-1),.2);assert.equal(V.nudgeTarget(1.234,.01,1),1.244);
 }
 
 const hex=bytes=>bytes.map(b=>b.toString(16).padStart(2,'0')).join('');
@@ -126,6 +135,67 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='9';t.dispatchEvent(new Event('change'))});
   await page.waitForTimeout(300);
   assert((await motorCalls()).filter(c=>c.op==='setpoint').at(-1).values.t<=2,'output limit 2 N·m');
+  // +/- buttons: fine steps (±2 N·m → 0.01), selectable ×0.1 / ×1 / ×10, hold to repeat.
+  const targetNow=()=>page.evaluate(()=>Number(document.getElementById('mvcTargetNumber').value));
+  assert.equal(await targetNow(),2);
+  assert.equal((await page.locator('#mvcPlus').textContent()).trim(),'＋ 0.01');
+  assert.deepEqual(await page.locator('#mvcSteps button').allTextContents(),['0.001 N·m','0.01 N·m','0.1 N·m']);
+  await page.click('#mvcMinus');assert.equal(await targetNow(),1.99);
+  await page.click('#mvcSteps button:nth-child(3)');assert.equal((await page.locator('#mvcMinus').textContent()).trim(),'− 0.1');
+  await page.click('#mvcMinus');assert.equal(await targetNow(),1.89);
+  await page.click('#mvcSteps button:nth-child(1)');await page.click('#mvcPlus');assert.equal(await targetNow(),1.891);
+  await page.click('#mvcSteps button:nth-child(2)');
+  await page.locator('#mvcMinus').hover();await page.mouse.down();await page.waitForTimeout(800);await page.mouse.up();
+  const held=await targetNow();assert(held<1.85&&held>1.5,'holding repeats the step: '+held);
+  await page.waitForTimeout(200);assert.equal(await targetNow(),held,'repeat stops on release');
+  // Sliding a held finger off the button stops at once, even with the pointer
+  // captured (touch: pointerleave only on lift), and no trailing click step.
+  await page.evaluate(()=>document.getElementById('mvcPlus').addEventListener('pointerdown',e=>e.currentTarget.setPointerCapture(e.pointerId)));
+  const box=await page.locator('#mvcPlus').boundingBox(),midY=box.y+box.height/2;
+  await page.mouse.move(box.x+2,midY);await page.mouse.down();await page.waitForTimeout(600);
+  await page.mouse.move(box.x-3,midY);const leftAt=await targetNow();assert(leftAt>held,'repeated before sliding out');
+  await page.waitForTimeout(400);assert.equal(await targetNow(),leftAt,'no steps after sliding out');
+  await page.mouse.up();await page.waitForTimeout(150);assert.equal(await targetNow(),leftAt,'no step on release outside');
+  await page.mouse.move(box.x+2,midY);await page.mouse.down();await page.waitForTimeout(100);await page.mouse.move(box.x-3,midY);await page.waitForTimeout(500);await page.mouse.up();
+  assert.equal(await targetNow(),leftAt,'a tap that slides out before repeating does nothing');
+  await page.click('#mvcPlus');assert.equal(await targetNow(),Number((leftAt+.01).toPrecision(12)),'a plain tap still steps');
+  // A cancelled press stays cancelled however long it is held: slide out, wait
+  // past any timeout, slide back and release on the button → no extra step.
+  const before=await targetNow();
+  await page.mouse.move(box.x+2,midY);await page.mouse.down();await page.waitForTimeout(600);
+  await page.mouse.move(box.x-3,midY);const outAt=await targetNow();assert(outAt>before);
+  await page.waitForTimeout(1200);await page.mouse.move(box.x+box.width/2,midY);await page.waitForTimeout(100);await page.mouse.up();await page.waitForTimeout(150);
+  assert.equal(await targetNow(),outAt,'no step when a cancelled press is released back on the button');
+  await page.click('#mvcPlus');assert.equal(await targetNow(),Number((outAt+.01).toPrecision(12)),'the next tap steps');
+  await page.focus('#mvcPlus');await page.keyboard.press('Enter');assert.equal(await targetNow(),Number((outAt+.02).toPrecision(12)),'keyboard activation steps');
+  // Same with real touch input (implicit capture, held 1.25 s outside, lifted outside).
+  const cdp=await page.context().newCDPSession(page),touch=(type,x)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y:midY}]});
+  const touchBefore=await targetNow();
+  await touch('touchStart',box.x+2);await page.waitForTimeout(600);await touch('touchMove',box.x-3);const touchOut=await targetNow();assert(touchOut>touchBefore,'touch hold repeats');
+  await page.waitForTimeout(1250);await touch('touchEnd');await page.waitForTimeout(300);
+  assert.equal(await targetNow(),touchOut,'touch: no steps after sliding out, none on lift');
+  await touch('touchStart',box.x+box.width/2);await touch('touchEnd');await page.waitForTimeout(300);
+  assert.equal(await targetNow(),Number((touchOut+.01).toPrecision(12)),'touch: the next tap steps once');
+  // Tiny limits: the target shows the finest step (±0.01 N·m → fine 0.00001).
+  await page.evaluate(()=>{const t=document.getElementById('mvcOutLimit');t.value='0.01';t.dispatchEvent(new Event('change'))});
+  await page.click('#mvcZero');await page.click('#mvcSteps button:nth-child(1)');
+  assert.equal((await page.locator('#mvcPlus').textContent()).trim(),'＋ 0.00001');
+  const targetField=()=>page.locator('#mvcTargetNumber').inputValue();
+  await page.click('#mvcPlus');assert.equal(await targetField(),'0.00001');
+  await page.click('#mvcPlus');assert.equal(await targetField(),'0.00002');
+  await page.click('#mvcMinus');await page.click('#mvcMinus');assert.equal(await targetField(),'0');
+  assert.equal(await page.locator('#mvcTarget').inputValue(),'0','slider follows the field');
+  // Even smaller (0.0001 → fine 1e-7): labels and fields stay plain non-zero decimals.
+  await page.evaluate(()=>{const t=document.getElementById('mvcOutLimit');t.value='0.0001';t.dispatchEvent(new Event('change'))});
+  assert.equal((await page.locator('#mvcPlus').textContent()).trim(),'＋ 0.0000001');
+  assert.equal(await page.locator('#mvcPlus').getAttribute('aria-label'),'增加 0.0000001 N·m');
+  assert.deepEqual(await page.locator('#mvcSteps button').allTextContents(),['0.0000001 N·m','0.000001 N·m','0.00001 N·m']);
+  await page.click('#mvcPlus');assert.equal(await targetField(),'0.0000001');
+  assert.equal(Number(await page.locator('#mvcTarget').inputValue()),1e-7,'slider value is not quantized away');
+  await page.click('#mvcPlus');assert.equal(await targetField(),'0.0000002');
+  await page.click('#mvcMinus');await page.click('#mvcMinus');assert.equal(await targetField(),'0');
+  await page.evaluate(()=>{const t=document.getElementById('mvcOutLimit');t.value='2';t.dispatchEvent(new Event('change'))});
+  await page.click('#mvcSteps button:nth-child(2)');
   // Speed control through the host PID: below target → positive torque.
   await page.click('#mvcKinds button:nth-child(2)');
   await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='2';t.dispatchEvent(new Event('change'))});
