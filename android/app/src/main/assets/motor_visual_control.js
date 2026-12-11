@@ -282,9 +282,9 @@ function readSettings(){
   configureTarget();saveTuning();
  }catch(e){toast(e.message);rebuild()}
 }
-function targetRange(){
+// k: control kind to evaluate (default: the current one).
+function targetRange(k=settings.kind){
  if(!sp||sp.error||sp.needMode)return[0,1,'',''];
- const k=settings.kind;
  if(k==='torque')return[-settings.outLimit,settings.outLimit,sp.outUnit,sp.torqueLabel];
  if(k==='speed')return[-settings.speedLimit,settings.speedLimit,sp.speedUnit,'目标转速'];
  // Position targets are in the motor's own coordinate (its feedback position),
@@ -364,6 +364,15 @@ function setTarget(value){
 }
 function selectKind(kind){
  if(!sp||!sp.kinds.includes(kind)||settings.kind===kind)return;
+ // The present position must be a valid target as it is: clamping it into the
+ // travel window would command a move the moment the mode changes.
+ if(kind==='position'&&st){
+  const [lo,hi]=targetRange(kind);
+  if(!(st.pos>=lo&&st.pos<=hi)){
+   const msg='当前位置 '+number(st.pos)+' '+sp.posUnit+' 超出位置目标范围 '+number(lo)+' ～ '+number(hi)+'，不能切换到位置控制（请先回到范围内或停止后重新接管）';
+   status(msg,'failed');toast(msg);return;
+  }
+ }
  settings.kind=kind;
  // Bumpless switch: hold the present state instead of jumping to an old target.
  // Position starts at the motor's present position (before takeover: follows it).
@@ -483,13 +492,11 @@ function paint(){
  if(panel.hidden||!motor)return;
  const k=settings&&settings.kind,unit=!sp||sp.error||sp.needMode?'':k==='torque'?(sp.family==='dji'?'raw':sp.outUnit):k==='speed'?sp.speedUnit:sp.posUnit;
  const running=phase==='running'&&st;
- el('mvcTargetValue').textContent=running?(k==='torque'&&sp.family==='dji'?number(st.output):targetText(st.ref))+' '+unit:settings?targetText(settings.target)+' '+unit:'—';
+ el('mvcTargetValue').textContent=running?(k==='torque'&&sp.family==='dji'?number(st.output):targetText(k==='position'?st.start+st.ref:st.ref))+' '+unit:settings?targetText(settings.target)+' '+unit:'—';
  const v=motor.feedback&&motor.feedback.values;
  const actual=k==='torque'?v&&v.effort:k==='speed'?v&&v.speed:running?st.pos:k==='position'?posOrigin():null;
  el('mvcActualValue').textContent=(Number.isFinite(actual)?number(actual)+' '+(k==='torque'&&sp.family==='dji'?'raw':unit):'—')+(k==='torque'&&sp&&sp.family==='dji'?' · 反馈电流':'');
  el('mvcOutputValue').textContent=running&&sp.host?number(st.output,sp.family==='dji'?0:3):running?(sp.driveMode==='posvel'?'位置 + 速度上限':'目标转速'):'—';
- // Position: st.ref is relative to the takeover position; show it in motor coordinates.
- if(running&&k==='position')el('mvcTargetValue').textContent=number(st.start+st.ref)+' '+unit;
  // Trend: target and actual over the last 10 s, one shared scale.
  const now=Date.now(),W=400,H=90;let lo=Infinity,hi=-Infinity;
  for(const p of history){for(const x of [p.target,p.actual])if(Number.isFinite(x)){lo=Math.min(lo,x);hi=Math.max(hi,x)}}
