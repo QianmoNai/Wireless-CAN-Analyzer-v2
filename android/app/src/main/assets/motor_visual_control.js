@@ -138,7 +138,8 @@ panel.innerHTML='<div class="section-row"><h3>可视化控制 · 开发者模式
  '<div class="desktop-result mvc-status" id="mvcStatus" role="status"></div>';
 const estop=document.createElement('button');estop.type='button';estop.className='mvc-estop';estop.id='mvcEstop';estop.hidden=true;
 estop.innerHTML='<b>急停</b><span>停止 / 失能（Esc）</span>';
-const anchor=el('detailNotice');anchor.after(panel);document.body.appendChild(estop);
+// Lives in the detail page's 开发者模式 tab, next to 参数曲线 and CAN 数据流.
+const devTab=el('detailDevPanel');if(devTab)devTab.prepend(panel);else el('detailNotice').after(panel);document.body.appendChild(estop);
 
 function status(text,state){
  const line=document.createElement('div');line.className='manual-result';line.dataset.state=state||'pending';
@@ -148,6 +149,7 @@ function status(text,state){
 function number(v,d=3){return Number.isFinite(v)?Number(v.toFixed(d)).toString():'—'}
 function controllableProfile(c){const p=Motors.profiles[c.profile];return !!p&&((p.family==='dm'&&c.profile!=='dm_imu_l1')||!!DJI_MAX[c.profile])}
 function isDm(){return !!motor&&isDmConfig(motor.config)}
+root.motorVisualControllable=c=>!!c&&controllableProfile(c);
 function active(){return phase==='arming'||phase==='waiting'||phase==='running'}
 
 // The DM mode read needs the raw feed (the detail subscription drops parameter
@@ -290,7 +292,7 @@ function feedbackHz(){
 function blocker(){
  if(root.uartMode)return '设备当前为 UART 数据，请在设备设置切回 CAN';
  const hz=feedbackHz();
- if(hz<MIN_SAMPLE_HZ)return '反馈采样上限为 '+hz+' Hz，低于 '+MIN_SAMPLE_HZ+' Hz 时位置展开和反馈超时判断不可靠；请在下方把上报 / 采样上限设为至少 '+MIN_SAMPLE_HZ+' Hz';
+ if(hz<MIN_SAMPLE_HZ)return '反馈采样上限为 '+hz+' Hz，低于 '+MIN_SAMPLE_HZ+' Hz 时位置展开和反馈超时判断不可靠；请在上方把上报 / 采样上限设为至少 '+MIN_SAMPLE_HZ+' Hz';
  return '';
 }
 function configureTarget(){
