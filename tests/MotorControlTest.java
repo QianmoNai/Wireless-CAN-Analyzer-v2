@@ -458,6 +458,24 @@ public final class MotorControlTest {
         byte[] f7s = s.nextPacket(11435, false); s.written(0, 11436);
         check(f7s[2] == MotorControl.GUARD_STOP && s.nextPacket(11500, false) == null, "only the guard stop after the stop");
 
+        // A timely OK, but the lane stays busy past the confirmation window: the
+        // silent renewal that goes out first does not license the enable frame.
+        s.arm(dm, "f8", 11600);
+        byte[] f8 = s.nextPacket(11600, false); s.written(0, 11601);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(f8)), 11610);
+        byte[] f8r = s.nextPacket(11620, false); s.written(0, 11621);
+        s.event(renewReply(MotorControl.GUARD_OK, 1, MotorControl.token(f8r)), 11660);
+        check(s.armed(), "timely OK confirms");
+        byte[] f8silent = s.nextPacket(11970, false);
+        check(f8silent[2] == 2 && MotorControl.token(f8silent) == 0, "silent renewal first");
+        s.written(0, 11971);
+        before = reports.size();
+        byte[] f8next = s.nextPacket(11972, false);
+        check(f8next[1] == 0x24 && f8next[2] == MotorControl.GUARD_STOP, "enable past the window is replaced by a guard stop");
+        check(!s.active() && reports.size() == before + 1 && reports.get(before).message.contains("仍未发出使能"), "stale enable cancels the takeover");
+        s.written(0, 11973);
+        check(s.nextPacket(12000 - 1, false) == null, "no enable at all");
+
         // The link drops while the first renewal is in flight: nothing more goes out.
         s.arm(dm, "f2", 12000);
         byte[] f2 = s.nextPacket(12000, false); s.written(0, 12001);

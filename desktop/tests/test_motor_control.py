@@ -304,6 +304,59 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(said, self.control_events()[-1]['message'])
                 self.assertFalse(any(e.get('armed') for e in self.control_events()[-3:]))
 
+    async def test_stop_submitted_in_the_same_turn_as_the_arm(self):
+        await self.command('developerMode', True)
+        self.channel.submit('motorControl', [dict(op='arm', key='k', target=DM)])
+        self.channel.submit('motorControl', [dict(op='stop')])
+        await asyncio.sleep(.15)
+        self.assertIsNone(self.channel.control)
+        self.assertNotIn(0xFC, [f[1][-1] for f in self.transport.frames()])
+        self.assertFalse(any(e.get('armed') for e in self.control_events()))
+        # A later arm is not affected by that stop.
+        self.channel.submit('motorControl', [dict(op='arm', key='k', target=DM)])
+        await asyncio.sleep(.1)
+        self.assertIsNotNone(self.channel.control)
+
+    async def write_lock_held(self, seconds):
+        async with self.channel.write_lock:
+            await asyncio.sleep(seconds)
+
+    async def test_stop_while_the_enable_waits_for_the_write_lock(self):
+        await self.command('developerMode', True)
+        held = self.transport.held_renew = []
+        self.channel.submit('motorControl', [dict(op='arm', key='k', target=DM)])
+        while not held:
+            await asyncio.sleep(.005)
+        busy = asyncio.create_task(self.write_lock_held(.05))  # another transport write
+        await asyncio.sleep(0)
+        held[0]()  # fresh OK: the enable now waits for the write lock
+        await asyncio.sleep(.01)
+        self.channel.submit('motorControl', [dict(op='stop')])
+        await busy
+        await asyncio.sleep(.1)
+        frames = [f[1][-1] for f in self.transport.frames()]
+        self.assertNotIn(0xFC, frames)  # never enable after the stop
+        self.assertIsNone(self.channel.control)
+        self.assertFalse(any(e.get('armed') for e in self.control_events()))
+
+    async def test_timely_ok_but_enable_held_past_the_window_is_not_sent(self):
+        await self.command('developerMode', True)
+        held = self.transport.held_renew = []
+        task = asyncio.create_task(self.command('motorControl', dict(op='arm', key='k', target=DM)))
+        while not held:
+            await asyncio.sleep(.005)
+        busy = asyncio.create_task(self.write_lock_held(.32))  # e.g. a slow GATT write
+        await asyncio.sleep(0)
+        held[0]()  # timely OK
+        await busy
+        await task
+        await asyncio.sleep(.05)
+        self.assertNotIn(0xFC, [f[1][-1] for f in self.transport.frames()])
+        self.assertIsNone(self.channel.control)
+        self.assertIn('租约确认已过期', self.errors()[-1])
+        self.assertEqual(self.transport.guards()[-1][2], mc.GUARD_STOP)
+        self.assertFalse(any(e.get('armed') for e in self.control_events()))
+
     async def test_first_renewal_is_confirmed_before_enable(self):
         await self.arm()
         renew = self.transport.guards(mc.GUARD_RENEW)[0]

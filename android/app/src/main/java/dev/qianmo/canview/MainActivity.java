@@ -1227,7 +1227,8 @@ public class MainActivity extends Activity {
         ControlEvent event;
         while((event=controlEvents.poll())!=null){
             if(event.source!=gatt||event.lanSource!=lan||event.session!=generation||!ready)continue;
-            if(event.ack!=null&&(event.ack[1]&255)==MotorControl.GUARD_EVENT){motor.event(event.ack,event.arrived);continue;}
+            // The guard checks reply age when it acts on it, not when the reply was queued.
+            if(event.ack!=null&&(event.ack[1]&255)==MotorControl.GUARD_EVENT){motor.event(event.ack,SystemClock.elapsedRealtime());continue;}
             if(event.ack!=null){
                 java.nio.ByteBuffer b=java.nio.ByteBuffer.wrap(event.ack).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 int id=b.getInt(4),hz=b.getInt(8),actual=b.getInt(12),token=b.getInt(16),reason=event.ack[2]&255;

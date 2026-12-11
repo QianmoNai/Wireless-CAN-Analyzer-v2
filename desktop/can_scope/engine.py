@@ -120,7 +120,13 @@ class Channel:
         # resumes and installs the session.
         self.arming = False
         self.arm_trip = None
-        self.arm_cancel = None  # stop or developer mode off while the arm waits
+        # Every submitted arm gets a sequence number. A stop or developer mode
+        # switch-off, at the moment it is submitted, invalidates every arm
+        # submitted before it, also one still waiting for the control lock or
+        # with its enable frame waiting for the write lock.
+        self.arm_seq = 0
+        self.stop_seq = 0
+        self.stop_reason = ''
         self.control_lock = asyncio.Lock()
         # Serializes every transport write of this channel (owner, UART,
         # motor control): one write in flight, in submission order.
@@ -222,13 +228,8 @@ class Channel:
             return
         if name in ('developerMode', 'motorControl'):
             # Out of band: a stop never waits behind scans, ACK waits or OTA.
-            # A takeover still waiting for its confirmation holds the control
-            # lock; mark it cancelled now so a late OK cannot enable the motor.
-            if self.arming and (name == 'developerMode' and args == [False] or
-                                name == 'motorControl' and len(args) == 1 and isinstance(args[0], dict)
-                                and args[0].get('op') == 'stop'):
-                self.arm_cancel = '开发者模式已关闭' if name == 'developerMode' else '已停止'
-            task = asyncio.create_task(self.control_command(name, args))
+            args = self.control_submitted(name, args)
+            task = asyncio.create_task(self.control_command(name, args, submitted=True))
             self.control_tasks.add(task)
             task.add_done_callback(self.control_tasks.discard)
             return
@@ -335,13 +336,17 @@ class Channel:
             finally:
                 self.current = None
 
-    async def write(self, p, control=None):
+    async def write(self, p, control=None, deadline=None):
         async with self.write_lock:
             if not self.ready or not self.transport:
                 raise ConnectionError('请先连接设备')
             # Streaming setpoints and renewals belong to one control session:
-            # once control_release() cleared it, none may follow its stop.
-            if control is not None and self.control is not control:
+            # once control_release() cleared it, or a stop was submitted for
+            # it, none may follow its stop.
+            if control is not None and (self.control is not control or control.get('seq', float('inf')) <= self.stop_seq):
+                return False
+            # Checked with the lock held, right before the transport gets it.
+            if deadline is not None and time.monotonic() >= deadline:
                 return False
             await self.transport.write(p)
             return True
@@ -1136,7 +1141,23 @@ class Channel:
         else:
             self.emit('hostWifiScan', dict(scanning=False, rows=rows))
 
-    async def control_command(self, name, args):
+    def control_submitted(self, name, args):
+        """Runs synchronously when a control command is submitted, before it
+        waits for the control lock. Numbers arms; a stop or developer mode
+        switch-off invalidates every takeover submitted before it."""
+        request = args[0] if isinstance(args, list) and len(args) == 1 else None
+        if name == 'motorControl' and isinstance(request, dict) and request.get('op') == 'arm' and '_seq' not in request:
+            self.arm_seq += 1
+            return [dict(request, _seq=self.arm_seq)]
+        if (name == 'developerMode' and args == [False] or
+                name == 'motorControl' and isinstance(request, dict) and request.get('op') == 'stop'):
+            self.stop_seq = self.arm_seq
+            self.stop_reason = '开发者模式已关闭' if name == 'developerMode' else '已停止'
+        return args
+
+    async def control_command(self, name, args, submitted=False):
+        if not submitted:
+            args = self.control_submitted(name, args)
         try:
             async with self.control_lock:
                 if name == 'developerMode':
@@ -1156,7 +1177,7 @@ class Channel:
                     if self.control:
                         self.control['seen'] = time.monotonic()
                 elif op == 'arm':
-                    await self.control_arm(request.get('target'), request.get('key'))
+                    await self.control_arm(request.get('target'), request.get('key'), request.get('_seq'))
                 elif op == 'readMode':
                     await self.control_read_mode(request.get('target'))
                 elif op in ('setpoint', 'action'):
@@ -1213,16 +1234,16 @@ class Channel:
             self.emit('motorControl', dict(armed=control is not None, key=control['key'] if control else '',
                                            info=True, stopFailed=bool(failed or not sent), message=message))
 
-    async def control_write(self, identifier, data):
+    async def control_write(self, identifier, data, deadline=None):
         control = self.control
         if not control:
             raise ValueError('请先接管电机')
         # Token 0: these frames never enter the manual-send result table.
         # Bound to this control session: nothing is sent after its release.
-        if not await self.write(can_command(identifier, data, channel=control['target'].channel, token=0), control):
+        if not await self.write(can_command(identifier, data, channel=control['target'].channel, token=0), control, deadline):
             raise ValueError('电机控制已停止，未发送')
 
-    async def control_arm(self, raw, key):
+    async def control_arm(self, raw, key, seq=None):
         if not self.developer:
             raise ValueError('请先在设置中开启开发者模式')
         if not self.ready or not self.transport:
@@ -1234,13 +1255,19 @@ class Channel:
         target = mc.Target(raw)
         if self.control:
             await self.control_release('已切换控制对象')
-        self.arming, self.arm_trip, self.arm_cancel = True, None, None
+        if seq is None:  # called directly, not through control_command
+            self.arm_seq += 1
+            seq = self.arm_seq
+        if seq <= self.stop_seq:
+            self.emit('motorControl', dict(armed=False, message=self.stop_reason + '，未接管'))
+            return
+        self.arming, self.arm_trip = True, None
         try:
-            await self.control_arm_session(target, key)
+            await self.control_arm_session(target, key, seq)
         finally:
-            self.arming, self.arm_trip, self.arm_cancel = False, None, None
+            self.arming, self.arm_trip = False, None
 
-    async def control_arm_session(self, target, key):
+    async def control_arm_session(self, target, key, seq):
         generation = self.epoch
         stop_id, stop_data = target.stop_frame()
         deadline = time.monotonic() + GUARD_BUSY_WAIT
@@ -1289,10 +1316,10 @@ class Channel:
                 '：接管确认后保护立即触发'
         if failure is None and (self.closed or generation != self.epoch or not self.ready):
             raise ConnectionError('连接已变化，未接管')  # disconnect tripped the guard
-        if self.arm_cancel is not None:
+        if seq <= self.stop_seq:
             # The user stopped while the device was confirming: withdraw the
             # lease and report the stop, without an enable frame or setpoint.
-            cancel = self.arm_cancel
+            cancel = self.stop_reason
             try:
                 await self.write(mc.guard_stop(self.next_token()))
             except Exception:
@@ -1308,16 +1335,42 @@ class Channel:
             raise ValueError(failure + '，已停止接管，未发送使能或给定')
         now = time.monotonic()
         control = self.control = dict(target=target, key=key if isinstance(key, str) else '', frame=None, hz=0,
-                                      next_at=now, renew_at=sent_at + GUARD_RENEW_SECONDS, seen=now)
+                                      next_at=now, renew_at=sent_at + GUARD_RENEW_SECONDS, seen=now, seq=seq)
+        # The confirmed first renewal licenses the first motor frame only
+        # within its window, checked again when the frame reaches the
+        # transport: a silent renewal written meanwhile is no confirmation.
+        valid_until = sent_at + FIRST_RENEW_REPLY_SECONDS
         enable = target.enable_frame()
         if enable:
             try:
-                await self.control_write(*enable)
+                await self.control_write(*enable, deadline=valid_until)
             except Exception as exc:
+                if self.control is control and seq <= self.stop_seq:
+                    await self.control_release(self.stop_reason + '，未发送使能')
+                    return
+                if self.control is control and time.monotonic() >= valid_until:
+                    self.control = None
+                    try:
+                        await self.write(mc.guard_stop(self.next_token()))
+                    except Exception:
+                        pass
+                    raise ValueError(f'首条心跳确认后 {(time.monotonic() - sent_at) * 1000:.0f} ms 仍未发出使能，'
+                                     '租约确认已过期，已停止接管，未发送使能或给定') from None
+                if self.control is not control:
+                    return  # tripped or released meanwhile; that path already reported it
                 await self.control_release('使能指令发送失败（' + (str(exc) or type(exc).__name__) + '）')
                 raise ValueError('使能指令发送失败，已停止接管') from None
+        elif time.monotonic() >= valid_until and self.control is control:
+            self.control = None
+            try:
+                await self.write(mc.guard_stop(self.next_token()))
+            except Exception:
+                pass
+            raise ValueError('首条心跳确认已过期，已停止接管，未发送给定')
         if self.control is not control:
             return  # tripped or released meanwhile; that path already reported it
+        if seq <= self.stop_seq:
+            return  # the submitted stop releases it
         self.emit('motorControl', dict(armed=True, key=control['key'], streaming=False,
             message=('已接管并发送使能指令' if enable else '已接管')+f'；断线或 {mc.GUARD_TIMEOUT_MS} ms 无心跳时设备会自动发送停止帧'))
 

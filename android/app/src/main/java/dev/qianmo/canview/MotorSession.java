@@ -254,7 +254,16 @@ final class MotorSession {
         } else if (state == State.ARMED && now >= renewAt) {
             renewAt = now + RENEW_MS;
             entry = new Entry(Kind.RENEW, MotorControl.guardRenew(0), 0);
-        } else if (!commands.isEmpty() && commands.peekFirst().notBefore <= now) entry = commands.removeFirst();
+        } else if (!commands.isEmpty() && commands.peekFirst().notBefore <= now) {
+            entry = commands.removeFirst();
+            // The enable frame relies on the confirmed first renewal: once its
+            // window has passed (the lane was busy), a silent renewal written
+            // since is no substitute for that confirmation.
+            if (entry.kind == Kind.ENABLE && now - renewSentAt >= FIRST_RENEW_REPLY_MS) {
+                cancelTakeover("首条心跳确认后 " + (now - renewSentAt) + " ms 仍未发出使能，租约确认已过期");
+                entry = stops.pollFirst();
+            }
+        }
         else if (!probes.isEmpty()) entry = probes.removeFirst();
         else if (state == State.ARMED && stream != null && now >= nextAt && !manualQueued) {
             nextAt = Math.max(nextAt + 1000L / hz, now);
