@@ -219,4 +219,6 @@ setInterval(renderHome,1000);
 
 $('exportConfig').onclick=()=>callNative('exportConfig');$('importConfig').onclick=()=>callNative('importConfig');
 window.configStatus=function(message,busy){$('configStatus').textContent=message;$('exportConfig').disabled=busy;$('importConfig').disabled=busy;homeConfigBusy=!!busy;updateConnectButton()};
+$('checkUpdate').onclick=()=>callNative('checkAppUpdate');$('installApk').onclick=()=>callNative('installLocalApk');
+window.appUpdateStatus=function(message,busy){$('updateStatus').textContent=message;$('checkUpdate').disabled=!!busy;$('installApk').disabled=!!busy};
 window.validateImport=function(text){try{return {ok:true,data:ConfigIO.parse(text)}}catch(e){return {ok:false,error:e.message}}};

@@ -370,6 +370,11 @@ class Window(QMainWindow):
         menu.addAction('Wi-Fi 固件升级…', self.update_firmware)
         menu.addAction('USB 有线烧录…', self.flash_usb)
         menu.addAction('断开所有设备', self.disconnect_all_channels)
+        menu.addSeparator()
+        from .app_update_ui import AppUpdater
+        self.app_updater = AppUpdater(self)
+        menu.addAction('检查软件更新…', self.app_updater.check)
+        menu.addAction('从本地安装包升级软件…', self.app_updater.install_local)
         menu_button.setMenu(menu)
         toolbar.addSeparator()
         toolbar.addWidget(menu_button)
@@ -1013,6 +1018,7 @@ class Window(QMainWindow):
 
     def closeEvent(self, event):
         self.closing = True
+        self.app_updater.shutdown()
         self.csv_worker.close()
         # Any queued window-state reconciliation must stop with this window.
         self.chart_window_slot = None
