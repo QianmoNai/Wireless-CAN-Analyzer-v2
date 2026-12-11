@@ -35,8 +35,8 @@ function spec(config,driveMode){
   return{family:'dji',kinds:['torque','speed','position'],host:true,outMax:max,outUnit:'raw',
    outLabel:gm?'电压给定':'电流给定',torqueLabel:gm?'电压控制':'电流控制',posUnit:'°',speedUnit:'rpm',period:360,
    speedMax:gm?400:10000,travelMax:gm?3600:360000,degPerUnit:6, // rpm → °/s
-   defaults:gm?{outLimit:6000,speedLimit:120,travel:180,speed:{kp:30,ki:300,kd:0},position:{kp:2,ki:0,kd:0}}
-    :{outLimit:config.profile==='c610'?2000:3000,speedLimit:1500,travel:3600,speed:{kp:4,ki:40,kd:0},position:{kp:3,ki:0,kd:0}},
+   defaults:gm?{outLimit:6000,speedLimit:120,travel:2880,speed:{kp:30,ki:300,kd:0},position:{kp:2,ki:0,kd:0}}
+    :{outLimit:config.profile==='c610'?2000:3000,speedLimit:1500,travel:36000,speed:{kp:4,ki:40,kd:0},position:{kp:3,ki:0,kd:0}},
    note:(gm?'GM6020 仅电压模式（±25000）。':'')+'位置为转子多圈角度（相对接管时，减速箱输出轴需按减速比换算）；停止 = 整组发送 0，同组其他电机也会收到 0。'};
  }
  if(p.family!=='dm')return{error:'该设备不支持开发者控制'};
@@ -45,12 +45,12 @@ function spec(config,driveMode){
  if(!driveMode)return{family:'dm',needMode:true};
  const base={family:'dm',driveMode,outMax:l.t,outUnit:'N·m',outLabel:'扭矩给定',torqueLabel:'力矩控制',posUnit:'rad',speedUnit:'rad/s',
   period:2*l.p,speedMax:l.v,travelMax:2*l.p,degPerUnit:1,pMax:l.p};
- const speedLimit=Math.min(l.v*.2,5),pid={speed:{kp:+(l.t*.02).toFixed(3),ki:+(l.t*.1).toFixed(3),kd:0},position:{kp:4,ki:0,kd:0}};
+ const speedLimit=Math.min(l.v*.2,5),travel=+Math.min(2*l.p,speedLimit*4).toFixed(3),pid={speed:{kp:+(l.t*.02).toFixed(3),ki:+(l.t*.1).toFixed(3),kd:0},position:{kp:4,ki:0,kd:0}};
  if(driveMode==='mit')return{...base,kinds:['torque','speed','position'],host:true,
-  defaults:{outLimit:+(l.t*.2).toFixed(3),speedLimit,travel:3.14,...pid},
+  defaults:{outLimit:+(l.t*.2).toFixed(3),speedLimit,travel,...pid},
   note:'MIT 模式：转速、位置由上位机 PID 计算，以纯扭矩（Kp = Kd = 0）发送。'};
  if(driveMode==='velocity')return{...base,kinds:['speed'],host:false,
-  defaults:{outLimit:l.t,speedLimit,travel:3.14,...pid},note:'速度模式：转速由驱动器闭环，上位机只发送限幅、斜坡后的目标转速。'};
+  defaults:{outLimit:l.t,speedLimit,travel,...pid},note:'速度模式：转速由驱动器闭环，上位机只发送限幅、斜坡后的目标转速。'};
  if(driveMode==='posvel')return{...base,kinds:['position'],host:false,
   defaults:{outLimit:l.t,speedLimit:Math.min(l.v*.2,3),travel:3.14,...pid},note:'位置速度模式：位置由驱动器闭环，速度限幅作为帧内速度上限发送。'};
  return{error:'驱动器处于'+(DM_MODE_NAMES[driveMode]||'未知')+'模式，暂不支持可视化控制'};
@@ -113,9 +113,10 @@ if(typeof module!=='undefined')module.exports=api;
 if(typeof document==='undefined'||!document.getElementById('view-detail'))return;
 
 // ---------------------------------------------------------------- page part
-const STALE_MS=300,FIRST_FEEDBACK_MS=800,KEEPALIVE_MS=250,TTL_MS=300,MODE_READ_MS=1200,HISTORY_MS=10000;
+// Position unwrapping and the stale-feedback check need dense feedback.
+const MIN_SAMPLE_HZ=50,STALE_MS=300,FIRST_FEEDBACK_MS=800,KEEPALIVE_MS=250,TTL_MS=300,MODE_READ_MS=1200,HISTORY_MS=10000;
 let developer=false,motor=null,key='',driveMode=null,modeSource='',modeTimer=0,modeTries=0,modeWaitSince=0;
-let phase='idle',settings=null,sp=null,loop=0,keepalive=0,housekeeping=0,st=null,armedAt=0,lastTick=0,lastSample=0,history=[];
+let faultSamples=0,faultStamp=0,phase='idle',settings=null,sp=null,loop=0,keepalive=0,housekeeping=0,st=null,armedAt=0,lastTick=0,lastSample=0,history=[];
 const send=request=>{if(typeof root.motorControlSend==='function')root.motorControlSend(request)};
 const el=id=>document.getElementById(id);
 
@@ -124,14 +125,14 @@ panel.innerHTML='<div class="section-row"><h3>可视化控制 · 开发者模式
  '<p class="hint mvc-warning">电机可能突然转动：请固定电机与负载、远离人员，并确保可随时断电。真实电机上的停转尚未验证，请先用小限幅试运行。</p>'+
  '<div class="mvc-mode"><span>驱动器模式</span><b id="mvcDriveMode">—</b><button type="button" class="secondary" id="mvcReadMode">重新读取</button></div>'+
  '<div class="field" id="mvcManualMode" hidden><label for="mvcManualSelect">未读到模式，手动指定驱动器当前模式</label><select id="mvcManualSelect"><option value="">请选择</option><option value="mit">MIT</option><option value="posvel">位置速度</option><option value="velocity">速度</option></select><p class="hint">指定的模式必须与驱动器内一致；不一致时驱动器会忽略给定帧。</p></div>'+
- '<p class="hint" id="mvcNote"></p>'+
+ '<p class="hint" id="mvcNote"></p><p class="hint mvc-warning" id="mvcBlock" role="status"></p>'+
  '<div class="ios-segmented mvc-kinds" id="mvcKinds" role="group" aria-label="控制方式"></div>'+
  '<div class="mvc-readouts"><div><span>目标</span><b id="mvcTargetValue">—</b></div><div><span>实际</span><b id="mvcActualValue">—</b></div><div><span id="mvcOutputLabel">输出</span><b id="mvcOutputValue">—</b></div></div>'+
  '<svg class="mvc-trend" id="mvcTrend" viewBox="0 0 400 90" preserveAspectRatio="none" aria-label="目标与实际曲线（10 秒）"><path class="mvc-zero" id="mvcTrendZero"/><path class="mvc-target" id="mvcTrendTarget"/><path class="mvc-actual" id="mvcTrendActual"/></svg>'+
  '<div class="mvc-legend"><span class="mvc-target-key">目标</span><span class="mvc-actual-key">实际</span><span id="mvcTrendScale"></span></div>'+
  '<label class="mvc-target-row" for="mvcTarget"><span id="mvcTargetLabel">目标</span><input id="mvcTarget" type="range" step="any"><input id="mvcTargetNumber" class="query-hz" type="number" step="any" inputmode="decimal" aria-label="目标数值"></label>'+
  '<div class="quick-grid mvc-nudges"><button type="button" class="secondary" data-nudge="-1">−</button><button type="button" class="secondary" id="mvcZero">归零</button><button type="button" class="secondary" data-nudge="1">＋</button></div>'+
- '<details class="motor-limits mvc-settings"><summary>限幅与安全</summary><div class="form-grid" id="mvcLimits"></div><div class="field"><label for="mvcRate">控制频率</label><select id="mvcRate"><option value="20">20 Hz</option><option value="50" selected>50 Hz</option><option value="100">100 Hz</option></select></div><p class="hint">超出转速限幅 1.5 倍、偏离接管位置超过行程 1.1 倍、反馈超过 '+STALE_MS+' ms 未更新、控制循环停止 '+TTL_MS+' ms，都会立即停机。</p></details>'+
+ '<details class="motor-limits mvc-settings"><summary>限幅与安全</summary><div class="form-grid" id="mvcLimits"></div><div class="field"><label for="mvcRate">控制频率</label><select id="mvcRate"><option value="50" selected>50 Hz</option><option value="100">100 Hz</option></select></div><p class="hint">超出转速限幅 1.5 倍、偏离接管位置超过行程 1.1 倍、反馈超过 '+STALE_MS+' ms 未更新、控制循环停止 '+TTL_MS+' ms，都会立即停机。</p></details>'+
  '<details class="motor-limits mvc-settings" id="mvcPidBox"><summary>PID 参数（上位机）</summary><div class="form-grid" id="mvcPid"></div><p class="hint">位置环输出目标转速，转速环输出电流 / 电压 / 扭矩；积分带抗饱和，微分作用于测量值。修改即时生效。</p></details>'+
  '<div class="quick-grid mvc-actions"><button type="button" class="primary" id="mvcArm">接管并开始控制</button><button type="button" class="secondary" id="mvcClear" hidden>清除错误</button></div>'+
  '<div class="desktop-result mvc-status" id="mvcStatus" role="status"></div>';
@@ -176,6 +177,7 @@ function readMode(){
  modeTimer=0;
  if(!motor||!isDm()||!developer||active())return;
  if(!connected){el('mvcDriveMode').textContent='等待连接';return}
+ if(root.uartMode){el('mvcDriveMode').textContent='设备为 UART 数据，切回 CAN 后读取';return}
  // Wait for the raw feed (local detail sampling) before asking.
  if(!(typeof portDetail==='function'&&portDetail())||!detailReady||(typeof monitorMode!=='undefined'&&monitorMode!==0)){scheduleModeRead(200);return}
  modeTries++;motor.mode=null;modeWaitSince=Date.now();driveMode=null;modeSource='';
@@ -243,7 +245,24 @@ function targetRange(){
  const k=settings.kind;
  if(k==='torque')return[-settings.outLimit,settings.outLimit,sp.outUnit,sp.torqueLabel];
  if(k==='speed')return[-settings.speedLimit,settings.speedLimit,sp.speedUnit,'目标转速'];
+ // Position-speed frames carry an absolute position: stay inside ±P_MAX.
+ if(sp.driveMode==='posvel'&&st&&Number.isFinite(st.start)){
+  const lo=Math.max(-settings.travel,-sp.pMax-st.start),hi=Math.min(settings.travel,sp.pMax-st.start);
+  if(lo>-settings.travel||hi<settings.travel)return[lo,hi,sp.posUnit,'目标位置（相对接管位置，受 ±P_MAX '+sp.pMax+' 限制）'];
+ }
  return[-settings.travel,settings.travel,sp.posUnit,'目标位置（相对接管位置）'];
+}
+// Feedback rate the loop can count on: the detail sampling limit, and for
+// Damiao also the loop itself (the drive answers each control frame).
+function feedbackHz(){
+ const sample=typeof detailAppliedHz==='number'?detailAppliedHz:0,loopHz=Number(el('mvcRate').value);
+ return isDm()?Math.min(sample,loopHz):sample;
+}
+function blocker(){
+ if(root.uartMode)return '设备当前为 UART 数据，请在设备设置切回 CAN';
+ const hz=feedbackHz();
+ if(hz<MIN_SAMPLE_HZ)return '反馈采样上限为 '+hz+' Hz，低于 '+MIN_SAMPLE_HZ+' Hz 时位置展开和反馈超时判断不可靠；请在下方把上报 / 采样上限设为至少 '+MIN_SAMPLE_HZ+' Hz';
+ return '';
 }
 function configureTarget(){
  const [lo,hi,unit,label]=targetRange(),t=el('mvcTarget'),n=el('mvcTargetNumber');
@@ -270,7 +289,9 @@ function sync(){
  const visible=developer&&!!motor;
  panel.hidden=!visible;
  const ready=visible&&!!sp&&!sp.error&&!sp.needMode;
- el('mvcArm').disabled=!ready||!connected||active()||!!modeWaitSince;
+ const blocked=visible&&connected?blocker():'';
+ el('mvcBlock').textContent=blocked;el('mvcBlock').hidden=!blocked;
+ el('mvcArm').disabled=!ready||!connected||active()||!!modeWaitSince||!!blocked;
  el('mvcArm').textContent=active()?'控制中…':isDm()?'接管、使能并开始控制':'接管并开始控制';
  el('mvcClear').disabled=phase!=='running';
  el('mvcReadMode').disabled=!connected||active()||!!modeWaitSince;
@@ -288,6 +309,7 @@ function sync(){
 function arm(){
  if(!motor||!sp||sp.error||sp.needMode||active())return;
  if(!connected)return toast('请先连接设备');
+ if(blocker())return toast(blocker());
  readSettings();
  phase='arming';sync();status('正在接管：启用设备端看门狗…');
  // Damiao: the mode actually running on the drive selects the frame type.
@@ -295,7 +317,7 @@ function arm(){
  send({op:'arm',key,target});
 }
 function begin(){
- phase='waiting';armedAt=Date.now();st=null;lastTick=0;lastSample=0;history=[];
+ phase='waiting';armedAt=Date.now();st=null;lastTick=0;lastSample=0;faultSamples=0;faultStamp=0;history=[];
  clearInterval(keepalive);keepalive=setInterval(()=>send({op:'keepalive'}),KEEPALIVE_MS);
  clearInterval(loop);loop=setInterval(tick,1000/Number(el('mvcRate').value));
  sync();
@@ -334,12 +356,23 @@ function tick(){
   if(m&&!m.bad&&motor.time>=armedAt-50&&m.fresh<STALE_MS){
    st={unwrap:m.unwrap,pos:m.pos,speed:m.speed,start:m.pos,ref:NaN,output:0};
    setTarget(0); // torque / speed start at zero, position holds where it is
+   configureTarget();
    phase='running';lastTick=now;sync();status('已收到反馈，开始控制','success');
   }else if(now-armedAt>FIRST_FEEDBACK_MS)return stopMotor('接管后 '+FIRST_FEEDBACK_MS+' ms 内未收到电机反馈，已停机','failed');
   return;
  }
  if(!m||m.bad)return stopMotor(m&&m.bad?'电机反馈异常（角度或速度无效），已停机':'没有电机反馈，已停机','failed');
  if(m.fresh>STALE_MS)return stopMotor('电机反馈超过 '+STALE_MS+' ms 未更新，已停机','failed');
+ if(feedbackHz()<MIN_SAMPLE_HZ)return stopMotor('反馈采样上限已低于 '+MIN_SAMPLE_HZ+' Hz，已停机','failed');
+ // Damiao status nibble: anything but "enabled" (disabled, over-voltage,
+ // over-current, over-temperature, lost comms …) ends control; three
+ // consecutive samples so one corrupted frame does not stop the motor.
+ if(isDm()&&motor.time!==faultStamp){
+  faultStamp=motor.time;
+  const state=motor.feedback.state;
+  faultSamples=state==='使能'?0:faultSamples+1;
+  if(faultSamples>=3)return stopMotor('驱动器报告「'+state+'」，已停机','failed');
+ }
  if(m.unwrap)st.unwrap=m.unwrap;
  st.pos=m.pos;st.speed=m.speed;
  const dt=lastTick?Math.min(.2,(now-lastTick)/1000):0;lastTick=now;

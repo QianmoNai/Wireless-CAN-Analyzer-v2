@@ -1651,5 +1651,7 @@ select[aria-expanded="true"] { border-color: var(--ios-blue); box-shadow: 0 0 0 
 .mvc-estop b { font-size: 24px; letter-spacing: 4px; line-height: 1.1; }
 .mvc-estop span { font-size: 11px; opacity: .9; }
 .mvc-estop:active { transform: scale(.97); filter: brightness(.92); }
-body.mvc-armed:not(.desktop-app) .mvc-estop { left: 16px; right: 16px; min-height: 64px; flex-direction: row; gap: 10px; }
-body.mvc-armed #view-detail { padding-bottom: 96px; }
+/* A bottom bar on every platform: content scrolls above it (padding below), nothing stays hidden. */
+body.mvc-armed .mvc-estop { left: 16px; right: 16px; min-height: 64px; flex-direction: row; gap: 10px; }
+body.mvc-armed.desktop-app .mvc-estop { left: auto; width: min(520px, calc(100% - 32px)); }
+body.mvc-armed #view-detail { padding-bottom: 110px; }

@@ -107,7 +107,7 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.evaluate(()=>{window.feedTimer=0});
   const startFeed=()=>page.evaluate(()=>{window.feedSpeed=0;window.feedStamp=2000;clearInterval(window.feedTimer);window.feedTimer=setInterval(()=>{
    const q=(x,max,bits)=>Math.round((x+max)*((2**bits)-1)/(2*max)),p=q(0.5,12.5,16),v=q(window.feedSpeed,30,12),t=q(0,10,12);
-   const d=[0x11,p>>8,p&255,v>>4,((v&15)<<4)|(t>>8),t&255,30,31],b=new Array(20).fill(0);b[0]=1;b[1]=1;b[3]=8;b[4]=0x11;for(let i=0;i<8;i++)b[8+i]=d[i];
+   const d=[((window.feedState??1)<<4)|1,p>>8,p&255,v>>4,((v&15)<<4)|(t>>8),t&255,30,31],b=new Array(20).fill(0);b[0]=1;b[1]=1;b[3]=8;b[4]=0x11;for(let i=0;i<8;i++)b[8+i]=d[i];
    window.feedStamp+=10;const s=window.feedStamp;b[16]=s&255;b[17]=(s>>8)&255;b[18]=(s>>16)&255;
    processPacket(b.map(x=>x.toString(16).padStart(2,'0')).join(''),0)},10)});
   await startFeed();
@@ -152,6 +152,19 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.waitForTimeout(450);
   assert.equal(await phase(),'未接管');assert.match(await page.locator('#mvcStatus').textContent(),/反馈超过 300 ms/);
   await startFeed();
+  // Drive fault / disable in the status nibble (3 consecutive samples) stops.
+  await rearm();
+  await page.evaluate(()=>{window.feedState=10});
+  await page.waitForTimeout(150);
+  assert.equal(await phase(),'未接管');assert.match(await page.locator('#mvcStatus').textContent(),/驱动器报告「过流」/);
+  await page.evaluate(()=>{window.feedState=1});
+  // A feedback rate below 50 Hz blocks arming (unreliable unwrapping and stale checks).
+  await page.evaluate(()=>{document.getElementById('detailSampleHz').value='10';saveDetailSampleRate()});
+  await page.waitForTimeout(150);
+  assert(await page.locator('#mvcArm').isDisabled());assert.match(await page.locator('#mvcBlock').textContent(),/10 Hz，低于 50 Hz/);
+  await page.evaluate(()=>{document.getElementById('detailSampleHz').value='100';saveDetailSampleRate()});
+  await page.waitForTimeout(150);
+  assert(!(await page.locator('#mvcArm').isDisabled()));assert(await page.locator('#mvcBlock').isHidden());
   await rearm();
   await page.evaluate(()=>{calls.length=0});await page.click('#mvcEstop');
   assert.equal((await motorCalls()).filter(c=>c.op!=='keepalive').at(-1).op,'stop');
@@ -190,6 +203,12 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   assert.equal((await motorCalls()).at(-1).target.mode,'posvel');
   await page.evaluate(k=>onNative('motorControl',{armed:true,key:k,message:'已接管'}),arm.key);
   await startFeed();await page.waitForTimeout(200);
+  // Start at 0.5 rad, P_MAX 12.5: the target range stops at +12.0 and says why.
+  assert.equal(await page.locator('#mvcTarget').getAttribute('max'),'3.14');
+  assert.match(await page.locator('#mvcTargetLabel').textContent(),/目标位置（相对接管位置）/);
+  await page.evaluate(()=>{const t=document.getElementById('mvcTravel');t.value='20';t.dispatchEvent(new Event('change'))});
+  assert.equal(Number(await page.locator('#mvcTarget').getAttribute('max')).toFixed(3),'12.000');
+  assert.match(await page.locator('#mvcTargetLabel').textContent(),/受 ±P_MAX 12.5 限制/);
   await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='1';t.dispatchEvent(new Event('change'))});
   await page.waitForTimeout(200);
   const pv=(await motorCalls()).filter(c=>c.op==='setpoint').at(-1).values;
@@ -206,6 +225,13 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['转速控制']);
   assert.match(await page.locator('#mvcDriveMode').textContent(),/手动指定/);
   await page.evaluate(()=>closeMotorDetail());
+
+  // UART data: no CTRL_MODE read is sent.
+  await page.evaluate(()=>{window.uartMode=true;calls.length=0;openMotorDetail(watchedMotors[0]);onNative('telemetryMode',{mode:0,quiet:false,hz:0})});
+  await page.waitForTimeout(500);
+  assert.equal((await motorCalls()).filter(c=>c.op==='readMode').length,0);
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/UART/);
+  await page.evaluate(()=>{window.uartMode=false;closeMotorDetail()});
 
   // DJI: no mode read, no raw feed, open-loop current plus host PID.
   await page.evaluate(()=>{calls.length=0;openMotorDetail(watchedMotors[1])});
