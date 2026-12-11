@@ -339,10 +339,35 @@ static alloc_failure_t alloc_failure_read(void){
  * true minimum. If the timer cannot be created, the field stays unavailable. */
 #define HEAP_SAMPLE_US 1000
 static esp_timer_handle_t heap_sampler;
-static volatile uint32_t heap_sampled_min;
+/* On dual-core targets a callback can still be running on the other core after
+ * esp_timer_stop() returns. Each window has a generation: a sample commits only
+ * if the window it started in is still open, so a late sample cannot leak into
+ * the next handshake. */
+static portMUX_TYPE heap_sample_guard=portMUX_INITIALIZER_UNLOCKED;
+static uint32_t heap_sample_generation,heap_sampled_min;
+static bool heap_sample_open;
+static void heap_sample_commit(uint32_t generation,uint32_t now){
+ portENTER_CRITICAL(&heap_sample_guard);
+ if(heap_sample_open&&generation==heap_sample_generation&&now<heap_sampled_min)heap_sampled_min=now;
+ portEXIT_CRITICAL(&heap_sample_guard);
+}
 static void heap_sample(void *arg){
- (void)arg;uint32_t now=(uint32_t)heap_caps_get_free_size(TLS_HEAP_CAPS);
- if(now<heap_sampled_min)heap_sampled_min=now;
+ (void)arg;
+ portENTER_CRITICAL(&heap_sample_guard);uint32_t generation=heap_sample_generation;portEXIT_CRITICAL(&heap_sample_guard);
+ heap_sample_commit(generation,(uint32_t)heap_caps_get_free_size(TLS_HEAP_CAPS));
+}
+static void heap_sample_open_window(uint32_t now){
+ portENTER_CRITICAL(&heap_sample_guard);
+ heap_sample_generation++;heap_sample_open=true;heap_sampled_min=now;
+ portEXIT_CRITICAL(&heap_sample_guard);
+}
+// Takes a final sample in the window, then closes it and returns its minimum.
+static uint32_t heap_sample_close_window(void){
+ heap_sample(NULL);
+ portENTER_CRITICAL(&heap_sample_guard);
+ heap_sample_open=false;heap_sample_generation++;uint32_t minimum=heap_sampled_min;
+ portEXIT_CRITICAL(&heap_sample_guard);
+ return minimum;
 }
 static void heap_monitor_init(void){
  const esp_timer_create_args_t args={.callback=heap_sample,.name="tls_heap"};
@@ -369,14 +394,16 @@ static bool tls_heap_before(uint32_t *failures){
  heap_region(WD_HEAP_PRE_PSRAM_FREE,WD_HEAP_PRE_PSRAM_LARGEST,MALLOC_CAP_SPIRAM);
  *failures=heap_alloc_record();
  wifi_diag_set(WD_HEAP_MIN_EVER_FREE,(uint32_t)heap_caps_get_minimum_free_size(TLS_HEAP_CAPS),WD_NOW_SEQUENCE);
- heap_sampled_min=free_internal;
- return heap_sampler&&esp_timer_start_periodic(heap_sampler,HEAP_SAMPLE_US)==ESP_OK;
+ if(!heap_sampler)return false;
+ heap_sample_open_window(free_internal);
+ if(esp_timer_start_periodic(heap_sampler,HEAP_SAMPLE_US)==ESP_OK)return true;
+ heap_sample_close_window();return false;
 }
 static void tls_heap_after(bool monitoring,uint32_t failures,bool failed){
  if(monitoring){
-  // The timer task outranks this one, so no callback is left running after stop.
-  esp_timer_stop(heap_sampler);heap_sample(NULL);
-  wifi_diag_set(WD_HEAP_HANDSHAKE_MIN_FREE,heap_sampled_min,WD_NOW_SEQUENCE);
+  // A callback still running on another core is fenced off by the generation.
+  esp_timer_stop(heap_sampler);
+  wifi_diag_set(WD_HEAP_HANDSHAKE_MIN_FREE,heap_sample_close_window(),WD_NOW_SEQUENCE);
  }else wifi_diag_set(WD_HEAP_HANDSHAKE_MIN_FREE,WD_UNKNOWN,WD_NOW_SEQUENCE);
  wifi_diag_set(WD_HEAP_MIN_EVER_FREE,(uint32_t)heap_caps_get_minimum_free_size(TLS_HEAP_CAPS),WD_NOW_SEQUENCE);
  uint32_t count=heap_alloc_record();

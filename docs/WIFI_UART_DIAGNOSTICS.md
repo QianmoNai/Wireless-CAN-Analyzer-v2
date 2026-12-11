@@ -38,7 +38,7 @@ desktop/.venv/bin/python desktop/main.py --wifi-diag-log "$HOME/grokbot/wifi-uar
 | TCP/TLS | 写调用/失败/超时/WANT次数，WANT等待累计和单次写内等待最大值，写函数累计/最大耗时，应用待写块高水位 | WANT等待可包含调度时间；写函数耗时还含加密/系统调用，不能当作纯空口耗时。应用待写块包括诊断1460 B响应，不是内核TCP缓冲占用 |
 | 断链 | TCP close次数及分类、读失败、最后TLS数字错误/errno、握手失败；Wi-Fi断开次数和reason | TCP分类：1模式/离线，2写失败，3 EOF，4读错，5心跳超时，6诊断响应失败，7 NODELAY设置失败；Wi-Fi reason为驱动原始数字 |
 | 无线 | 读取时RSSI、协商PHY模式 | PHY是制式枚举，不是当前Mbps；读取失败/未提供是 unavailable |
-| TLS握手堆 | 握手尝试次数；首次与最近一次握手前的内部RAM空闲、最大连续块，DMA与PSRAM空闲/最大块；全程最低空闲、最近一次握手期间最低空闲；最近一次失败握手后的内部空闲/最大块；全局分配失败次数、最近失败的请求大小与caps、最近一次握手期间新增的分配失败数 | 内部RAM指 `MALLOC_CAP_INTERNAL \| MALLOC_CAP_8BIT`，即mbedTLS/PSA实际分配区域。无PSRAM的板子PSRAM两项为0。握手期间最低空闲由握手期间每1 ms运行的esp_timer采样得到（含握手前后各一次），可能漏掉短于1 ms的峰值，因此是真实最低值的上界；不使用SDK的局部最低监视器，因为它首次启动分配失败会assert，且启用期间会改写其他诊断读取的全程最低值。全程最低空闲直接取 `heap_caps_get_minimum_free_size`。定时器创建失败时握手期间最低空闲为 unavailable，固件照常运行。esp_tls 上下文分配失败也计入握手失败，最后错误记为正数 `ESP_ERR_NO_MEM`（257），与负数 TLS 错误区分。桌面端同时接受旧固件的56字段快照。分配失败来自堆的失败回调，统计所有任务，不只TLS |
+| TLS握手堆 | 握手尝试次数；首次与最近一次握手前的内部RAM空闲、最大连续块，DMA与PSRAM空闲/最大块；全程最低空闲、最近一次握手期间最低空闲；最近一次失败握手后的内部空闲/最大块；全局分配失败次数、最近失败的请求大小与caps、最近一次握手期间新增的分配失败数 | 内部RAM指 `MALLOC_CAP_INTERNAL \| MALLOC_CAP_8BIT`，即mbedTLS/PSA实际分配区域。无PSRAM的板子PSRAM两项为0。握手期间最低空闲由握手期间每1 ms运行的esp_timer采样得到（含握手前后各一次）；每个采样窗口带代号，双核目标上停止定时器后仍在另一核运行的回调只能提交到它开始时的窗口，不会混入下一次握手，可能漏掉短于1 ms的峰值，因此是真实最低值的上界；不使用SDK的局部最低监视器，因为它首次启动分配失败会assert，且启用期间会改写其他诊断读取的全程最低值。全程最低空闲直接取 `heap_caps_get_minimum_free_size`。定时器创建失败时握手期间最低空闲为 unavailable，固件照常运行。esp_tls 上下文分配失败也计入握手失败，最后错误记为正数 `ESP_ERR_NO_MEM`（257），与负数 TLS 错误区分。桌面端同时接受旧固件的56字段快照。分配失败来自堆的失败回调，统计所有任务，不只TLS |
 
 **不能精确获取的字段必须保持 unavailable**：
 

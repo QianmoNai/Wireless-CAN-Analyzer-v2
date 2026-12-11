@@ -86,7 +86,13 @@ int esp_timer_start_periodic(esp_timer_handle_t t,uint64_t us){assert(t==&timer_
 int esp_timer_stop(esp_timer_handle_t t){assert(t==&timer_object&&timer_running);timer_running=false;return ESP_OK;}
 #define HEAP_SAMPLE_US 1000
 static esp_timer_handle_t heap_sampler;
-static volatile uint32_t heap_sampled_min;
+static portMUX_TYPE heap_sample_guard=portMUX_INITIALIZER_UNLOCKED;
+static uint32_t heap_sample_generation,heap_sampled_min;
+static bool heap_sample_open;
+/* Models a callback that read its window's generation and a low value, then
+ * stalled on another core until after that window closed. */
+static bool stale_capture,stale_deliver,no_dip;static uint32_t stale_generation;
+static void heap_sample_commit(uint32_t generation,uint32_t now);
 #endif
 static bool tls_alloc_fail,timer_sampling;
 static esp_tls_t *esp_tls_init(void){
@@ -105,8 +111,10 @@ static int esp_tls_server_session_create(esp_tls_cfg_server_t *cfg,int fd,esp_tl
 #if CAN_TEST_DELIVERY_EPOCH_FENCE
  if(timer_sampling){
   assert(timer_running);
-  size_t before=heap_free;heap_set(before-9000);timer_callback(NULL); /* the handshake's own transient peak */
+  size_t before=heap_free;if(!no_dip)heap_set(before-9000);timer_callback(NULL); /* the handshake's own transient peak */
   heap_set(before);
+  if(stale_capture){stale_generation=heap_sample_generation;stale_capture=false;}
+  if(stale_deliver){heap_sample_commit(stale_generation,31000);stale_deliver=false;}
  }else assert(!timer_running);
  if(!handshake_ok){alloc_failure.count++;alloc_failure.size=1234;alloc_failure.caps=TLS_HEAP_CAPS;heap_set(3000);heap_largest=800;}
 #endif
@@ -190,7 +198,7 @@ static void reset(void){
  uart_selected=true;switch_data=switch_failure=handshake_switch=false;option_calls=delivery_failures=0;epoch_on_write=epoch_on_eof=offline_in_read=false;wifi_online=true;
  control=(queue_t){0};raw=(queue_t){0};network_epoch=0;linked=false;wifi_diag_mode(1);
 #if CAN_TEST_DELIVERY_EPOCH_FENCE
- heap_free=40000;heap_largest=20000;tls_alloc_fail=false;
+ heap_free=40000;heap_largest=20000;tls_alloc_fail=no_dip=false;
  if(!timer_creates){heap_all_time_min=12000;heap_monitor_init();}
  timer_sampling=heap_sampler!=NULL;
 #endif
@@ -254,6 +262,13 @@ int main(void){
   assert(heap.records[WD_TLS_HANDSHAKE_FAILURES].value==before.records[WD_TLS_HANDSHAKE_FAILURES].value+1);
   assert(heap.records[WD_TLS_LAST_ERROR].value==ESP_ERR_NO_MEM&&heap.records[WD_HEAP_FAIL_FREE].value==40000);
   assert(heap.records[WD_HANDSHAKE_ALLOC_FAILURES].value==1&&heap.records[WD_ALLOC_FAIL_SIZE].value==900);
+  /* Dual-core interleave: handshake A's in-flight sample returns during B. */
+  reset();stale_capture=true;serve_client(23);
+  wifi_diag_snapshot(&heap);assert(heap.records[WD_HEAP_HANDSHAKE_MIN_FREE].value==31000);
+  reset();stale_deliver=true;no_dip=true;serve_client(23);
+  wifi_diag_snapshot(&heap);assert(!stale_deliver);
+  /* B never went below 40000 B; the stale 31000 B sample must not count. */
+  assert(heap.records[WD_HEAP_HANDSHAKE_MIN_FREE].value==40000);
   /* No sampler (timer creation failed at boot): handshakes still run and the
    * handshake minimum is unavailable, never an abort. */
   heap_sampler=NULL;timer_create_fail=true;heap_monitor_init();assert(!heap_sampler);
