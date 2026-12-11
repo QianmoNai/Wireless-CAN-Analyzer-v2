@@ -148,6 +148,27 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.locator('#mvcMinus').hover();await page.mouse.down();await page.waitForTimeout(800);await page.mouse.up();
   const held=await targetNow();assert(held<1.85&&held>1.5,'holding repeats the step: '+held);
   await page.waitForTimeout(200);assert.equal(await targetNow(),held,'repeat stops on release');
+  // Sliding a held finger off the button stops at once, even with the pointer
+  // captured (touch: pointerleave only on lift), and no trailing click step.
+  await page.evaluate(()=>document.getElementById('mvcPlus').addEventListener('pointerdown',e=>e.currentTarget.setPointerCapture(e.pointerId)));
+  const box=await page.locator('#mvcPlus').boundingBox(),midY=box.y+box.height/2;
+  await page.mouse.move(box.x+2,midY);await page.mouse.down();await page.waitForTimeout(600);
+  await page.mouse.move(box.x-3,midY);const leftAt=await targetNow();assert(leftAt>held,'repeated before sliding out');
+  await page.waitForTimeout(400);assert.equal(await targetNow(),leftAt,'no steps after sliding out');
+  await page.mouse.up();await page.waitForTimeout(150);assert.equal(await targetNow(),leftAt,'no step on release outside');
+  await page.mouse.move(box.x+2,midY);await page.mouse.down();await page.waitForTimeout(100);await page.mouse.move(box.x-3,midY);await page.waitForTimeout(500);await page.mouse.up();
+  assert.equal(await targetNow(),leftAt,'a tap that slides out before repeating does nothing');
+  await page.click('#mvcPlus');assert.equal(await targetNow(),Number((leftAt+.01).toPrecision(12)),'a plain tap still steps');
+  // Tiny limits: the target shows the finest step (±0.01 N·m → fine 0.00001).
+  await page.evaluate(()=>{const t=document.getElementById('mvcOutLimit');t.value='0.01';t.dispatchEvent(new Event('change'))});
+  await page.click('#mvcZero');await page.click('#mvcSteps button:nth-child(1)');
+  assert.equal((await page.locator('#mvcPlus').textContent()).trim(),'＋ 0.00001');
+  const targetField=()=>page.locator('#mvcTargetNumber').inputValue();
+  await page.click('#mvcPlus');assert.equal(await targetField(),'0.00001');
+  await page.click('#mvcPlus');assert.equal(await targetField(),'0.00002');
+  await page.click('#mvcMinus');await page.click('#mvcMinus');assert.equal(await targetField(),'0');
+  await page.evaluate(()=>{const t=document.getElementById('mvcOutLimit');t.value='2';t.dispatchEvent(new Event('change'))});
+  await page.click('#mvcSteps button:nth-child(2)');
   // Speed control through the host PID: below target → positive torque.
   await page.click('#mvcKinds button:nth-child(2)');
   await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='2';t.dispatchEvent(new Event('change'))});
