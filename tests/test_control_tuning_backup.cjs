@@ -93,8 +93,23 @@ const IO=require('../android/app/src/main/assets/config_io.js');
   const aKey=await removal.evaluate(()=>ConfigIO.motorRateKey(watchedMotors[0].config));
   await removal.evaluate(()=>{closeMotorDetail();removeWatchedMotor(watchedMotors[0])});
   assert.deepEqual(await removal.evaluate(()=>ConfigIO.readField('controlTuning')),{},'stored tuning pruned with the roster');
+  // A storage failure during undo changes nothing and keeps the undo available.
+  const beforeUndo=await removal.evaluate(()=>localStorage.getItem('canScopeChannelV1'));
+  await removal.evaluate(()=>{window.realSet=Storage.prototype.setItem;Storage.prototype.setItem=function(){throw new DOMException('quota','QuotaExceededError')}});
   await removal.evaluate(()=>undoWatchRemove());
+  await removal.evaluate(()=>{Storage.prototype.setItem=window.realSet});
+  assert.equal(await removal.evaluate(()=>localStorage.getItem('canScopeChannelV1')),beforeUndo,'nothing half-written');
+  assert.equal(await removal.evaluate(()=>watchedMotors.length),0,'page roster unchanged');
+  assert(await removal.locator('#rosterUndo').isVisible(),'undo still offered');
+  assert.match(await removal.locator('#rosterResult').textContent(),/恢复失败/);
+  await removal.evaluate(()=>undoWatchRemove());
+  assert.equal(await removal.evaluate(()=>watchedMotors.length),1);
+  assert(await removal.locator('#rosterUndo').isHidden());
+  assert.deepEqual(await removal.evaluate(()=>ConfigIO.readField('watchedMotors').map(c=>c.name)),['A']);
   assert.equal(await removal.evaluate(k=>ConfigIO.readField('controlTuning')[k].dji.speed.kp,aKey),7.5,'undo restores the tuning');
+  await removal.evaluate(()=>openMotorDetail(watchedMotors[0]));
+  assert.equal(await removal.locator('#mvcSpKp').inputValue(),'7.5');
+  await removal.evaluate(()=>closeMotorDetail());
   await removal.evaluate(()=>{removeWatchedMotor(watchedMotors[0]);commitWatch({profile:'c620',name:'B',id:1,canPort:1});openMotorDetail(watchedMotors[0])});
   assert.equal(await removal.locator('#mvcSpKp').inputValue(),'4','re-added address gets the C620 default');
 
@@ -116,6 +131,6 @@ const IO=require('../android/app/src/main/assets/config_io.js');
   await set(target,'mvcSpKp','2000000');
   assert.equal(await target.evaluate(k=>ConfigIO.readField('controlTuning')[k].dji.speed.kp,gmKey),13);
   assert.deepEqual(errors,[]);
-  console.log('Control tuning backup: per-motor/per-mode save, restore on reopen, export/parse/install round trip, roster pruning, removal / undo / re-add, per-mode default rate, validation, no motor commands PASS');
+  console.log('Control tuning backup: per-motor/per-mode save, restore on reopen, export/parse/install round trip, roster pruning, removal / undo (incl. storage failure) / re-add, per-mode default rate, validation, no motor commands PASS');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});

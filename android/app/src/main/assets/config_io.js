@@ -76,7 +76,8 @@ function writeFields(values){const saved=readRecord()||{watchedMotors:readField(
 function writeField(key,value){writeFields({[key]:value})}
 // Roster save: tuning of motors no longer listed is dropped in the same write,
 // so a removed motor's PID never comes back with a new motor at that address.
-function writeRoster(configs){const keys=new Set(configs.map(motorRateKey)),old=readField('controlTuning')||{},tuning={};for(const k in old)if(keys.has(k))tuning[k]=old[k];writeFields({watchedMotors:configs,controlTuning:tuning})}
+// restore (motorRateKey → tuning) is added in that write too (undo of a removal).
+function writeRoster(configs,restore){const keys=new Set(configs.map(motorRateKey)),old={...(readField('controlTuning')||{}),...(restore||{})},tuning={};for(const k in old)if(keys.has(k))tuning[k]=old[k];writeFields({watchedMotors:configs,controlTuning:tuning})}
 function install(raw,revision){try{const c=channel(raw);if(typeof revision!=='string'||!revision)fail('缺少导入标识');let old=null;try{old=readRecord()}catch(e){}if(old&&old.revision===revision)return {ok:true,reload:false};
  // One atomic localStorage replacement: no half-written roster/limits pair.
  localStorage.setItem(KEY,JSON.stringify({revision,watchedMotors:c.motors,historyLimits:c.historyLimits,detailRates:c.detailRates||{},controlTuning:c.controlTuning||{}}));return {ok:true,reload:true};
