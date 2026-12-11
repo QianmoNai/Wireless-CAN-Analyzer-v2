@@ -20,6 +20,9 @@ CONFIG_LOG_DEFAULT_LEVEL_NONE=y
 CONFIG_CAN_STATUS_LED=y
 CONFIG_CAN_LOCAL_PORT=1
 # The C5 runs BLE and the TLS server concurrently. Keep TLS handshake buffers bounded.
+# IN stays 8192: desktop OTA writes 4096 B application chunks. OUT only carries
+# 20 B frames (largest write: 64-frame batch = 1280 B, diagnostic snapshot
+# 73 frames = 1460 B); longer writes are split into records by mbedTLS.
 CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=8192
-CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=4096
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=2048
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
