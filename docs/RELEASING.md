@@ -10,6 +10,12 @@
 4. ESP32-C5（v2）：包含 bootloader、分区表、应用 BIN、实际 flash_args、Linux/Windows 烧录脚本及中文地址说明的 ZIP。不能只提供 ELF 或源码；只采用 C5 构建的 `flash_args`（bootloader 偏移不同于 S3）；所有脚本必须显式 `--chip esp32c5` 并保留工具的芯片校验，不得使用 `--force` 绕过。不复用 v1 镜像、烧录地址或下载入口。默认分段烧录保留 NVS。
 5. SHA256SUMS：覆盖所有完整安装包/固件包。Gitee 如使用分卷，还须包含分卷校验与合并说明。
 
+上位机手动升级（见 [APP_UPDATE.md](APP_UPDATE.md)）只认最新的正式 Release，并按文件名识别附件，命名必须保持：
+
+- Android：`CAN-Scope-v2-<versionName>.apk`，例如 `CAN-Scope-v2-2.0.6.apk`（`build.sh` 输出的 `CAN-Scope-v2-debug.apk` 发布时需按此改名）。
+- 桌面端：`build.py` 生成的 `CAN-Scope-Desktop-<版本>-Linux-x64.tar.gz` 与 `CAN-Scope-Desktop-<版本>-Windows-x64.zip`，压缩包内只有一个 `CAN-Scope/` 文件夹。
+- 校验：上面每个安装包都要出现在 `SHA256SUMS` 中，或另附 `<安装包>.sha256`；缺少时程序拒绝自动下载。
+
 发布说明分别标明 Android、Desktop、固件版本、对应提交、适用平台及验证范围。GitHub 和 Gitee 同步，保留仓库现有可见性。仅上传源码不能视为完成 Release。
 
 发布前验证 APK 签名与版本、固件镜像/分区适配、两种桌面包的启动测试；发布后核对附件、文件大小、哈希（平台提供时）与标签提交。构建通过不等于手机安装、实板烧录或 CAN 实测通过。

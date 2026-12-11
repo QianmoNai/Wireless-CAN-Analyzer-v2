@@ -132,6 +132,7 @@ public class MainActivity extends Activity {
     private final Runnable homeUpdate=()->{homeUpdatePending=false;updateHome();};
     private void scheduleHomeUpdate(){if(!homeReady||selected!=null||homeUpdatePending)return;homeUpdatePending=true;ui.postDelayed(homeUpdate,75);}
     private volatile boolean configBusy;
+    private AppUpdater appUpdater;
     // Developer mode (motor control) is never persisted: every launch starts
     // with it off, and enabling it always goes through the native risk dialog.
     private volatile boolean developerMode;
@@ -193,6 +194,7 @@ public class MainActivity extends Activity {
         content=new FrameLayout(this);rootLayout.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(rootLayout);
         if(Build.VERSION.SDK_INT>=33)modernBackCallback=ModernBack.register(this,()->onBackPressed());
+        appUpdater=new AppUpdater(this);
         createHome();
         String slots=getPreferences(MODE_PRIVATE).getString("channels","1");
         for(String part:slots.split(","))try{int slot=Integer.parseInt(part);if(slot>=1&&slot<=MAX_CHANNELS&&panels.stream().noneMatch(p->p.slot==slot))createChannel(slot);}catch(NumberFormatException ignored){}
@@ -230,7 +232,7 @@ public class MainActivity extends Activity {
                 return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",null,null);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
-            @Override public void onPageFinished(WebView v,String url){homeReady=true;applyWebTheme(v);updateHome();configNotice(configMessage,configBusy);}
+            @Override public void onPageFinished(WebView v,String url){homeReady=true;applyWebTheme(v);updateHome();configNotice(configMessage,configBusy);appUpdater.republish();}
         });
         content.addView(home,new FrameLayout.LayoutParams(-1,-1));home.loadUrl("https://home.local/home.html");
     }
@@ -309,6 +311,8 @@ public class MainActivity extends Activity {
     private class HomeBridge extends ThemeBridge {
         @JavascriptInterface public void exportConfig(){runOnUiThread(()->beginExport());}
         @JavascriptInterface public void importConfig(){runOnUiThread(()->beginImport());}
+        @JavascriptInterface public void checkAppUpdate(){runOnUiThread(()->appUpdater.check());}
+        @JavascriptInterface public void installLocalApk(){runOnUiThread(()->appUpdater.pickLocal());}
         @JavascriptInterface public void addChannel(){runOnUiThread(()->MainActivity.this.addChannel());}
         @JavascriptInterface public void connectAll(){int epoch=connectionEpoch;runOnUiThread(()->{if(epoch!=connectionEpoch){publishReconnectStatus();return;}connectAllChannels();});}
         @JavascriptInterface public void openChannel(int slot){runOnUiThread(()->{for(DevicePanel p:panels)if(p.slot==slot){p.detailKey="";select(p);p.web.evaluateJavascript("showTab('motor');$('rosterPanel').scrollIntoView()",null);break;}});}
@@ -347,10 +351,10 @@ public class MainActivity extends Activity {
     }
     // Native confirmation dialogs follow the app theme (light/dark, dark surface, accent, corner radius)
     // instead of the system's white Material dialog.
-    private AlertDialog.Builder dialogBuilder() {
+    AlertDialog.Builder dialogBuilder() {
         return new AlertDialog.Builder(this, darkTheme() ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert);
     }
-    private AlertDialog showThemed(AlertDialog.Builder builder, boolean destructive) {
+    AlertDialog showThemed(AlertDialog.Builder builder, boolean destructive) {
         AlertDialog dialog = builder.create();
         dialog.setOnShowListener(d -> styleDialog(dialog, destructive));
         dialog.show();
@@ -525,6 +529,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(appUpdater.onActivityResult(request,result,data))return;
         if(request==RECONNECT_ENABLE){if(!reconnectGate.waiting(ReconnectHistory.Gate.ENABLE)){publishReconnectStatus();return;}if(reconnectGate.result(ReconnectHistory.Gate.ENABLE,result==RESULT_OK)){if(foreground)resumeReconnect();}else cancelReconnect("已取消开启蓝牙或连接请求，点击连接可重试");return;}
         if(request==EXPORT_CONFIG||request==IMPORT_CONFIG){
             if(result!=RESULT_OK||data==null||data.getData()==null){configGeneration++;exportText=null;configNotice("已取消，当前配置未改变",false);return;}
@@ -550,7 +555,7 @@ public class MainActivity extends Activity {
         foreground=false;cancelReconnect("连接已取消");permissionPanel=manualResumePanel=null;
         hostWifiPermissionWaiting=false;finishHostWifi(null,"Wi-Fi 扫描已取消");
         if(Build.VERSION.SDK_INT>=33&&modernBackCallback!=null){ModernBack.unregister(this,modernBackCallback);modernBackCallback=null;}
-        for(DevicePanel p:panels)p.shutdown();panels.clear();configGeneration++;ui.removeCallbacksAndMessages(null);homeReady=false;home.removeJavascriptInterface("HomeAndroid");home.destroy();super.onDestroy();
+        for(DevicePanel p:panels)p.shutdown();panels.clear();configGeneration++;ui.removeCallbacksAndMessages(null);homeReady=false;appUpdater.close();home.removeJavascriptInterface("HomeAndroid");home.destroy();super.onDestroy();
     }
     private void requestHostWifiScan(DevicePanel panel){
         if(!panels.contains(panel)||panel.closed)return;
@@ -630,6 +635,9 @@ public class MainActivity extends Activity {
         developerMode=enabled;
         for(DevicePanel p:panels)p.developerModeChanged(enabled);
         if(enabled)Toast.makeText(this,"开发者模式已开启：可在「电机」页控制电机",Toast.LENGTH_SHORT).show();
+    }
+    void appUpdateNotice(String message,boolean busy){
+        if(homeReady)home.evaluateJavascript("window.appUpdateStatus&&window.appUpdateStatus("+JSONObject.quote(message)+","+busy+")",null);
     }
     private void configNotice(String message,boolean busy){
         configMessage=message;configBusy=busy;

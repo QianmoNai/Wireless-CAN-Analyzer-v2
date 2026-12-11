@@ -12,6 +12,7 @@ GitHub shows [README.md](../README.md) by default. This directory keeps the exis
 | --- | --- |
 | [ESP32_C5.md](ESP32_C5.md) | v2mini wiring, pins, keys, and how to build the C5 firmware |
 | [OTA.md](OTA.md) | First USB migration onto the C5 partition table, then Wi-Fi application OTA |
+| [APP_UPDATE.md](APP_UPDATE.md) | Manual update of the desktop and Android apps from GitHub Releases or a local package |
 | [STATUS_LED.md](STATUS_LED.md) | v2mini LEDs, WS2812, and buzzer |
 | [DUAL_CAN.md](DUAL_CAN.md) | Two-device ESP-NOW bridge for CAN or UART |
 | [LOCAL_PANEL.md](LOCAL_PANEL.md) | On-device screen used by the historical / S3 build. Not the v2mini board |
@@ -80,6 +81,7 @@ Host commands: [tests/README.md](../tests/README.md). Script groups: [scripts/RE
 | --- | --- |
 | [ESP32_C5.md](ESP32_C5.md) | v2mini（ESP32-C5）硬件接线、引脚与固件构建 |
 | [OTA.md](OTA.md) | Wi-Fi OTA 升级与首次迁移 |
+| [APP_UPDATE.md](APP_UPDATE.md) | 桌面端与 Android App 手动升级（GitHub Release 或本地安装包） |
 | [STATUS_LED.md](STATUS_LED.md) | v2mini 指示灯与蜂鸣器 |
 | [DUAL_CAN.md](DUAL_CAN.md) | 两台设备 ESP-NOW 双机转发 |
 | [LOCAL_PANEL.md](LOCAL_PANEL.md) | 历史 / S3 带屏版本的本机面板（不适用于 v2mini） |
