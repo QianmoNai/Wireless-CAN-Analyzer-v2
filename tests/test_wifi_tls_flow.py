@@ -53,6 +53,13 @@ with tempfile.TemporaryDirectory(prefix='wifi-tls-flow-') as directory:
         if name != 'old16':
             functions.insert(-1, function(source, 'static void discard_failed_network_queue('))
             functions.insert(-1, function(source, 'static unsigned collect_batch('))
+            for marker in ('static alloc_failure_t alloc_failure_read(', 'static void heap_sample_commit(',
+                           'static void heap_sample(', 'static void heap_sample_open_window(',
+                           'static uint32_t heap_sample_close_window(',
+                           'static void heap_monitor_init(',
+                           'static void heap_region(', 'static uint32_t heap_alloc_record(',
+                           'static bool tls_heap_before(', 'static void tls_heap_after('):
+                functions.insert(-1, function(source, marker))
         c = path / (name+'.c')
         c.write_text(prelude.replace('/* PRODUCTION_FUNCTIONS */', '\n'.join(functions)))
         binary = path / name

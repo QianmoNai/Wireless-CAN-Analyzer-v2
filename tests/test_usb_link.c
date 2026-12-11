@@ -160,8 +160,9 @@ int main(void){
  assert(memcmp(sent+32+8,control.bytes,20)==0);
  assert(memcmp(sent+64+8,fd_rx.bytes,20)==0);
  sent_count=0;
- for(unsigned i=0;i<1024;i++)assert(usb_link_send(&fd_ack));
- assert(!usb_link_send(&fd_ack)&&ack_out->count==1024);
+ for(unsigned i=0;i<USB_ACK_QUEUE_DEPTH;i++)assert(usb_link_send(&fd_ack));
+ assert(!usb_link_send(&fd_ack)&&ack_out->count==USB_ACK_QUEUE_DEPTH);
+ assert(USB_ACK_QUEUE_DEPTH>=16*16+64);
  while(ack_out->count)worker_step(&busy_us);
  sent_count=0;
  unsigned waits_before=notify_waits,delays_before=delays;

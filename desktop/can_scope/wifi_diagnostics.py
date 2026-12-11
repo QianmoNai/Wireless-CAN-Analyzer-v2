@@ -22,10 +22,16 @@ FIELDS = (
     'tls_pending_high_bytes tcp_kernel_send_high_bytes '
     'tcp_closes tcp_close_reason tcp_read_failures '
     'tls_last_error socket_last_errno tcp_nodelay tls_handshake_failures '
-    'wifi_rssi wifi_rate_kbps wifi_retries wifi_disconnects wifi_reason wifi_phy_mode'
+    'wifi_rssi wifi_rate_kbps wifi_retries wifi_disconnects wifi_reason wifi_phy_mode '
+    'tls_handshake_attempts heap_first_pre_free heap_pre_free heap_pre_largest '
+    'heap_pre_dma_free heap_pre_dma_largest heap_pre_psram_free heap_pre_psram_largest '
+    'heap_min_ever_free heap_handshake_min_free heap_fail_free heap_fail_largest '
+    'alloc_failures alloc_fail_size alloc_fail_caps handshake_alloc_failures'
 ).split()
 UNAVAILABLE = {'ring_lost_bytes', 'tcp_kernel_send_high_bytes', 'wifi_rate_kbps',
-               'wifi_retries', 'wifi_phy_mode'}
+               'wifi_retries', 'wifi_phy_mode', 'heap_handshake_min_free'}
+# Firmware before the TLS heap fields sends the first 56 fields of the same order.
+SCHEMA_SIZES = (56, len(FIELDS))
 SIGNED = {'wifi_rssi', 'tls_last_error'}
 EVENT = 26
 
@@ -42,6 +48,7 @@ class Snapshot:
         self.future = asyncio.get_running_loop().create_future()
         self.header = None
         self.records = {}
+        self.count = None
 
     def receive(self, p):
         if len(p) != 20 or p[0] != 1:
@@ -53,15 +60,16 @@ class Snapshot:
         if p[1] != EVENT or int.from_bytes(p[16:20], 'little') != self.token or self.future.done():
             return
         try:
-            if p[3] != len(FIELDS):
+            if p[3] not in SCHEMA_SIZES or self.count not in (None, p[3]):
                 raise ValueError('诊断字段版本不匹配')
+            self.count = p[3]
             a, b, c = struct.unpack_from('<III', p, 4)
             if p[2] == 255:
                 if self.header is not None or a != 1:
                     raise ValueError('诊断快照版本或顺序错误')
                 self.header = dict(version=a, boot_id=b, serial=c)
                 return
-            if self.header is None or p[2] != len(self.records) or p[2] >= len(FIELDS):
+            if self.header is None or p[2] != len(self.records) or p[2] >= self.count:
                 raise ValueError('诊断分片缺失或重复')
             name = FIELDS[p[2]]
             value = a - (1 << 32) if name in SIGNED and a & 0x80000000 else a
@@ -69,7 +77,7 @@ class Snapshot:
                              name == 'wifi_rssi' and value == -(1 << 31))
             self.records[name] = dict(value=value if available else None, available=available,
                                       at_ms=b, uart_sequence=c)
-            if len(self.records) == len(FIELDS):
+            if len(self.records) == self.count:
                 self.future.set_result(dict(**self.header, fields=self.records))
         except ValueError as exc:
             self.future.set_exception(exc)

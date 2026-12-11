@@ -24,6 +24,18 @@ enum {
     WD_TLS_LAST_ERROR, WD_SOCKET_LAST_ERRNO, WD_TCP_NODELAY, WD_TLS_HANDSHAKE_FAILURES,
     WD_WIFI_RSSI, WD_WIFI_RATE_KBPS, WD_WIFI_RETRIES,
     WD_WIFI_DISCONNECTS, WD_WIFI_REASON, WD_WIFI_PHY_MODE,
+    /* TLS handshake heap evidence. "PRE" is sampled just before the latest
+     * handshake, "FAIL" right after the latest failed one, before cleanup.
+     * Internal = MALLOC_CAP_INTERNAL|8BIT (what mbedTLS/PSA allocate from).
+     * PSRAM fields stay 0 on boards without PSRAM. ALLOC_* come from the
+     * heap's failed-allocation hook (any task, not only TLS). */
+    WD_TLS_HANDSHAKE_ATTEMPTS,
+    WD_HEAP_FIRST_PRE_FREE, WD_HEAP_PRE_FREE, WD_HEAP_PRE_LARGEST,
+    WD_HEAP_PRE_DMA_FREE, WD_HEAP_PRE_DMA_LARGEST,
+    WD_HEAP_PRE_PSRAM_FREE, WD_HEAP_PRE_PSRAM_LARGEST,
+    WD_HEAP_MIN_EVER_FREE, WD_HEAP_HANDSHAKE_MIN_FREE,
+    WD_HEAP_FAIL_FREE, WD_HEAP_FAIL_LARGEST,
+    WD_ALLOC_FAILURES, WD_ALLOC_FAIL_SIZE, WD_ALLOC_FAIL_CAPS, WD_HANDSHAKE_ALLOC_FAILURES,
     WD_FIELDS
 };
 enum { WD_CLOSE_NONE, WD_CLOSE_MODE, WD_CLOSE_WRITE, WD_CLOSE_EOF,
