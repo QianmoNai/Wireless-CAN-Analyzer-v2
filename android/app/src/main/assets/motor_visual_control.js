@@ -114,7 +114,7 @@ if(typeof document==='undefined'||!document.getElementById('view-detail'))return
 
 // ---------------------------------------------------------------- page part
 // Position unwrapping and the stale-feedback check need dense feedback.
-const MIN_SAMPLE_HZ=50,STALE_MS=300,FIRST_FEEDBACK_MS=800,KEEPALIVE_MS=250,TTL_MS=300,MODE_READ_MS=1200,HISTORY_MS=10000;
+const PID_MAX=1e6,MIN_SAMPLE_HZ=50,STALE_MS=300,FIRST_FEEDBACK_MS=800,KEEPALIVE_MS=250,TTL_MS=300,MODE_READ_MS=1200,HISTORY_MS=10000;
 let developer=false,motor=null,key='',driveMode=null,modeSource='',modeTimer=0,modeTries=0,modeWaitSince=0;
 let faultSamples=0,faultStamp=0,phase='idle',settings=null,sp=null,loop=0,keepalive=0,housekeeping=0,st=null,armedAt=0,lastTick=0,lastSample=0,history=[];
 const send=request=>{if(typeof root.motorControlSend==='function')root.motorControlSend(request)};
@@ -133,7 +133,7 @@ panel.innerHTML='<div class="section-row"><h3>可视化控制 · 开发者模式
  '<label class="mvc-target-row" for="mvcTarget"><span id="mvcTargetLabel">目标</span><input id="mvcTarget" type="range" step="any"><input id="mvcTargetNumber" class="query-hz" type="number" step="any" inputmode="decimal" aria-label="目标数值"></label>'+
  '<div class="quick-grid mvc-nudges"><button type="button" class="secondary" data-nudge="-1">−</button><button type="button" class="secondary" id="mvcZero">归零</button><button type="button" class="secondary" data-nudge="1">＋</button></div>'+
  '<details class="motor-limits mvc-settings"><summary>限幅与安全</summary><div class="form-grid" id="mvcLimits"></div><div class="field"><label for="mvcRate">控制频率</label><select id="mvcRate"><option value="50" selected>50 Hz</option><option value="100">100 Hz</option></select></div><p class="hint">超出转速限幅 1.5 倍、偏离接管位置超过行程 1.1 倍、反馈超过 '+STALE_MS+' ms 未更新、控制循环停止 '+TTL_MS+' ms，都会立即停机。</p></details>'+
- '<details class="motor-limits mvc-settings" id="mvcPidBox"><summary>PID 参数（上位机）</summary><div class="form-grid" id="mvcPid"></div><p class="hint">位置环输出目标转速，转速环输出电流 / 电压 / 扭矩；积分带抗饱和，微分作用于测量值。修改即时生效。</p></details>'+
+ '<details class="motor-limits mvc-settings" id="mvcPidBox"><summary>PID 参数（上位机）</summary><div class="form-grid" id="mvcPid"></div><p class="hint">位置环输出目标转速，转速环输出电流 / 电压 / 扭矩；积分带抗饱和，微分作用于测量值。修改即时生效，并按电机和驱动器模式自动保存（连同限幅、控制方式、控制频率），随「导出配置」一起备份、导入后恢复。</p></details>'+
  '<div class="quick-grid mvc-actions"><button type="button" class="primary" id="mvcArm">接管并开始控制</button><button type="button" class="secondary" id="mvcClear" hidden>清除错误</button></div>'+
  '<div class="desktop-result mvc-status" id="mvcStatus" role="status"></div>';
 const estop=document.createElement('button');estop.type='button';estop.className='mvc-estop';estop.id='mvcEstop';estop.hidden=true;
@@ -199,6 +199,34 @@ function pollMode(){
  status('未收到 CTRL_MODE 应答（驱动固件可能不支持读取，或电机未上电）；可重新读取或手动指定模式','failed');
 }
 
+// Tuning (limits, PID, kind, loop rate) persists per motor and drive mode in
+// the channel config, so it travels with the config export / import. The
+// target is never stored: restoring settings does not move anything.
+function tuningMode(){return sp&&sp.family==='dji'?'dji':driveMode}
+function savedTuning(){
+ try{const all=root.ConfigIO&&ConfigIO.readField('controlTuning'),t=all&&all[ConfigIO.motorRateKey(motor.config)];return t&&t[tuningMode()]||null}catch(e){return null}
+}
+function applyTuning(t){
+ if(!t)return;
+ if(t.kind&&sp.kinds.includes(t.kind))settings.kind=t.kind;
+ if(Number.isFinite(t.outLimit))settings.outLimit=clamp(t.outLimit,0,sp.outMax);
+ if(Number.isFinite(t.speedLimit))settings.speedLimit=clamp(t.speedLimit,0,sp.speedMax);
+ if(Number.isFinite(t.travel))settings.travel=clamp(t.travel,0,sp.travelMax);
+ if(sp.host){if(t.speed)settings.speed={...t.speed};if(t.position)settings.position={...t.position}}
+ if(t.rate&&!active())el('mvcRate').value=String(t.rate);
+}
+function saveTuning(){
+ if(!root.ConfigIO||!motor||!settings||!sp||sp.error||sp.needMode)return;
+ try{
+  const keys=new Set(watchedMotors.map(m=>ConfigIO.motorRateKey(m.config))),previous=ConfigIO.readField('controlTuning')||{},all={};
+  for(const k in previous)if(keys.has(k))all[k]=previous[k];
+  const key=ConfigIO.motorRateKey(motor.config);
+  const entry={kind:settings.kind,outLimit:settings.outLimit,speedLimit:settings.speedLimit,travel:settings.travel,rate:Number(el('mvcRate').value)};
+  if(sp.host){entry.speed={...settings.speed};entry.position={...settings.position}}
+  all[key]={...(all[key]||{}),[tuningMode()]:ConfigIO.tuningEntry(entry)};
+  ConfigIO.writeField('controlTuning',all);
+ }catch(e){status('控制参数保存失败：'+e.message,'failed')}
+}
 function defaultsFor(s){return{kind:s.kinds[0],target:0,outLimit:s.defaults.outLimit,speedLimit:s.defaults.speedLimit,travel:s.defaults.travel,
  speed:{...s.defaults.speed},position:{...s.defaults.position}}}
 function limitField(id,label,value,max){return '<div class="field"><label for="'+id+'">'+label+'（上限 '+number(max)+'）</label><input id="'+id+'" type="number" step="any" min="0" max="'+max+'" value="'+value+'" inputmode="decimal"></div>'}
@@ -216,7 +244,7 @@ function rebuild(){
   el('mvcKinds').replaceChildren();el('mvcLimits').replaceChildren();el('mvcPid').replaceChildren();
   sync();return;
  }
- if(!settings||settings.signature!==key+'|'+(driveMode||''))settings={...defaultsFor(sp),signature:key+'|'+(driveMode||'')};
+ if(!settings||settings.signature!==key+'|'+(driveMode||'')){settings={...defaultsFor(sp),signature:key+'|'+(driveMode||'')};applyTuning(savedTuning())}
  if(!sp.kinds.includes(settings.kind))settings.kind=sp.kinds[0];
  el('mvcNote').textContent=sp.note;
  el('mvcKinds').replaceChildren(...sp.kinds.map(kind=>{const b=document.createElement('button');b.type='button';b.dataset.kind=kind;b.textContent=kind==='torque'?sp.torqueLabel:KIND_NAMES[kind]+'控制';b.onclick=()=>selectKind(kind);return b}));
@@ -234,10 +262,10 @@ function readSettings(){
  const read=(id,max)=>{const e=el(id);if(!e)return undefined;const v=Number(e.value);if(String(e.value).trim()===''||!Number.isFinite(v)||v<0||(max!==undefined&&v>max))throw Error(e.previousElementSibling.textContent.replace(/（.*$/,'')+' 无效或超出上限');return v};
  try{
   const next={outLimit:read('mvcOutLimit',sp.outMax),speedLimit:read('mvcSpeedLimit',sp.speedMax),travel:read('mvcTravel',sp.travelMax)};
-  const pid=sp.host?{speed:{kp:read('mvcSpKp'),ki:read('mvcSpKi'),kd:read('mvcSpKd')},position:{kp:read('mvcPosKp'),ki:read('mvcPosKi'),kd:read('mvcPosKd')}}:{};
+  const pid=sp.host?{speed:{kp:read('mvcSpKp',PID_MAX),ki:read('mvcSpKi',PID_MAX),kd:read('mvcSpKd',PID_MAX)},position:{kp:read('mvcPosKp',PID_MAX),ki:read('mvcPosKi',PID_MAX),kd:read('mvcPosKd',PID_MAX)}}:{};
   for(const k in next)if(next[k]!==undefined)settings[k]=next[k];
   if(sp.host){settings.speed=pid.speed;settings.position=pid.position}
-  configureTarget();
+  configureTarget();saveTuning();
  }catch(e){toast(e.message);rebuild()}
 }
 function targetRange(){
@@ -282,7 +310,7 @@ function selectKind(kind){
  // Bumpless switch: hold the present state instead of jumping to an old target.
  if(st){const pos=st.pos-st.start;settings.target=kind==='position'?pos:0;st.ref=kind==='torque'?0:kind==='speed'?st.speed:pos;st.speedPid={};st.posPid={}}
  else settings.target=0;
- history=[];configureTarget();sync();
+ history=[];configureTarget();sync();saveTuning();
 }
 
 function sync(){
@@ -411,6 +439,7 @@ el('mvcTarget').oninput=e=>setTarget(Number(e.target.value));
 el('mvcTargetNumber').onchange=e=>setTarget(Number(e.target.value));
 for(const b of panel.querySelectorAll('[data-nudge]'))b.onclick=()=>{const [lo,hi]=targetRange();setTarget(settings.target+Number(b.dataset.nudge)*(hi-lo)/20)};
 el('mvcZero').onclick=()=>setTarget(0);
+el('mvcRate').onchange=saveTuning;
 el('mvcArm').onclick=arm;
 el('mvcClear').onclick=()=>send({op:'action',action:'clearError'});
 el('mvcReadMode').onclick=()=>{modeTries=0;readMode()};
