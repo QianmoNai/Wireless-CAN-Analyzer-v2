@@ -25,6 +25,10 @@ __attribute__((weak)) void network_usb_status(uint8_t out[20],uint32_t token){me
 #endif
 
 typedef struct {uint32_t session;bridge_packet_t packet;} queued_t;
+/* Hosts keep at most 16 CAN sends awaiting a result (desktop engine), and one
+ * FD completion is at most 16 fragments: 256 packets, plus room for ordinary
+ * ACKs. 1024 entries held 24 KB of internal RAM that the C5 TLS handshake needs. */
+#define USB_ACK_QUEUE_DEPTH 384
 static QueueHandle_t raw_out,control_out,ack_out;
 static SemaphoreHandle_t guard;
 static TaskHandle_t worker_task;
@@ -225,7 +229,7 @@ void usb_link_init(void){
     // FD TX completion uses one ACK packet per fragment. Keep it independent
     // from ordinary control traffic so a burst cannot discard its receipts.
     // A 64-byte CAN FD completion produces 16 packets.
-    ack_out=xQueueCreate(1024,sizeof(queued_t));
+    ack_out=xQueueCreate(USB_ACK_QUEUE_DEPTH,sizeof(queued_t));
     ESP_ERROR_CHECK(guard&&raw_out&&control_out&&ack_out?ESP_OK:ESP_ERR_NO_MEM);
     usb_serial_jtag_driver_config_t cfg={.rx_buffer_size=4096,.tx_buffer_size=8192};
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&cfg));

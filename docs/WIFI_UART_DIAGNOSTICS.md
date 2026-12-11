@@ -38,7 +38,7 @@ desktop/.venv/bin/python desktop/main.py --wifi-diag-log "$HOME/grokbot/wifi-uar
 | TCP/TLS | 写调用/失败/超时/WANT次数，WANT等待累计和单次写内等待最大值，写函数累计/最大耗时，应用待写块高水位 | WANT等待可包含调度时间；写函数耗时还含加密/系统调用，不能当作纯空口耗时。应用待写块包括诊断1460 B响应，不是内核TCP缓冲占用 |
 | 断链 | TCP close次数及分类、读失败、最后TLS数字错误/errno、握手失败；Wi-Fi断开次数和reason | TCP分类：1模式/离线，2写失败，3 EOF，4读错，5心跳超时，6诊断响应失败，7 NODELAY设置失败；Wi-Fi reason为驱动原始数字 |
 | 无线 | 读取时RSSI、协商PHY模式 | PHY是制式枚举，不是当前Mbps；读取失败/未提供是 unavailable |
-| TLS握手堆 | 握手尝试次数；首次与最近一次握手前的内部RAM空闲、最大连续块，DMA与PSRAM空闲/最大块；全程最低空闲、最近一次握手期间最低空闲；最近一次失败握手后的内部空闲/最大块；全局分配失败次数、最近失败的请求大小与caps、最近一次握手期间新增的分配失败数 | 内部RAM指 `MALLOC_CAP_INTERNAL \| MALLOC_CAP_8BIT`，即mbedTLS/PSA实际分配区域。无PSRAM的板子PSRAM两项为0。握手期间最低空闲来自 `heap_caps_monitor_local_minimum_free_size_*`，监视器不可用时为 unavailable。分配失败来自堆的失败回调，统计所有任务，不只TLS |
+| TLS握手堆 | 握手尝试次数；首次与最近一次握手前的内部RAM空闲、最大连续块，DMA与PSRAM空闲/最大块；全程最低空闲、最近一次握手期间最低空闲；最近一次失败握手后的内部空闲/最大块；全局分配失败次数、最近失败的请求大小与caps、最近一次握手期间新增的分配失败数 | 内部RAM指 `MALLOC_CAP_INTERNAL \| MALLOC_CAP_8BIT`，即mbedTLS/PSA实际分配区域。无PSRAM的板子PSRAM两项为0。握手期间最低空闲来自 `heap_caps_monitor_local_minimum_free_size_start`：开机时启动一次（首次启动会分配记录数组），之后每次握手只重置窗口、不再分配，也从不 stop；全程最低空闲由各窗口折算。开机启动失败时握手期间最低空闲为 unavailable。esp_tls 上下文分配失败也计入握手失败，最后错误记为正数 `ESP_ERR_NO_MEM`（257），与负数 TLS 错误区分。桌面端同时接受旧固件的56字段快照。分配失败来自堆的失败回调，统计所有任务，不只TLS |
 
 **不能精确获取的字段必须保持 unavailable**：
 
@@ -57,6 +57,8 @@ desktop/.venv/bin/python desktop/main.py --wifi-diag-log "$HOME/grokbot/wifi-uar
 - 握手前内部空闲足够，但最大连续块明显小于最近失败的请求大小：碎片化。
 - 最近失败的caps只要求某个区域（如DMA）而该区域最大块不足：特定区域不足。
 - 首次握手前空闲明显高于最近一次握手前空闲：存在随连接累积的泄漏。
+
+实板一审（提交8deb45b）：首次CAN会话握手前内部空闲11816 B、最大块7936 B，握手期间最低只剩312 B；紧接着的OTA会话握手前只有9372 B / 3328 B，失败时请求2168 B而最大块只有1984 B。结论是总量不足，碎片化加重了问题。因此释放常驻内存：USB ACK队列1024→384项（约15 KB；桌面端最多16个待确认发送，每个FD完成最多16片，即256项），Wi-Fi静态RX缓冲10→6（约6.5 KB），动态RX/TX缓冲上限32→16，以限制握手时Wi-Fi突发占用。
 
 ESP32-C5 v2mini没有PSRAM（`CONFIG_SPIRAM=n`），无法把mbedTLS分配挪到PSRAM。TLS输出缓冲已降到2048 B：设备只发20 B帧，最大一次写为64帧批次1280 B或诊断快照1460 B，更长的写由mbedTLS分成多个记录。输入缓冲保持8192 B，因为桌面端OTA按4096 B写入。
 

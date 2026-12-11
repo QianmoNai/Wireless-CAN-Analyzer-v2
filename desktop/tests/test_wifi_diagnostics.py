@@ -15,8 +15,8 @@ from can_scope.protocol import packet
 from can_scope.wifi_diagnostics import FIELDS, Snapshot, NumericLog, WifiDiagnostics, query
 
 
-def frame(index, value=0, at=1000, seq=42, token=123):
-    return struct.pack('<BBBBIIII',1,26,index,len(FIELDS),value,at,seq,token)
+def frame(index, value=0, at=1000, seq=42, token=123, count=None):
+    return struct.pack('<BBBBIIII',1,26,index,len(FIELDS) if count is None else count,value,at,seq,token)
 
 
 class WifiDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
@@ -43,6 +43,28 @@ class WifiDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         duplicate=Snapshot(125)
         duplicate.receive(frame(255,1,444,8,token=125));duplicate.receive(frame(0,token=125));duplicate.receive(frame(0,token=125))
         with self.assertRaises(ValueError):await duplicate.future
+
+    async def test_older_56_field_firmware_and_mixed_counts(self):
+        old=Snapshot(130)
+        old.receive(frame(255,1,444,8,token=130,count=56))
+        for i in range(56):
+            old.receive(frame(i,4,token=130,count=56))
+        result=await old.future
+        self.assertEqual(list(result['fields']),FIELDS[:56])
+        self.assertNotIn('heap_pre_free',result['fields'])
+        mixed=Snapshot(131)
+        mixed.receive(frame(255,1,444,8,token=131,count=56))
+        mixed.receive(frame(0,token=131))
+        with self.assertRaises(ValueError):await mixed.future
+        short=Snapshot(132)
+        short.receive(frame(255,1,444,8,token=132,count=56))
+        for i in range(56):
+            short.receive(frame(i,4,token=132,count=56))
+        short.receive(frame(56,4,token=132,count=56))
+        self.assertEqual(len((await short.future)['fields']),56)
+        unknown=Snapshot(133)
+        unknown.receive(frame(255,1,444,8,token=133,count=60))
+        with self.assertRaises(ValueError):await unknown.future
 
     async def test_query_is_read_only_and_channel_does_not_queue_diagnostic_payload(self):
         p=query(123);self.assertEqual(p[:4],bytes((1,0x19,2,0)));self.assertFalse(any(p[3:16]))

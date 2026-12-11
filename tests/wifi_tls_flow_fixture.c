@@ -62,15 +62,32 @@ static bool network_connected(void){return wifi_online&&atomic_load(&linked);}
 #define MALLOC_CAP_SPIRAM (1u<<10)
 #define MALLOC_CAP_INTERNAL (1u<<11)
 #define TLS_HEAP_CAPS (MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)
-static volatile uint32_t alloc_failures,alloc_fail_size,alloc_fail_caps;
-static size_t heap_free,heap_largest;static bool heap_monitoring;
+typedef int portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define portENTER_CRITICAL(m) (void)(m)
+#define portEXIT_CRITICAL(m) (void)(m)
+typedef struct { uint32_t count,size,caps; } alloc_failure_t;
+static alloc_failure_t alloc_failure;
+static portMUX_TYPE alloc_guard=portMUX_INITIALIZER_UNLOCKED;
+/* Model of IDF 6.0.2: the first start allocates and would assert on failure;
+ * stop frees. Production must start once at boot and never stop. */
+static size_t heap_free,heap_largest,heap_window_low;static bool heap_monitor_allocated,heap_monitor_ready;
+static unsigned heap_monitor_allocations;static uint32_t heap_min_ever;
 size_t heap_caps_get_free_size(uint32_t caps){return caps&MALLOC_CAP_SPIRAM?0:heap_free;}
 size_t heap_caps_get_largest_free_block(uint32_t caps){return caps&MALLOC_CAP_SPIRAM?0:heap_largest;}
-size_t heap_caps_get_minimum_free_size(uint32_t caps){(void)caps;return heap_monitoring?31000:12000;}
-int heap_caps_monitor_local_minimum_free_size_start(void){if(heap_monitoring)return -1;heap_monitoring=true;return ESP_OK;}
-int heap_caps_monitor_local_minimum_free_size_stop(void){assert(heap_monitoring);heap_monitoring=false;return ESP_OK;}
+size_t heap_caps_get_minimum_free_size(uint32_t caps){(void)caps;return heap_window_low;}
+int heap_caps_monitor_local_minimum_free_size_start(void){
+ if(!heap_monitor_allocated){heap_monitor_allocations++;heap_monitor_allocated=true;}
+ heap_window_low=heap_free;return ESP_OK;
+}
 #endif
-static esp_tls_t *esp_tls_init(void){return &context;}
+static bool tls_alloc_fail;
+static esp_tls_t *esp_tls_init(void){
+#if CAN_TEST_DELIVERY_EPOCH_FENCE
+ if(tls_alloc_fail){alloc_failure.count++;alloc_failure.size=900;alloc_failure.caps=TLS_HEAP_CAPS;return NULL;}
+#endif
+ return &context;
+}
 static int esp_tls_server_session_create(esp_tls_cfg_server_t *cfg,int fd,esp_tls_t *tls){
  assert(fd==23&&tls==&context&&cfg->tls_handshake_timeout_ms==4000);
 #if CAN_TEST_DELIVERY_EPOCH_FENCE
@@ -79,8 +96,9 @@ static int esp_tls_server_session_create(esp_tls_cfg_server_t *cfg,int fd,esp_tl
  assert(!nonblocking&&!queue_calls&&!auth_reads);
  if(handshake_switch)uart_selected=!uart_selected;
 #if CAN_TEST_DELIVERY_EPOCH_FENCE
- assert(heap_monitoring);
- if(!handshake_ok){alloc_failures=alloc_failures+1;alloc_fail_size=1234;alloc_fail_caps=TLS_HEAP_CAPS;heap_free=3000;heap_largest=800;}
+ assert(heap_monitor_allocated);
+ heap_window_low=heap_free-9000; /* the handshake's own transient peak */
+ if(!handshake_ok){alloc_failure.count++;alloc_failure.size=1234;alloc_failure.caps=TLS_HEAP_CAPS;heap_free=3000;heap_largest=800;}
 #endif
  return handshake_ok?0:-123;
 }
@@ -162,7 +180,8 @@ static void reset(void){
  uart_selected=true;switch_data=switch_failure=handshake_switch=false;option_calls=delivery_failures=0;epoch_on_write=epoch_on_eof=offline_in_read=false;wifi_online=true;
  control=(queue_t){0};raw=(queue_t){0};network_epoch=0;linked=false;wifi_diag_mode(1);
 #if CAN_TEST_DELIVERY_EPOCH_FENCE
- heap_free=40000;heap_largest=20000;heap_monitoring=false;
+ heap_free=40000;heap_largest=20000;tls_alloc_fail=false;
+ if(!heap_monitor_allocated){heap_window_low=12000;heap_monitor_init();}
 #endif
 }
 int main(void){
@@ -199,17 +218,29 @@ int main(void){
   wifi_diag_snapshot_t before,heap;wifi_diag_snapshot(&before);
   reset();handshake_ok=false;serve_client(23);wifi_diag_snapshot(&heap);
   const wifi_diag_record_t *r=heap.records;
-  assert(!heap_monitoring&&r[WD_TLS_HANDSHAKE_ATTEMPTS].value==before.records[WD_TLS_HANDSHAKE_ATTEMPTS].value+1);
+  assert(heap_monitor_allocations==1&&r[WD_TLS_HANDSHAKE_ATTEMPTS].value==before.records[WD_TLS_HANDSHAKE_ATTEMPTS].value+1);
   assert(r[WD_HEAP_FIRST_PRE_FREE].value==40000&&r[WD_HEAP_PRE_FREE].value==40000&&r[WD_HEAP_PRE_LARGEST].value==20000);
   assert(r[WD_HEAP_PRE_DMA_FREE].value==40000&&r[WD_HEAP_PRE_PSRAM_FREE].value==0&&r[WD_HEAP_PRE_PSRAM_LARGEST].value==0);
   assert(r[WD_HEAP_MIN_EVER_FREE].value==12000&&r[WD_HEAP_HANDSHAKE_MIN_FREE].value==31000);
   assert(r[WD_HEAP_FAIL_FREE].value==3000&&r[WD_HEAP_FAIL_LARGEST].value==800);
   assert(r[WD_HANDSHAKE_ALLOC_FAILURES].value==1&&r[WD_ALLOC_FAIL_SIZE].value==1234&&r[WD_ALLOC_FAIL_CAPS].value==TLS_HEAP_CAPS);
+  assert(r[WD_ALLOC_FAILURES].value==alloc_failure.count);
   assert(r[WD_TLS_HANDSHAKE_FAILURES].value==before.records[WD_TLS_HANDSHAKE_FAILURES].value+1);
   /* A later successful handshake keeps the failure evidence and counts no new failures. */
   reset();serve_client(23);wifi_diag_snapshot(&heap);
   assert(heap.records[WD_HEAP_FAIL_FREE].value==3000&&heap.records[WD_HANDSHAKE_ALLOC_FAILURES].value==0);
-  assert(heap.records[WD_HEAP_FIRST_PRE_FREE].value==40000&&heap.records[WD_ALLOC_FAILURES].value==alloc_failures);
+  assert(heap.records[WD_HEAP_FIRST_PRE_FREE].value==40000&&heap.records[WD_ALLOC_FAILURES].value==alloc_failure.count);
+  /* Many handshakes never re-allocate the monitor; the all-time low folds in. */
+  for(unsigned i=0;i<5;i++){reset();serve_client(23);}
+  wifi_diag_snapshot(&heap);
+  assert(heap_monitor_allocations==1&&heap.records[WD_HEAP_MIN_EVER_FREE].value==12000);
+  /* The TLS context allocation itself fails: counted, with a distinct code. */
+  wifi_diag_snapshot(&before);
+  reset();tls_alloc_fail=true;serve_client(23);wifi_diag_snapshot(&heap);
+  assert(closes==1&&!deletes&&!auth_reads);
+  assert(heap.records[WD_TLS_HANDSHAKE_FAILURES].value==before.records[WD_TLS_HANDSHAKE_FAILURES].value+1);
+  assert(heap.records[WD_TLS_LAST_ERROR].value==ESP_ERR_NO_MEM&&heap.records[WD_HEAP_FAIL_FREE].value==40000);
+  assert(heap.records[WD_HANDSHAKE_ALLOC_FAILURES].value==1&&heap.records[WD_ALLOC_FAIL_SIZE].value==900);
  }
  reset();epoch_on_write=true;serve_client(23);
  assert(network_epoch==1&&!delivery_failures&&closes==1&&!atomic_load(&linked));
