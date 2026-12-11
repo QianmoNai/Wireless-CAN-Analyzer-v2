@@ -1,4 +1,6 @@
-/* Versioned portable settings. No CAN commands, motion values or runtime feedback. */
+/* Versioned portable settings. No CAN commands, motion targets or runtime feedback.
+   controlTuning keeps the developer-mode visual control tuning (PID gains,
+   limits, loop rate) per motor; importing it never arms or moves a motor. */
 (function(root){
 'use strict';
 const KEY='canScopeChannelV1';
@@ -19,6 +21,27 @@ function motor(raw){
  }
  return m;
 }
+const TUNING_MODES={dm:['mit','velocity','posvel'],dji:['dji']},TUNING_KINDS=['torque','speed','position'],TUNING_MAX=1e6;
+// One motor's tuning for one drive mode. Unknown fields are dropped.
+function tuningEntry(raw){
+ obj(raw,'控制参数');const t={};
+ if(raw.kind!==undefined){if(!TUNING_KINDS.includes(raw.kind))fail('控制方式无效');t.kind=raw.kind}
+ for(const k of ['outLimit','speedLimit','travel'])if(raw[k]!==undefined)t[k]=num(raw[k],0,TUNING_MAX,'控制参数 '+k);
+ for(const loop of ['speed','position'])if(raw[loop]!==undefined){obj(raw[loop],'PID 参数');t[loop]={};for(const g of ['kp','ki','kd'])t[loop][g]=num(raw[loop][g],0,TUNING_MAX,'PID '+loop+'.'+g)}
+ if(raw.rate!==undefined){if(raw.rate!==50&&raw.rate!==100)fail('控制频率无效');t.rate=raw.rate}
+ return t;
+}
+// Map of motorRateKey → {driveMode → tuning}; entries of motors not in the roster are ignored.
+function controlTuning(raw,motors){
+ obj(raw,'电机控制参数');const out={};
+ for(const m of motors){
+  const key=motorRateKey(m);if(!Object.prototype.hasOwnProperty.call(raw,key))continue;
+  const modes=obj(raw[key],'电机控制参数'),allowed=TUNING_MODES[Motors.profiles[m.profile].family]||[],entry={};
+  for(const mode of allowed)if(Object.prototype.hasOwnProperty.call(modes,mode))entry[mode]=tuningEntry(modes[mode]);
+  if(Object.keys(entry).length)out[key]=entry;
+ }
+ return out;
+}
 function motorRateKey(m){return m.profile+':'+m.id+':'+m.feedbackId+(m.canPort===2?':CAN2':'')}
 function channel(raw){
  obj(raw,'设备');const c={slot:integer(raw.slot,1,4,'设备编号'),name:string(raw.name,64,'设备名称'),address:string(raw.address,17,'设备地址')};
@@ -38,6 +61,7 @@ function channel(raw){
   }c.motors.push(m);
  }
  if(raw.detailRates!==undefined){obj(raw.detailRates,'反馈上报频率');c.detailRates={};for(const m of c.motors){const key=motorRateKey(m);if(Object.prototype.hasOwnProperty.call(raw.detailRates,key))c.detailRates[key]=integer(raw.detailRates[key],1,1000,'反馈上报频率');}}
+ if(raw.controlTuning!==undefined)c.controlTuning=controlTuning(raw.controlTuning,c.motors);
  return c;
 }
 function backup(raw){obj(raw,'配置文件');if(raw.format!=='can-scope-config')fail('这不是 CAN Scope 配置文件');if(raw.version!==1)fail('不支持此配置版本，请更新 App');
@@ -48,11 +72,16 @@ function backup(raw){obj(raw,'配置文件');if(raw.format!=='can-scope-config')
 function parse(text){if(typeof text!=='string'||text.length>1048576)fail('配置文件超过 1 MB');return backup(JSON.parse(text.replace(/^\uFEFF/,'')))}
 function readRecord(){const text=localStorage.getItem(KEY);return text?obj(JSON.parse(text),'本地配置'):null}
 function readField(key){const saved=readRecord();return saved?saved[key]:JSON.parse(localStorage.getItem(key)||'null')}
-function writeField(key,value){const saved=readRecord()||{watchedMotors:readField('watchedMotors')||[],historyLimits:readField('historyLimits')||{rx:300,tx:300}};saved[key]=value;localStorage.setItem(KEY,JSON.stringify(saved))}
+function writeFields(values){const saved=readRecord()||{watchedMotors:readField('watchedMotors')||[],historyLimits:readField('historyLimits')||{rx:300,tx:300}};Object.assign(saved,values);localStorage.setItem(KEY,JSON.stringify(saved))}
+function writeField(key,value){writeFields({[key]:value})}
+// Roster save: tuning of motors no longer listed is dropped in the same write,
+// so a removed motor's PID never comes back with a new motor at that address.
+// restore (motorRateKey → tuning) is added in that write too (undo of a removal).
+function writeRoster(configs,restore){const keys=new Set(configs.map(motorRateKey)),old={...(readField('controlTuning')||{}),...(restore||{})},tuning={};for(const k in old)if(keys.has(k))tuning[k]=old[k];writeFields({watchedMotors:configs,controlTuning:tuning})}
 function install(raw,revision){try{const c=channel(raw);if(typeof revision!=='string'||!revision)fail('缺少导入标识');let old=null;try{old=readRecord()}catch(e){}if(old&&old.revision===revision)return {ok:true,reload:false};
  // One atomic localStorage replacement: no half-written roster/limits pair.
- localStorage.setItem(KEY,JSON.stringify({revision,watchedMotors:c.motors,historyLimits:c.historyLimits,detailRates:c.detailRates||{}}));return {ok:true,reload:true};
+ localStorage.setItem(KEY,JSON.stringify({revision,watchedMotors:c.motors,historyLimits:c.historyLimits,detailRates:c.detailRates||{},controlTuning:c.controlTuning||{}}));return {ok:true,reload:true};
  }catch(e){return {ok:false,error:e.message}}}
-function exportChannel(slot,name,address,lastSuccessfulDevice){if(typeof watchBusy==='function'&&watchBusy())fail('请等待设备 '+slot+' 的操作完成再导出');return channel({slot,name,address,lastSuccessfulDevice,historyLimits:{rx:rxSaveLimit,tx:txSaveLimit},motors:watchedMotors.map(m=>m.config),detailRates:readField('detailRates')||{}})}
-const api={motorRateKey,backup,parse,channel,readField,writeField,install,exportChannel};root.ConfigIO=api;if(typeof module!=='undefined')module.exports=api;
+function exportChannel(slot,name,address,lastSuccessfulDevice){if(typeof watchBusy==='function'&&watchBusy())fail('请等待设备 '+slot+' 的操作完成再导出');return channel({slot,name,address,lastSuccessfulDevice,historyLimits:{rx:rxSaveLimit,tx:txSaveLimit},motors:watchedMotors.map(m=>m.config),detailRates:readField('detailRates')||{},controlTuning:readField('controlTuning')||{}})}
+const api={motorRateKey,tuningEntry,backup,parse,channel,readField,writeField,writeRoster,install,exportChannel};root.ConfigIO=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window==='undefined'?globalThis:window);

@@ -145,6 +145,7 @@ node tests/test_desktop_motor_control.cjs
 node tests/test_desktop_motor_sort.cjs
 node tests/test_android_developer_mode.cjs
 node tests/test_motor_visual_control.cjs
+node tests/test_control_tuning_backup.cjs
 node tests/test_device_info.cjs
 node tests/test_android_firmware_ota.cjs
 node tests/test_android_manual_fd.cjs

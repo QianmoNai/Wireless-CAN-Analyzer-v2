@@ -24,18 +24,24 @@ function watchConflict(a,b){
  const af=Motors.profiles[a.profile].family,bf=Motors.profiles[b.profile].family;
  return af!=='dm'||bf!=='dm'||(a.id&15)===(b.id&15);
 }
-function saveWatchedMotors(){try{ConfigIO.writeField('watchedMotors',watchedMotors.map(m=>m.config))}catch(e){watchMessage('配置保存失败；本次运行仍可监控')}}
+function saveWatchedMotors(){try{ConfigIO.writeRoster(watchedMotors.map(m=>m.config))}catch(e){watchMessage('配置保存失败；本次运行仍可监控')}}
 function watchBusy(){return !!window.deviceSettingsBusy}
 function readWatchHex(text,label){if(!/^(?:0x)?[0-9a-fA-F]{1,3}$/i.test(text.trim()))throw Error(label+'应为 000–7FF 的十六进制数');return Motors.number(parseInt(text.trim().replace(/^0x/i,''),16),label,0,0x7ff,true)}
-function commitWatch(raw,existing=null){
+// Validates a roster entry against the current list without saving it.
+function checkWatch(raw,existing=null){
  if(watchBusy())throw Error('请等待设备设置保存完成后编辑');
  if(!existing&&watchedMotors.length>=32)throw Error('每个设备最多添加 32 个电机');
  const c=validateWatch(raw);
  const conflict=watchedMotors.find(m=>m!==existing&&watchConflict(c,m.config));
  if(conflict)throw Error('与「'+(conflict.config.name||Motors.profiles[conflict.config.profile].name)+'」的反馈地址重复或无法区分；请检查返回帧 ID 和电机 ID');
  if(watchedMotors.some(m=>m!==existing&&m.config.canPort===c.canPort&&Motors.profiles[m.config.profile].family===Motors.profiles[c.profile].family&&m.config.id===c.id&&(Motors.profiles[c.profile].feedbackBase===Motors.profiles[m.config.profile].feedbackBase)))throw Error('此型号的电机 ID 已在列表中，请编辑已有电机');
+ return c;
+}
+function watchState(m,c){return Object.assign(m,{config:c,feedback:null,time:0,homeTemperature:null,temperatureAt:0,mode:null,polling:false,queryPending:false,queryTarget:false,queryMessage:''})}
+function commitWatch(raw,existing=null){
+ const c=checkWatch(raw,existing);
  if(existing)stopMotorPolling(existing,"配置已更新，查询已停止");
- const m=existing||{};Object.assign(m,{config:c,feedback:null,time:0,homeTemperature:null,temperatureAt:0,mode:null,polling:false,queryPending:false,queryTarget:false,queryMessage:''});
+ const m=watchState(existing||{},c);
  if(!existing)watchedMotors.push(m);
  saveWatchedMotors();renderWatchedMotors();return m;
 }
@@ -92,9 +98,16 @@ function removeWatchedMotor(m){
  stopMotorPolling(m,"已移除电机，查询停止");
  if(watchBusy()){watchMessage('请等待设备设置保存完成后移除');return}
  if(editingWatch===m)closeWatchEditor();if(activeWatch===m){activeWatch=null}
- removedWatch={config:m.config,index:watchedMotors.indexOf(m)};watchedMotors.splice(removedWatch.index,1);saveWatchedMotors();renderWatchedMotors();$('rosterUndo').hidden=false;watchMessage('已移除监控，不改变电机运行状态。可撤销最近一次移除。');
+ // The undo record carries the motor's control tuning, which the roster save drops.
+ let tuning;try{tuning=(ConfigIO.readField('controlTuning')||{})[ConfigIO.motorRateKey(m.config)]}catch(e){}
+ removedWatch={config:m.config,index:watchedMotors.indexOf(m),tuning};watchedMotors.splice(removedWatch.index,1);saveWatchedMotors();renderWatchedMotors();$('rosterUndo').hidden=false;watchMessage('已移除监控，不改变电机运行状态。可撤销最近一次移除。');
 }
-function undoWatchRemove(){if(!removedWatch)return;try{const m=commitWatch(removedWatch.config);watchedMotors.splice(watchedMotors.indexOf(m),1);watchedMotors.splice(removedWatch.index,0,m);removedWatch=null;$('rosterUndo').hidden=true;saveWatchedMotors();renderWatchedMotors();watchMessage('已恢复监控，等待新反馈')}catch(e){watchMessage(e.message)}}
+// Roster, order and the motor's control tuning are restored in one storage
+// write; the page and the undo record change only after it succeeded.
+function undoWatchRemove(){if(!removedWatch)return;let c;try{c=checkWatch(removedWatch.config)}catch(e){watchMessage(e.message);return}
+ const configs=watchedMotors.map(m=>m.config);configs.splice(removedWatch.index,0,c);
+ try{ConfigIO.writeRoster(configs,removedWatch.tuning?{[ConfigIO.motorRateKey(c)]:removedWatch.tuning}:null)}catch(e){watchMessage('恢复失败：配置无法保存（存储空间可能不足），未作任何更改；可稍后再次撤销');return}
+ watchedMotors.splice(removedWatch.index,0,watchState({},c));removedWatch=null;$('rosterUndo').hidden=true;renderWatchedMotors();watchMessage('已恢复监控，等待新反馈')}
 function selectedWatch(){return watchedMotors[Number($('watchSelect').value)]||null}
 function editSelectedWatch(){const m=selectedWatch();if(m)openWatchEditor(m)}
 function removeSelectedWatch(){const m=selectedWatch();if(m)removeWatchedMotor(m)}
