@@ -331,21 +331,22 @@ static void IRAM_ATTR heap_alloc_failed(size_t size,uint32_t caps,const char *fu
 static alloc_failure_t alloc_failure_read(void){
  portENTER_CRITICAL(&alloc_guard);alloc_failure_t copy=alloc_failure;portEXIT_CRITICAL(&alloc_guard);return copy;
 }
-/* The local low-water monitor allocates its bookkeeping on the first start and
- * asserts if that fails, then frees it on stop. Start it once at boot, while
- * memory is plentiful, and never stop it: later starts only reset the window.
- * The all-time minimum is then folded from the windows here. */
-static bool heap_monitor_ready;
-static uint32_t heap_min_ever=UINT32_MAX;
-static void heap_monitor_init(void){
- heap_min_ever=(uint32_t)heap_caps_get_minimum_free_size(TLS_HEAP_CAPS);
- heap_monitor_ready=heap_caps_monitor_local_minimum_free_size_start()==ESP_OK;
+/* Low-water mark during a handshake, sampled every millisecond by an
+ * esp_timer while the handshake runs. The SDK's local minimum monitor is not
+ * used: its first start asserts when its bookkeeping cannot be allocated, and
+ * while active it replaces the all-time minimum other diagnostics read. A
+ * sample can miss a peak shorter than 1 ms, so this is an upper bound of the
+ * true minimum. If the timer cannot be created, the field stays unavailable. */
+#define HEAP_SAMPLE_US 1000
+static esp_timer_handle_t heap_sampler;
+static volatile uint32_t heap_sampled_min;
+static void heap_sample(void *arg){
+ (void)arg;uint32_t now=(uint32_t)heap_caps_get_free_size(TLS_HEAP_CAPS);
+ if(now<heap_sampled_min)heap_sampled_min=now;
 }
-// Closes the current window: returns its minimum and folds it into the all-time minimum.
-static uint32_t heap_window_minimum(void){
- uint32_t minimum=(uint32_t)heap_caps_get_minimum_free_size(TLS_HEAP_CAPS);
- if(minimum<heap_min_ever)heap_min_ever=minimum;
- return minimum;
+static void heap_monitor_init(void){
+ const esp_timer_create_args_t args={.callback=heap_sample,.name="tls_heap"};
+ if(esp_timer_create(&args,&heap_sampler)!=ESP_OK)heap_sampler=NULL;
 }
 static void heap_region(unsigned free_field,unsigned largest_field,uint32_t caps){
  wifi_diag_set(free_field,(uint32_t)heap_caps_get_free_size(caps),WD_NOW_SEQUENCE);
@@ -357,7 +358,7 @@ static uint32_t heap_alloc_record(void){
  if(failure.count){wifi_diag_set(WD_ALLOC_FAIL_SIZE,failure.size,WD_NOW_SEQUENCE);wifi_diag_set(WD_ALLOC_FAIL_CAPS,failure.caps,WD_NOW_SEQUENCE);}
  return failure.count;
 }
-// Returns whether the handshake low-water window could be opened.
+// Returns whether the handshake low-water sampler is running.
 static bool tls_heap_before(uint32_t *failures){
  static bool first=true;
  wifi_diag_add(WD_TLS_HANDSHAKE_ATTEMPTS,1,WD_NOW_SEQUENCE);
@@ -367,20 +368,17 @@ static bool tls_heap_before(uint32_t *failures){
  heap_region(WD_HEAP_PRE_DMA_FREE,WD_HEAP_PRE_DMA_LARGEST,MALLOC_CAP_DMA);
  heap_region(WD_HEAP_PRE_PSRAM_FREE,WD_HEAP_PRE_PSRAM_LARGEST,MALLOC_CAP_SPIRAM);
  *failures=heap_alloc_record();
- if(!heap_monitor_ready){
-  // Without the window, the heap's own all-time low-water mark is still valid.
-  wifi_diag_set(WD_HEAP_MIN_EVER_FREE,(uint32_t)heap_caps_get_minimum_free_size(TLS_HEAP_CAPS),WD_NOW_SEQUENCE);
-  return false;
- }
- heap_window_minimum();wifi_diag_set(WD_HEAP_MIN_EVER_FREE,heap_min_ever,WD_NOW_SEQUENCE);
- // Already allocated at boot, so this only resets the window and cannot fail.
- return heap_caps_monitor_local_minimum_free_size_start()==ESP_OK;
+ wifi_diag_set(WD_HEAP_MIN_EVER_FREE,(uint32_t)heap_caps_get_minimum_free_size(TLS_HEAP_CAPS),WD_NOW_SEQUENCE);
+ heap_sampled_min=free_internal;
+ return heap_sampler&&esp_timer_start_periodic(heap_sampler,HEAP_SAMPLE_US)==ESP_OK;
 }
 static void tls_heap_after(bool monitoring,uint32_t failures,bool failed){
  if(monitoring){
-  wifi_diag_set(WD_HEAP_HANDSHAKE_MIN_FREE,heap_window_minimum(),WD_NOW_SEQUENCE);
-  wifi_diag_set(WD_HEAP_MIN_EVER_FREE,heap_min_ever,WD_NOW_SEQUENCE);
+  // The timer task outranks this one, so no callback is left running after stop.
+  esp_timer_stop(heap_sampler);heap_sample(NULL);
+  wifi_diag_set(WD_HEAP_HANDSHAKE_MIN_FREE,heap_sampled_min,WD_NOW_SEQUENCE);
  }else wifi_diag_set(WD_HEAP_HANDSHAKE_MIN_FREE,WD_UNKNOWN,WD_NOW_SEQUENCE);
+ wifi_diag_set(WD_HEAP_MIN_EVER_FREE,(uint32_t)heap_caps_get_minimum_free_size(TLS_HEAP_CAPS),WD_NOW_SEQUENCE);
  uint32_t count=heap_alloc_record();
  wifi_diag_set(WD_HANDSHAKE_ALLOC_FAILURES,count-failures,WD_NOW_SEQUENCE);
  if(failed)heap_region(WD_HEAP_FAIL_FREE,WD_HEAP_FAIL_LARGEST,TLS_HEAP_CAPS);

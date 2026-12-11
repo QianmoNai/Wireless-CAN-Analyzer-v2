@@ -69,19 +69,26 @@ typedef int portMUX_TYPE;
 typedef struct { uint32_t count,size,caps; } alloc_failure_t;
 static alloc_failure_t alloc_failure;
 static portMUX_TYPE alloc_guard=portMUX_INITIALIZER_UNLOCKED;
-/* Model of IDF 6.0.2: the first start allocates and would assert on failure;
- * stop frees. Production must start once at boot and never stop. */
-static size_t heap_free,heap_largest,heap_window_low;static bool heap_monitor_allocated,heap_monitor_ready;
-static unsigned heap_monitor_allocations;static uint32_t heap_min_ever;
+/* Heap and esp_timer model. The minimum-free value is the SDK's own all-time
+ * figure; the sampler callback is driven by the TLS stub mid-handshake. */
+static int timer_object;
+static void (*timer_callback)(void *);static bool timer_running,timer_create_fail;
+static unsigned timer_creates;
+static size_t heap_free,heap_largest,heap_all_time_min;
 size_t heap_caps_get_free_size(uint32_t caps){return caps&MALLOC_CAP_SPIRAM?0:heap_free;}
 size_t heap_caps_get_largest_free_block(uint32_t caps){return caps&MALLOC_CAP_SPIRAM?0:heap_largest;}
-size_t heap_caps_get_minimum_free_size(uint32_t caps){(void)caps;return heap_window_low;}
-int heap_caps_monitor_local_minimum_free_size_start(void){
- if(!heap_monitor_allocated){heap_monitor_allocations++;heap_monitor_allocated=true;}
- heap_window_low=heap_free;return ESP_OK;
+size_t heap_caps_get_minimum_free_size(uint32_t caps){(void)caps;return heap_all_time_min;}
+static void heap_set(size_t value){heap_free=value;if(value<heap_all_time_min)heap_all_time_min=value;}
+int esp_timer_create(const esp_timer_create_args_t *args,esp_timer_handle_t *out){
+ timer_creates++;if(timer_create_fail)return 0x101;timer_callback=args->callback;*out=&timer_object;return ESP_OK;
 }
+int esp_timer_start_periodic(esp_timer_handle_t t,uint64_t us){assert(t==&timer_object&&us==1000&&!timer_running);timer_running=true;return ESP_OK;}
+int esp_timer_stop(esp_timer_handle_t t){assert(t==&timer_object&&timer_running);timer_running=false;return ESP_OK;}
+#define HEAP_SAMPLE_US 1000
+static esp_timer_handle_t heap_sampler;
+static volatile uint32_t heap_sampled_min;
 #endif
-static bool tls_alloc_fail;
+static bool tls_alloc_fail,timer_sampling;
 static esp_tls_t *esp_tls_init(void){
 #if CAN_TEST_DELIVERY_EPOCH_FENCE
  if(tls_alloc_fail){alloc_failure.count++;alloc_failure.size=900;alloc_failure.caps=TLS_HEAP_CAPS;return NULL;}
@@ -96,9 +103,12 @@ static int esp_tls_server_session_create(esp_tls_cfg_server_t *cfg,int fd,esp_tl
  assert(!nonblocking&&!queue_calls&&!auth_reads);
  if(handshake_switch)uart_selected=!uart_selected;
 #if CAN_TEST_DELIVERY_EPOCH_FENCE
- assert(heap_monitor_allocated);
- heap_window_low=heap_free-9000; /* the handshake's own transient peak */
- if(!handshake_ok){alloc_failure.count++;alloc_failure.size=1234;alloc_failure.caps=TLS_HEAP_CAPS;heap_free=3000;heap_largest=800;}
+ if(timer_sampling){
+  assert(timer_running);
+  size_t before=heap_free;heap_set(before-9000);timer_callback(NULL); /* the handshake's own transient peak */
+  heap_set(before);
+ }else assert(!timer_running);
+ if(!handshake_ok){alloc_failure.count++;alloc_failure.size=1234;alloc_failure.caps=TLS_HEAP_CAPS;heap_set(3000);heap_largest=800;}
 #endif
  return handshake_ok?0:-123;
 }
@@ -181,7 +191,8 @@ static void reset(void){
  control=(queue_t){0};raw=(queue_t){0};network_epoch=0;linked=false;wifi_diag_mode(1);
 #if CAN_TEST_DELIVERY_EPOCH_FENCE
  heap_free=40000;heap_largest=20000;tls_alloc_fail=false;
- if(!heap_monitor_allocated){heap_window_low=12000;heap_monitor_init();}
+ if(!timer_creates){heap_all_time_min=12000;heap_monitor_init();}
+ timer_sampling=heap_sampler!=NULL;
 #endif
 }
 int main(void){
@@ -218,10 +229,10 @@ int main(void){
   wifi_diag_snapshot_t before,heap;wifi_diag_snapshot(&before);
   reset();handshake_ok=false;serve_client(23);wifi_diag_snapshot(&heap);
   const wifi_diag_record_t *r=heap.records;
-  assert(heap_monitor_allocations==1&&r[WD_TLS_HANDSHAKE_ATTEMPTS].value==before.records[WD_TLS_HANDSHAKE_ATTEMPTS].value+1);
+  assert(!timer_running&&r[WD_TLS_HANDSHAKE_ATTEMPTS].value==before.records[WD_TLS_HANDSHAKE_ATTEMPTS].value+1);
   assert(r[WD_HEAP_FIRST_PRE_FREE].value==40000&&r[WD_HEAP_PRE_FREE].value==40000&&r[WD_HEAP_PRE_LARGEST].value==20000);
   assert(r[WD_HEAP_PRE_DMA_FREE].value==40000&&r[WD_HEAP_PRE_PSRAM_FREE].value==0&&r[WD_HEAP_PRE_PSRAM_LARGEST].value==0);
-  assert(r[WD_HEAP_MIN_EVER_FREE].value==12000&&r[WD_HEAP_HANDSHAKE_MIN_FREE].value==31000);
+  assert(r[WD_HEAP_MIN_EVER_FREE].value==3000&&r[WD_HEAP_HANDSHAKE_MIN_FREE].value==3000);
   assert(r[WD_HEAP_FAIL_FREE].value==3000&&r[WD_HEAP_FAIL_LARGEST].value==800);
   assert(r[WD_HANDSHAKE_ALLOC_FAILURES].value==1&&r[WD_ALLOC_FAIL_SIZE].value==1234&&r[WD_ALLOC_FAIL_CAPS].value==TLS_HEAP_CAPS);
   assert(r[WD_ALLOC_FAILURES].value==alloc_failure.count);
@@ -230,10 +241,12 @@ int main(void){
   reset();serve_client(23);wifi_diag_snapshot(&heap);
   assert(heap.records[WD_HEAP_FAIL_FREE].value==3000&&heap.records[WD_HANDSHAKE_ALLOC_FAILURES].value==0);
   assert(heap.records[WD_HEAP_FIRST_PRE_FREE].value==40000&&heap.records[WD_ALLOC_FAILURES].value==alloc_failure.count);
-  /* Many handshakes never re-allocate the monitor; the all-time low folds in. */
+  /* The all-time minimum is the SDK's own figure, including the failed
+   * handshake's 3000 B low, and the sampler is created only once. */
   for(unsigned i=0;i<5;i++){reset();serve_client(23);}
   wifi_diag_snapshot(&heap);
-  assert(heap_monitor_allocations==1&&heap.records[WD_HEAP_MIN_EVER_FREE].value==12000);
+  assert(timer_creates==1&&!timer_running&&heap.records[WD_HEAP_MIN_EVER_FREE].value==3000);
+  assert(heap.records[WD_HEAP_HANDSHAKE_MIN_FREE].value==31000);
   /* The TLS context allocation itself fails: counted, with a distinct code. */
   wifi_diag_snapshot(&before);
   reset();tls_alloc_fail=true;serve_client(23);wifi_diag_snapshot(&heap);
@@ -241,6 +254,13 @@ int main(void){
   assert(heap.records[WD_TLS_HANDSHAKE_FAILURES].value==before.records[WD_TLS_HANDSHAKE_FAILURES].value+1);
   assert(heap.records[WD_TLS_LAST_ERROR].value==ESP_ERR_NO_MEM&&heap.records[WD_HEAP_FAIL_FREE].value==40000);
   assert(heap.records[WD_HANDSHAKE_ALLOC_FAILURES].value==1&&heap.records[WD_ALLOC_FAIL_SIZE].value==900);
+  /* No sampler (timer creation failed at boot): handshakes still run and the
+   * handshake minimum is unavailable, never an abort. */
+  heap_sampler=NULL;timer_create_fail=true;heap_monitor_init();assert(!heap_sampler);
+  reset();serve_client(23);wifi_diag_snapshot(&heap);
+  assert(closes==1&&deletes==1&&heap.records[WD_HEAP_HANDSHAKE_MIN_FREE].value==WD_UNKNOWN);
+  reset();handshake_ok=false;serve_client(23);wifi_diag_snapshot(&heap);
+  assert(heap.records[WD_HEAP_FAIL_FREE].value==3000&&heap.records[WD_HEAP_HANDSHAKE_MIN_FREE].value==WD_UNKNOWN);
  }
  reset();epoch_on_write=true;serve_client(23);
  assert(network_epoch==1&&!delivery_failures&&closes==1&&!atomic_load(&linked));
