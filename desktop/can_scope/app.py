@@ -638,7 +638,7 @@ class Window(QMainWindow):
             self.runtime.call(slot, 'developerMode', [enabled])
         for slot in self.ready:
             self.deliver(slot, 'developerMode', json.dumps({'enabled': enabled}))
-        self.statusBar().showMessage('开发者模式已开启：可在「电机」页控制电机' if enabled else '开发者模式已关闭', 8000)
+        self.statusBar().showMessage('开发者模式已开启：可在电机详情页「开发者模式」标签控制电机' if enabled else '开发者模式已关闭', 8000)
 
     def delete_current_channel(self):
         if len(self.views) <= 1 or self.removing_slot is not None:
