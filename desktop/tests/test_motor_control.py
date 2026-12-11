@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from can_scope import engine
 from can_scope import motor_control as mc
 from can_scope.engine import Channel
-from can_scope.protocol import packet, u32
+from can_scope.protocol import WriteRefused, packet, u32
 
 DM = dict(profile='dm4310', id=1, canPort=2, mode='mit', limits=dict(p=12.5, v=30, t=10), feedbackId=0x11)
 
@@ -25,9 +25,11 @@ class GuardTransport:
         self.reject_renew = False  # the device refuses the first renewal
         self.held_renew = None  # set to a list: the first renewal's OK is held there for the test to deliver
 
-    async def write(self, p):
+    async def write(self, p, gate=None):
         if self.fail:
             raise ConnectionError('link lost')
+        if gate is not None and not gate():
+            raise WriteRefused()
         if self.fail_renew and p[1] == mc.GUARD_COMMAND and p[2] == mc.GUARD_RENEW:
             self.fail_renew = False
             raise ConnectionError('link lost')
@@ -70,6 +72,24 @@ class GuardTransport:
         return [p for p in self.writes if p[1] == mc.GUARD_COMMAND and (op is None or p[2] == op)]
 
 
+class FakeLanWriter:
+    """StreamWriter stand-in: bytes reach the "device" on write(); drain()
+    can be held open by the test or fail once."""
+    def __init__(self, guard):
+        self.guard, self.hold, self.fail_drain_after = guard, None, None
+    def write(self, p):
+        asyncio.get_running_loop().create_task(self.guard.write(bytes(p)))
+    async def drain(self):
+        if self.hold is not None:
+            await self.hold.wait()
+        if self.fail_drain_after is not None:
+            delay, self.fail_drain_after = self.fail_drain_after, None
+            await asyncio.sleep(delay)
+            raise ConnectionError('drain failed')
+    def close(self):
+        pass
+
+
 class SingleWriteTransport(GuardTransport):
     """Like BlueZ: a second write while one is in flight fails with InProgress."""
     def __init__(self, channel):
@@ -77,14 +97,14 @@ class SingleWriteTransport(GuardTransport):
         self.in_flight = False
         self.collisions = 0
 
-    async def write(self, p):
+    async def write(self, p, gate=None):
         if self.in_flight:
             self.collisions += 1
             raise RuntimeError('org.bluez.Error.InProgress')
         self.in_flight = True
         try:
             await asyncio.sleep(.009)  # a slow connection event keeps the link busy
-            await super().write(p)
+            await super().write(p, gate)
         finally:
             self.in_flight = False
 
@@ -356,6 +376,81 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('租约确认已过期', self.errors()[-1])
         self.assertEqual(self.transport.guards()[-1][2], mc.GUARD_STOP)
         self.assertFalse(any(e.get('armed') for e in self.control_events()))
+
+    def use_lan(self):
+        """The real LanTransport (its own write lock, shared with its heartbeat) over a fake stream."""
+        from can_scope.transports import LanTransport
+        lan = LanTransport(self.channel.receive, lambda message: None)
+        lan.writer = FakeLanWriter(self.transport)
+        self.channel.transport = lan
+        return lan
+
+    async def lan_heartbeat_holding_the_lock(self, lan, hold):
+        lan.writer.hold = hold
+        task = asyncio.create_task(lan.write(bytes([1, 0x7f]) + bytes(18)))
+        await asyncio.sleep(0)
+        return task
+
+    async def test_lan_stop_while_the_enable_waits_on_the_transport_lock(self):
+        await self.command('developerMode', True)
+        lan = self.use_lan()
+        held = self.transport.held_renew = []
+        self.channel.submit('motorControl', [dict(op='arm', key='k', target=DM)])
+        while not held:
+            await asyncio.sleep(.005)
+        hold = asyncio.Event()
+        beat = await self.lan_heartbeat_holding_the_lock(lan, hold)
+        held[0]()  # fresh OK: the enable passes the Channel lock and waits on the LAN lock
+        await asyncio.sleep(.05)
+        self.channel.submit('motorControl', [dict(op='stop')])
+        await asyncio.sleep(.02)
+        lan.writer.hold = None
+        hold.set()
+        await beat
+        await asyncio.sleep(.1)
+        self.assertNotIn(0xFC, [f[1][-1] for f in self.transport.frames()])
+        self.assertIsNone(self.channel.control)
+        self.assertFalse(any(e.get('armed') for e in self.control_events()))
+
+    async def test_lan_enable_held_past_the_window_on_the_transport_lock(self):
+        await self.command('developerMode', True)
+        lan = self.use_lan()
+        held = self.transport.held_renew = []
+        task = asyncio.create_task(self.command('motorControl', dict(op='arm', key='k', target=DM)))
+        while not held:
+            await asyncio.sleep(.005)
+        hold = asyncio.Event()
+        beat = await self.lan_heartbeat_holding_the_lock(lan, hold)
+        held[0]()  # timely OK
+        await asyncio.sleep(.371)
+        lan.writer.hold = None
+        hold.set()
+        await beat
+        await task
+        await asyncio.sleep(.05)
+        self.assertNotIn(0xFC, [f[1][-1] for f in self.transport.frames()])
+        self.assertIsNone(self.channel.control)
+        self.assertIn('租约确认已过期', self.errors()[-1])
+        self.assertFalse(any(e.get('armed') for e in self.control_events()))
+
+    async def test_enable_handed_to_the_transport_then_failing_is_result_unknown(self):
+        await self.command('developerMode', True)
+        lan = self.use_lan()
+        lan.writer.fail_drain_after = None
+        real = lan.writer.write
+        def write(p):
+            real(p)
+            if p[1] == 0x10 and p[-5] == 0xFC:  # the enable frame reached the link
+                lan.writer.fail_drain_after = .321
+        lan.writer.write = write
+        await self.command('motorControl', dict(op='arm', key='k', target=DM))
+        await asyncio.sleep(.05)
+        frames = [f[1][-1] for f in self.transport.frames()]
+        self.assertEqual(frames[:1], [0xFC])  # it did go out
+        self.assertIn(0xFD, frames)  # so the direct disable follows
+        self.assertIn('结果未知', self.errors()[-1])
+        self.assertNotIn('未发送使能', self.errors()[-1])
+        self.assertIsNone(self.channel.control)
 
     async def test_first_renewal_is_confirmed_before_enable(self):
         await self.arm()

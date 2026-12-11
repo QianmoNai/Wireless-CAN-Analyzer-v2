@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import json
 import re
 import time
-from .protocol import packet, u32, setting_command, can_command, ipv4, device_settings_command, device_settings_status, ble_pairing_command, ble_pairing_status, wifi_commands
+from .protocol import WriteRefused, packet, u32, setting_command, can_command, ipv4, device_settings_command, device_settings_status, ble_pairing_command, ble_pairing_status, wifi_commands
 from .transports import BleTransport, LanTransport, scan_ble, discover
 from .usb_transport import UsbTransport, scan_usb, usb_identity, resolve_usb
 from .polling_status import message as polling_message
@@ -343,12 +343,22 @@ class Channel:
             # Streaming setpoints and renewals belong to one control session:
             # once control_release() cleared it, or a stop was submitted for
             # it, none may follow its stop.
-            if control is not None and (self.control is not control or control.get('seq', float('inf')) <= self.stop_seq):
+            def allowed():
+                return ((control is None or (self.control is control and
+                                             control.get('seq', float('inf')) > self.stop_seq)) and
+                        (deadline is None or time.monotonic() < deadline))
+            if not allowed():
                 return False
-            # Checked with the lock held, right before the transport gets it.
-            if deadline is not None and time.monotonic() >= deadline:
+            if control is None and deadline is None:
+                await self.transport.write(p)
+                return True
+            # The transport may wait on its own lock (the LAN heartbeat, a
+            # GATT write in flight): it checks again after that last lock,
+            # right before the frame reaches the link.
+            try:
+                await self.transport.write(p, gate=allowed)
+            except WriteRefused:
                 return False
-            await self.transport.write(p)
             return True
 
     async def acknowledge(self, p, kind, key, timeout=2):
@@ -1343,23 +1353,29 @@ class Channel:
         enable = target.enable_frame()
         if enable:
             try:
-                await self.control_write(*enable, deadline=valid_until)
+                sent = await self.write(can_command(*enable, channel=target.channel, token=0), control, valid_until)
             except Exception as exc:
-                if self.control is control and seq <= self.stop_seq:
-                    await self.control_release(self.stop_reason + '，未发送使能')
-                    return
-                if self.control is control and time.monotonic() >= valid_until:
-                    self.control = None
-                    try:
-                        await self.write(mc.guard_stop(self.next_token()))
-                    except Exception:
-                        pass
-                    raise ValueError(f'首条心跳确认后 {(time.monotonic() - sent_at) * 1000:.0f} ms 仍未发出使能，'
-                                     '租约确认已过期，已停止接管，未发送使能或给定') from None
+                # Handed to the transport, or the link failed under it: the
+                # enable frame may have gone out. Stop the motor as for any
+                # failed control write, including the direct disable frame.
                 if self.control is not control:
                     return  # tripped or released meanwhile; that path already reported it
-                await self.control_release('使能指令发送失败（' + (str(exc) or type(exc).__name__) + '）')
-                raise ValueError('使能指令发送失败，已停止接管') from None
+                await self.control_release('使能指令发送结果未知（' + (str(exc) or type(exc).__name__) + '）')
+                raise ValueError('使能指令发送结果未知，已停止接管并发出停止指令') from None
+            if not sent:
+                # Refused before any byte reached the link: definitely not sent.
+                if self.control is not control:
+                    return  # tripped or released meanwhile; that path already reported it
+                if seq <= self.stop_seq:
+                    await self.control_release(self.stop_reason + '，未发送使能')
+                    return
+                self.control = None
+                try:
+                    await self.write(mc.guard_stop(self.next_token()))
+                except Exception:
+                    pass
+                raise ValueError(f'首条心跳确认后 {(time.monotonic() - sent_at) * 1000:.0f} ms 仍未发出使能，'
+                                 '租约确认已过期，已停止接管，未发送使能或给定')
         elif time.monotonic() >= valid_until and self.control is control:
             self.control = None
             try:

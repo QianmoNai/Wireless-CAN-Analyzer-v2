@@ -6,7 +6,7 @@ import socket
 import ssl
 import sys
 import time
-from .protocol import SERVICE, WRITE, NOTIFY, BATCH_NOTIFY, COMPACT_NOTIFY, NETWORK, PORT, ipv4, wifi_commands
+from .protocol import WriteRefused, SERVICE, WRITE, NOTIFY, BATCH_NOTIFY, COMPACT_NOTIFY, NETWORK, PORT, ipv4, wifi_commands
 
 
 _MONOTONIC_MS_MAX = (2**63-1)//1000
@@ -253,10 +253,13 @@ class LanTransport:
         except Exception:
             self._notify_disconnected('局域网心跳失败')
 
-    async def write(self, p):
+    async def write(self, p, gate=None):
         async with self.write_lock:
             if self.closed or not self.writer or len(p) != 20:
                 raise ConnectionError('设备未连接')
+            # Last check after the last lock: the heartbeat shares this lock.
+            if gate is not None and not gate():
+                raise WriteRefused()
             self.writer.write(p)
             await asyncio.wait_for(self.writer.drain(), 5)
 
@@ -368,10 +371,12 @@ class BleTransport:
             except (OSError, RuntimeError):
                 pass  # Windows can already have invalidated the lost connection.
 
-    async def write(self, p):
+    async def write(self, p, gate=None):
         async with self.write_lock:
             if self.closed or not self.client or not self.client.is_connected:
                 raise ConnectionError('蓝牙未连接')
+            if gate is not None and not gate():
+                raise WriteRefused()
             await asyncio.wait_for(self.client.write_gatt_char(WRITE, p, response=True), 5)
 
     async def use_existing_bond(self):

@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 from .usb_protocol import Decoder, encode, HELLO, PING, BYE
-from .protocol import device_settings_command, device_settings_status
+from .protocol import WriteRefused, device_settings_command, device_settings_status
 
 HANDSHAKE_TIMEOUT = 4.0
 HANDSHAKE_INTERVAL = 0.5
@@ -227,10 +227,12 @@ class UsbTransport:
         except Exception as e:
             self.lost(str(e))
 
-    async def write(self, payload):
+    async def write(self, payload, gate=None):
         async with self.lock:
             if self.closed or self.failed or not self.port or not self.port.is_open:
                 raise ConnectionError('USB 未连接')
+            if gate is not None and not gate():
+                raise WriteRefused()
             frame = encode(self.session, payload)
             try:
                 # Bound blocking serial writes away from the control event loop.

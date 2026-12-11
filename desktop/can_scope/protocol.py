@@ -3,6 +3,11 @@ import ipaddress
 import re
 import struct
 
+class WriteRefused(Exception):
+    """A gated transport write was refused under the transport's own lock,
+    before any byte reached the link: the frame was definitely not sent."""
+
+
 SERVICE = 'c0de0001-1212-efde-1523-785feabcd123'
 WRITE = 'c0de0002-1212-efde-1523-785feabcd123'
 NOTIFY = 'c0de0003-1212-efde-1523-785feabcd123'

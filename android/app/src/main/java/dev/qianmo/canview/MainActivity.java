@@ -1239,8 +1239,10 @@ public class MainActivity extends Activity {
             if(event.sequence!=writeSequence)continue;
             // Re-arbitrate after every write: pending stops and due renewals go before
             // the next manual command (its fragments still go out back to back).
-            if(motorInFlight){motorInFlight=false;motor.written(event.status,event.arrived);pumpMotor(event.arrived);manualWrites.resume(event.arrived);continue;}
-            if(manualWrites.onWriteResult(event.status,event.arrived)){pumpMotor(event.arrived);manualWrites.resume(event.arrived);continue;}
+            // A new motor write is released by the clock of now, not of the queued
+            // callback: the first-renewal window must hold when the frame goes out.
+            if(motorInFlight){motorInFlight=false;motor.written(event.status,event.arrived);pumpMotor(SystemClock.elapsedRealtime());manualWrites.resume(event.arrived);continue;}
+            if(manualWrites.onWriteResult(event.status,event.arrived)){pumpMotor(SystemClock.elapsedRealtime());manualWrites.resume(event.arrived);continue;}
             if(!writing)continue;
             writing=false;
             FeedbackQueries.Request request=currentQueryWrite;currentQueryWrite=null;
