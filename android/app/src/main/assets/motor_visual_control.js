@@ -126,7 +126,7 @@ if(typeof document==='undefined'||!document.getElementById('view-detail'))return
 const PID_MAX=1e6,MIN_SAMPLE_HZ=50,STALE_MS=300,FIRST_FEEDBACK_MS=800,KEEPALIVE_MS=250,TTL_MS=300,MODE_READ_MS=1200,HISTORY_MS=10000;
 let developer=false,motor=null,key='',driveMode=null,modeSource='',modeTimer=0,modeTries=0,modeWaitSince=0;
 let nudgeScale=1,nudgeRepeat=0,nudgePress=null;
-let faultSamples=0,faultStamp=0,phase='idle',settings=null,sp=null,loop=0,keepalive=0,housekeeping=0,st=null,armedAt=0,lastTick=0,lastSample=0,history=[];
+let pendingKind=null,faultSamples=0,faultStamp=0,phase='idle',settings=null,sp=null,loop=0,keepalive=0,housekeeping=0,st=null,armedAt=0,lastTick=0,lastSample=0,history=[];
 const send=request=>{if(typeof root.motorControlSend==='function')root.motorControlSend(request)};
 const el=id=>document.getElementById(id);
 
@@ -282,17 +282,38 @@ function readSettings(){
   configureTarget();saveTuning();
  }catch(e){toast(e.message);rebuild()}
 }
-function targetRange(){
+// k: control kind to evaluate (default: the current one).
+function targetRange(k=settings.kind){
  if(!sp||sp.error||sp.needMode)return[0,1,'',''];
- const k=settings.kind;
  if(k==='torque')return[-settings.outLimit,settings.outLimit,sp.outUnit,sp.torqueLabel];
  if(k==='speed')return[-settings.speedLimit,settings.speedLimit,sp.speedUnit,'目标转速'];
+ // Position targets are in the motor's own coordinate (its feedback position),
+ // within ±travel of the takeover position; before takeover, of the present one.
+ const o=posOrigin();
+ if(!Number.isFinite(o))return[0,0,sp.posUnit,'目标位置（等待电机位置反馈）'];
  // Position-speed frames carry an absolute position: stay inside ±P_MAX.
- if(sp.driveMode==='posvel'&&st&&Number.isFinite(st.start)){
-  const lo=Math.max(-settings.travel,-sp.pMax-st.start),hi=Math.min(settings.travel,sp.pMax-st.start);
-  if(lo>-settings.travel||hi<settings.travel)return[lo,hi,sp.posUnit,'目标位置（相对接管位置，受 ±P_MAX '+sp.pMax+' 限制）'];
+ if(sp.driveMode==='posvel'){
+  const lo=Math.max(o-settings.travel,-sp.pMax),hi=Math.min(o+settings.travel,sp.pMax);
+  if(lo>o-settings.travel||hi<o+settings.travel)return[lo,hi,sp.posUnit,'目标位置（接管位置 ±行程，受 ±P_MAX '+sp.pMax+' 限制）'];
  }
- return[-settings.travel,settings.travel,sp.posUnit,'目标位置（相对接管位置）'];
+ return[o-settings.travel,o+settings.travel,sp.posUnit,'目标位置（接管位置 ±行程）'];
+}
+// Where position control starts from: the takeover position while running,
+// otherwise the motor's present feedback position. NaN without a valid,
+// recent position: position control then has no target and sends nothing.
+const ORIGIN_MAX_AGE_MS=1000;
+function posOrigin(){
+ if(st&&Number.isFinite(st.start))return st.start;
+ const v=motor&&motor.feedback&&motor.feedback.values;
+ if(!v||!Number.isFinite(v.position)||!motor.time||Date.now()-motor.time>ORIGIN_MAX_AGE_MS)return NaN;
+ return v.position;
+}
+function positionWaiting(){return !!settings&&settings.kind==='position'&&!Number.isFinite(posOrigin())}
+// Until takeover the position target follows the motor (takeover starts there).
+function followPosition(){
+ if(!settings||settings.kind!=='position'||active())return;
+ const o=posOrigin();
+ if(!Object.is(o,settings.target)){settings.target=o;configureTarget()}
 }
 // Feedback rate the loop can count on: the detail sampling limit, and for
 // Damiao also the loop itself (the drive answers each control frame).
@@ -307,6 +328,9 @@ function blocker(){
  return '';
 }
 function configureTarget(){
+ // Before takeover a position target is the present position (NaN without one).
+ if(settings.kind==='position'&&!active())settings.target=posOrigin();
+ el('mvcZero').textContent=settings.kind==='position'?'回接管位置':'归零';
  const [lo,hi,unit,label]=targetRange(),t=el('mvcTarget'),n=el('mvcTargetNumber');
  settings.target=clamp(settings.target,lo,hi);
  t.min=n.min=lo;t.max=n.max=hi;t.step=n.step='any';t.value=n.value=targetText(settings.target);
@@ -334,15 +358,38 @@ function configureNudges(){
 function nudge(dir){const s=currentNudge();if(s>0)setTarget(nudgeTarget(settings.target,s,dir))}
 function stopNudgeRepeat(){clearTimeout(nudgeRepeat);clearInterval(nudgeRepeat);nudgeRepeat=0}
 function setTarget(value){
+ if(positionWaiting())return;
  const [lo,hi]=targetRange();if(!Number.isFinite(value))return;
  settings.target=clamp(value,lo,hi);el('mvcTarget').value=el('mvcTargetNumber').value=targetText(settings.target);
 }
+// While running, a switch is applied by the next control step, after it has
+// taken the latest feedback: the range check, the new target and the next
+// output all use the same sample (a sample landing between two steps cannot
+// slip past the check).
 function selectKind(kind){
+ if(!sp||!sp.kinds.includes(kind))return;
+ // The latest choice wins: picking the running kind again cancels a pending
+ // switch, another kind replaces it.
+ if(st){pendingKind=settings.kind===kind?null:kind;return}
+ if(settings.kind===kind)return;
+ applyKind(kind);
+}
+function applyKind(kind){
  if(!sp||!sp.kinds.includes(kind)||settings.kind===kind)return;
+ // The present position must be a valid target as it is: clamping it into the
+ // travel window would command a move the moment the mode changes.
+ if(kind==='position'&&st){
+  const [lo,hi]=targetRange(kind);
+  if(!(st.pos>=lo&&st.pos<=hi)){
+   const msg='当前位置 '+number(st.pos)+' '+sp.posUnit+' 超出位置目标范围 '+number(lo)+' ～ '+number(hi)+'，不能切换到位置控制（请先回到范围内或停止后重新接管）';
+   status(msg,'failed');toast(msg);return;
+  }
+ }
  settings.kind=kind;
  // Bumpless switch: hold the present state instead of jumping to an old target.
- if(st){const pos=st.pos-st.start;settings.target=kind==='position'?pos:0;st.ref=kind==='torque'?0:kind==='speed'?st.speed:pos;st.speedPid={};st.posPid={}}
- else settings.target=0;
+ // Position starts at the motor's present position (before takeover: follows it).
+ if(st){const pos=st.pos-st.start;settings.target=kind==='position'?st.pos:0;st.ref=kind==='torque'?0:kind==='speed'?st.speed:pos;st.speedPid={};st.posPid={}}
+ else settings.target=kind==='position'?posOrigin():0;
  history=[];configureTarget();sync();saveTuning();
 }
 
@@ -361,6 +408,8 @@ function sync(){
  for(const b of panel.querySelectorAll('.mvc-nudges button,#mvcSteps button'))b.disabled=!ready;
  if(!ready)stopNudgeRepeat();
  el('mvcRate').disabled=active();
+ // No valid position yet: no position target to show or adjust.
+ if(ready&&positionWaiting())for(const e of [el('mvcTarget'),el('mvcTargetNumber'),...panel.querySelectorAll('.mvc-nudges button')])e.disabled=true;
  // The stop button stays on screen while anything could move.
  estop.hidden=!(visible&&active());
  document.body.classList.toggle('mvc-armed',!estop.hidden);
@@ -379,13 +428,13 @@ function arm(){
  send({op:'arm',key,target});
 }
 function begin(){
- phase='waiting';armedAt=Date.now();st=null;lastTick=0;lastSample=0;faultSamples=0;faultStamp=0;history=[];
+ phase='waiting';armedAt=Date.now();st=null;pendingKind=null;lastTick=0;lastSample=0;faultSamples=0;faultStamp=0;history=[];
  clearInterval(keepalive);keepalive=setInterval(()=>send({op:'keepalive'}),KEEPALIVE_MS);
  clearInterval(loop);loop=setInterval(tick,1000/Number(el('mvcRate').value));
  sync();
 }
 function halt(){
- clearInterval(loop);clearInterval(keepalive);loop=keepalive=0;
+ clearInterval(loop);clearInterval(keepalive);loop=keepalive=0;pendingKind=null;
  if(active()){phase='idle';st=null;sync()}
 }
 function stopMotor(reason,state){
@@ -417,7 +466,8 @@ function tick(){
   // Damiao drives answer the enable frame; DJI controllers report continuously.
   if(m&&!m.bad&&motor.time>=armedAt-50&&m.fresh<STALE_MS){
    st={unwrap:m.unwrap,pos:m.pos,speed:m.speed,start:m.pos,ref:NaN,output:0};
-   setTarget(0); // torque / speed start at zero, position holds where it is
+   // Torque / speed start at zero, position at the takeover position (holds).
+   settings.target=settings.kind==='position'?st.start:0;
    configureTarget();
    phase='running';lastTick=now;sync();status('已收到反馈，开始控制','success');
   }else if(now-armedAt>FIRST_FEEDBACK_MS)return stopMotor('接管后 '+FIRST_FEEDBACK_MS+' ms 内未收到电机反馈，已停机','failed');
@@ -437,15 +487,17 @@ function tick(){
  }
  if(m.unwrap)st.unwrap=m.unwrap;
  st.pos=m.pos;st.speed=m.speed;
+ if(pendingKind){const k=pendingKind;pendingKind=null;applyKind(k)}
  const dt=lastTick?Math.min(.2,(now-lastTick)/1000):0;lastTick=now;
- const values=step(sp,settings,st,{pos:st.pos-st.start,speed:st.speed},dt);
+ // step() works relative to the takeover position.
+ const values=step(sp,settings.kind==='position'?{...settings,target:settings.target-st.start}:settings,st,{pos:st.pos-st.start,speed:st.speed},dt);
  if(st.trip)return stopMotor(st.trip+'，已停机','failed');
  send({op:'setpoint',values,hz:Number(el('mvcRate').value),quiet:true,ttl:TTL_MS});
  record(now);
 }
 function record(now){
- const k=settings.kind,actual=k==='torque'?(motor.feedback.values.effort):k==='speed'?st.speed:st.pos-st.start;
- const target=k==='torque'&&sp.family==='dji'?st.output:st.ref;
+ const k=settings.kind,actual=k==='torque'?(motor.feedback.values.effort):k==='speed'?st.speed:st.pos;
+ const target=k==='torque'&&sp.family==='dji'?st.output:k==='position'?st.start+st.ref:st.ref;
  history.push({t:now,target,actual});
  while(history.length&&now-history[0].t>HISTORY_MS)history.shift();
 }
@@ -453,9 +505,9 @@ function paint(){
  if(panel.hidden||!motor)return;
  const k=settings&&settings.kind,unit=!sp||sp.error||sp.needMode?'':k==='torque'?(sp.family==='dji'?'raw':sp.outUnit):k==='speed'?sp.speedUnit:sp.posUnit;
  const running=phase==='running'&&st;
- el('mvcTargetValue').textContent=running?(k==='torque'&&sp.family==='dji'?number(st.output):targetText(st.ref))+' '+unit:settings?targetText(settings.target)+' '+unit:'—';
+ el('mvcTargetValue').textContent=running?(k==='torque'&&sp.family==='dji'?number(st.output):targetText(k==='position'?st.start+st.ref:st.ref))+' '+unit:settings?targetText(settings.target)+' '+unit:'—';
  const v=motor.feedback&&motor.feedback.values;
- const actual=k==='torque'?v&&v.effort:k==='speed'?v&&v.speed:running?st.pos-st.start:null;
+ const actual=k==='torque'?v&&v.effort:k==='speed'?v&&v.speed:running?st.pos:k==='position'?posOrigin():null;
  el('mvcActualValue').textContent=(Number.isFinite(actual)?number(actual)+' '+(k==='torque'&&sp.family==='dji'?'raw':unit):'—')+(k==='torque'&&sp&&sp.family==='dji'?' · 反馈电流':'');
  el('mvcOutputValue').textContent=running&&sp.host?number(st.output,sp.family==='dji'?0:3):running?(sp.driveMode==='posvel'?'位置 + 速度上限':'目标转速'):'—';
  // Trend: target and actual over the last 10 s, one shared scale.
@@ -502,6 +554,9 @@ for(const b of el('mvcSteps').children)b.onclick=()=>{nudgeScale=Number(b.datase
 el('mvcZero').onclick=()=>setTarget(0);
 el('mvcRate').onchange=saveTuning;
 el('mvcArm').onclick=arm;
+// Position targets are in motor coordinates: the middle button returns to the
+// takeover position (before takeover: the present one) instead of absolute 0.
+el('mvcZero').onclick=()=>setTarget(settings&&settings.kind==='position'?posOrigin():0);
 el('mvcClear').onclick=()=>send({op:'action',action:'clearError'});
 el('mvcReadMode').onclick=()=>{modeTries=0;readMode()};
 el('mvcManualSelect').onchange=e=>{if(!e.target.value)return;driveMode=e.target.value;modeSource='manual';status('已手动指定驱动器模式：'+DM_MODE_NAMES[driveMode],'unknown');rebuild()};
@@ -549,7 +604,7 @@ housekeeping=setInterval(()=>{
  // The drive may have been reconfigured while the link was down: read again.
  if(motor&&connected&&!wasConnected&&isDm()&&developer&&!modeWaitSince){modeTries=0;scheduleModeRead(250)}
  wasConnected=connected;
- pollMode();sync();
+ pollMode();followPosition();sync();
 },100);
 (function frame(){paint();requestAnimationFrame(frame)})();
 })(typeof window==='undefined'?globalThis:window);

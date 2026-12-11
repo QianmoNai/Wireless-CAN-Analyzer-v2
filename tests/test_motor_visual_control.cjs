@@ -197,11 +197,22 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.evaluate(()=>{const t=document.getElementById('mvcOutLimit');t.value='2';t.dispatchEvent(new Event('change'))});
   await page.click('#mvcSteps button:nth-child(2)');
   // Speed control through the host PID: below target → positive torque.
-  await page.click('#mvcKinds button:nth-child(2)');
+  await page.click('#mvcKinds button:nth-child(2)');await page.waitForTimeout(100);
   await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='2';t.dispatchEvent(new Event('change'))});
   await page.waitForTimeout(400);
   sp=(await motorCalls()).filter(c=>c.op==='setpoint');
   assert(sp.at(-1).values.t>0&&sp.at(-1).values.t<=2,'speed PID drives positive torque within the limit');
+  // Speed → position: the target starts at the motor's present position (0.5 rad), not 0 or an old target.
+  await page.click('#mvcKinds button:nth-child(3)');await page.waitForTimeout(100);
+  assert.equal(Number(await page.locator('#mvcTargetNumber').inputValue()).toFixed(3),'0.500','position target = current position');
+  assert.match(await page.locator('#mvcTargetLabel').textContent(),/目标位置（接管位置 ±行程）/);
+  assert.equal((await page.locator('#mvcZero').textContent()),'回接管位置');
+  await page.waitForTimeout(200);
+  assert(Math.abs((await motorCalls()).filter(c=>c.op==='setpoint').at(-1).values.t)<0.5,'holds: no jump toward 0');
+  await page.click('#mvcKinds button:nth-child(2)');await page.waitForTimeout(100);
+  assert.equal(Number(await page.locator('#mvcTargetNumber').inputValue()),0,'speed starts at 0');
+  assert.equal((await page.locator('#mvcZero').textContent()),'归零');
+  await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='2';t.dispatchEvent(new Event('change'))});
   await page.screenshot({path:process.env.MOTOR_VISUAL_SCREENSHOT||'/tmp/motor-visual-control.png',fullPage:false});
   await page.evaluate(()=>document.getElementById('mvcPanel').scrollIntoView());
   await page.screenshot({path:process.env.MOTOR_VISUAL_PANEL_SCREENSHOT||'/tmp/motor-visual-panel.png',fullPage:true});
@@ -269,20 +280,29 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.waitForTimeout(150);
   assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['位置控制']);
   assert(await page.locator('#mvcPidBox').isHidden(),'drive closes the loop: no host PID');
+  // Directly in position mode, before takeover: the target is the present position
+  // and follows it; without a recent position there is no target to adjust.
+  assert(await page.locator('#mvcTargetNumber').isDisabled(),'no position feedback yet: target disabled');
+  assert.match(await page.locator('#mvcTargetValue').textContent(),/^—/);
+  await startFeed();await page.waitForTimeout(250);
+  assert(!(await page.locator('#mvcTargetNumber').isDisabled()));
+  assert.equal(Number(await page.locator('#mvcTargetNumber').inputValue()).toFixed(3),'0.500','pre-arm target = current position');
+  await page.evaluate(()=>clearInterval(window.feedTimer));
   await page.click('#mvcArm');
   assert.equal((await motorCalls()).at(-1).target.mode,'posvel');
   await page.evaluate(k=>onNative('motorControl',{armed:true,key:k,message:'已接管'}),arm.key);
   await startFeed();await page.waitForTimeout(200);
   // Start at 0.5 rad, P_MAX 12.5: the target range stops at +12.0 and says why.
-  assert.equal(await page.locator('#mvcTarget').getAttribute('max'),'3.14');
-  assert.match(await page.locator('#mvcTargetLabel').textContent(),/目标位置（相对接管位置）/);
+  assert.equal(Number(await page.locator('#mvcTarget').getAttribute('max')).toFixed(3),'3.640','takeover 0.5 + travel 3.14');
+  assert.equal(Number(await page.locator('#mvcTargetNumber').inputValue()).toFixed(3),'0.500','holds the takeover position');
+  assert.match(await page.locator('#mvcTargetLabel').textContent(),/目标位置（接管位置 ±行程）/);
   await page.evaluate(()=>{const t=document.getElementById('mvcTravel');t.value='20';t.dispatchEvent(new Event('change'))});
-  assert.equal(Number(await page.locator('#mvcTarget').getAttribute('max')).toFixed(3),'12.000');
+  assert.equal(Number(await page.locator('#mvcTarget').getAttribute('max')).toFixed(3),'12.500');
   assert.match(await page.locator('#mvcTargetLabel').textContent(),/受 ±P_MAX 12.5 限制/);
   await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='1';t.dispatchEvent(new Event('change'))});
   await page.waitForTimeout(200);
   const pv=(await motorCalls()).filter(c=>c.op==='setpoint').at(-1).values;
-  assert.deepEqual(Object.keys(pv),['p','v']);assert(pv.p>0.5&&pv.p<1.5,'ramped toward start + 1 rad');assert.equal(pv.v,3);
+  assert.deepEqual(Object.keys(pv),['p','v']);assert(pv.p>0.5&&pv.p<=1,'ramped toward 1 rad (absolute)');assert.equal(pv.v,3);
   await page.click('#mvcEstop');
   await page.evaluate(()=>{clearInterval(window.feedTimer);closeMotorDetail()});
 
@@ -308,21 +328,83 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   assert.equal((await lastDashboard())[1].portFeedback,false);
   assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['电流控制','转速控制','位置控制']);
   assert(await page.locator('#mvcReadMode').isHidden());
-  await page.click('#mvcKinds button:nth-child(3)');
+  await page.click('#mvcKinds button:nth-child(3)');await page.waitForTimeout(100);
+  assert(await page.locator('#mvcTargetNumber').isDisabled(),'DJI: no rotor angle yet, no position target');
   await page.click('#mvcArm');
   const djiArm=(await motorCalls()).at(-1);assert.equal(djiArm.target.mode,undefined);
   await page.evaluate(k=>onNative('motorControl',{armed:true,key:k,message:'已接管'}),djiArm.key);
   // C620 ID 2 feedback 0x202 in detail samples (event 11), rotor at 100°, 0 rpm.
   await page.evaluate(()=>onNative('telemetryMode',{mode:2,quiet:false,hz:100}));
-  await page.evaluate(()=>{window.djiStamp=5000;window.djiTimer=setInterval(()=>{const b=new Array(20).fill(0);b[0]=1;b[1]=11;b[3]=8;const raw=Math.round(100*8192/360);b[8]=raw>>8;b[9]=raw&255;b[14]=30;window.djiStamp+=10;const s=window.djiStamp;b[16]=s&255;b[17]=(s>>8)&255;
-   motorDetailSample({key:JSON.stringify(watchedMotors[1].config),hex:b.map(x=>x.toString(16).padStart(2,'0')).join(''),age:0})},10)});
+  await page.evaluate(()=>{window.djiStamp=5000;window.djiFeed=()=>{const b=new Array(20).fill(0);b[0]=1;b[1]=11;b[3]=8;const raw=Math.round((window.djiAngle??100)*8192/360);b[8]=raw>>8;b[9]=raw&255;b[14]=30;window.djiStamp+=10;const s=window.djiStamp;b[16]=s&255;b[17]=(s>>8)&255;
+   motorDetailSample({key:JSON.stringify(watchedMotors[1].config),hex:b.map(x=>x.toString(16).padStart(2,'0')).join(''),age:0})};window.djiTimer=setInterval(window.djiFeed,10)});
   await page.waitForTimeout(200);
   assert.equal(await phase(),'控制中');
-  await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='90';t.dispatchEvent(new Event('change'))});
+  assert.equal(Number(await page.locator('#mvcTargetNumber').inputValue()).toFixed(1),'100.0','starts at the rotor angle');
+  await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='190';t.dispatchEvent(new Event('change'))});
   await page.waitForTimeout(300);
   const dji=(await motorCalls()).filter(c=>c.op==='setpoint').at(-1);
   assert(Number.isInteger(dji.values.raw)&&dji.values.raw>0&&dji.values.raw<=3000,'position cascade → positive current within 3000');
   await page.screenshot({path:process.env.MOTOR_VISUAL_DJI_SCREENSHOT||'/tmp/motor-visual-dji.png',fullPage:false});
+  // Running position readout keeps the fine target precision (travel ±0.01° → finest step 0.00001°).
+  const setInput=(id,v)=>page.evaluate(([i,x])=>{const t=document.getElementById(i);t.value=x;t.dispatchEvent(new Event('change'))},[id,String(v)]);
+  await setInput('mvcTravel',0.01);await page.click('#mvcZero');
+  await page.click('#mvcSteps button:nth-child(1)');
+  const fine0=Number(await page.locator('#mvcTargetNumber').inputValue());
+  await page.click('#mvcPlus');await page.waitForTimeout(300);
+  const fineText=await page.locator('#mvcTargetNumber').inputValue();
+  assert.equal(Number(fineText),Number((fine0+.00001).toPrecision(12)),'finest step 0.00001°');
+  assert.equal(await page.locator('#mvcTargetValue').textContent(),fineText+' °','running readout shows the same precision');
+  // Switching to position control with the motor outside the travel window is
+  // refused (no clamped target, no new output), at both ends; inside it holds.
+  await setInput('mvcTravel',20);
+  await page.click('#mvcKinds button:nth-child(1)');await page.waitForTimeout(100);await setInput('mvcTargetNumber',0);
+  for(const angle of [124,76]){
+   await page.evaluate(a=>{window.djiAngle=a},angle);await page.waitForTimeout(300);
+   assert.equal(await phase(),'控制中','within the trip tolerance');
+   await page.evaluate(()=>{calls.length=0});
+   await page.click('#mvcKinds button:nth-child(3)');await page.waitForTimeout(100);await page.waitForTimeout(200);
+   assert.equal(await page.locator('#mvcKinds button[aria-pressed="true"]').textContent(),'电流控制','stays in current control at '+angle+'°');
+   assert.match(await page.locator('#mvcStatus').textContent(),/超出位置目标范围/);
+   const after=(await motorCalls()).filter(c=>c.op==='setpoint');
+   assert(after.length>0&&after.every(c=>c.values.raw===0),'no output from a clamped target at '+angle+'°');
+  }
+  // Out-of-window feedback that lands after the last control step, with the
+  // click before the next one: the switch is checked against that sample.
+  await page.evaluate(()=>{window.djiAngle=100});await page.waitForTimeout(300);
+  for(const angle of [121,79]){
+   const result=await page.evaluate(a=>{
+    clearInterval(window.djiTimer);calls.length=0;window.djiAngle=a;
+    const b=new Array(20).fill(0);b[0]=1;b[1]=11;b[3]=8;const raw=Math.round(a*8192/360);b[8]=raw>>8;b[9]=raw&255;b[14]=30;window.djiStamp+=10;const s=window.djiStamp;b[16]=s&255;b[17]=(s>>8)&255;
+    motorDetailSample({key:JSON.stringify(watchedMotors[1].config),hex:b.map(x=>x.toString(16).padStart(2,'0')).join(''),age:0});
+    const fed=watchedMotors[1].feedback.values.position;
+    document.querySelector('#mvcKinds button:nth-child(3)').click();
+    window.djiTimer=setInterval(window.djiFeed,10);
+    return fed;
+   },angle);
+   assert(Math.abs(result-angle)<0.1,'sample reached the page before the click: '+result);
+   await page.waitForTimeout(250);
+   assert.equal(await page.locator('#mvcKinds button[aria-pressed="true"]').textContent(),'电流控制','refused at '+angle+'° (sample between steps)');
+   const after=(await motorCalls()).filter(c=>c.op==='setpoint');
+   assert(after.length>0&&after.every(c=>c.values.raw===0),'zero output after the refused switch at '+angle+'°');
+   await page.evaluate(()=>{window.djiAngle=100});await page.waitForTimeout(200);
+  }
+  // Position, then back to current before the next control step: the last
+  // choice wins, nothing switches and the output stays 0 as the motor moves.
+  await page.evaluate(()=>{calls.length=0;const k=document.querySelectorAll('#mvcKinds button');k[2].click();k[0].click()});
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('#mvcKinds button[aria-pressed="true"]').textContent(),'电流控制','reselecting the running kind cancels the pending switch');
+  await page.evaluate(()=>{window.djiAngle=102});await page.waitForTimeout(200);
+  assert((await motorCalls()).filter(c=>c.op==='setpoint').every(c=>c.values.raw===0),'still zero current after the motor moves');
+  // Position, then speed before the next step: the later choice replaces the earlier one.
+  await page.evaluate(()=>{const k=document.querySelectorAll('#mvcKinds button');k[2].click();k[1].click()});
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('#mvcKinds button[aria-pressed="true"]').textContent(),'转速控制','later choice replaces the pending one');
+  await page.click('#mvcKinds button:nth-child(1)');await page.waitForTimeout(100);await setInput('mvcTargetNumber',0);
+  await page.evaluate(()=>{window.djiAngle=110});await page.waitForTimeout(300);
+  await page.click('#mvcKinds button:nth-child(3)');await page.waitForTimeout(100);await page.waitForTimeout(200);
+  assert.equal(await page.locator('#mvcKinds button[aria-pressed="true"]').textContent(),'位置控制');
+  assert.equal(Number(await page.locator('#mvcTargetNumber').inputValue()).toFixed(1),'110.0','inside the window: target = present position');
+  await page.evaluate(()=>{delete window.djiAngle});
   // Turning developer mode off stops and hides the panel.
   await page.evaluate(()=>{calls.length=0;onNative('developerMode',{enabled:false})});
   assert((await motorCalls()).some(c=>c.op==='stop'));
@@ -340,7 +422,7 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
    commitWatch({profile:'gm6020',id:1,canPort:1});openMotorDetail(watchedMotors[0]);onNative('telemetryMode',{mode:2,quiet:false,hz:100})});
   assert(await desk.locator('#mvcPanel').isVisible());
   assert.deepEqual(await desk.locator('#mvcKinds button').allTextContents(),['电压控制','转速控制','位置控制']);
-  await desk.click('#mvcKinds button:nth-child(2)');
+  await desk.click('#mvcKinds button:nth-child(2)');await desk.waitForTimeout(100);
   await desk.click('#mvcArm');
   const deskCalls=()=>desk.evaluate(()=>calls.filter(c=>c[0]==='motorControl').map(c=>c[1]));
   const deskArm=(await deskCalls()).at(-1);
