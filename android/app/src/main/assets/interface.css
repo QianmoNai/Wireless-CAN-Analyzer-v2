@@ -1636,7 +1636,11 @@ select[aria-expanded="true"] { border-color: var(--ios-blue); box-shadow: 0 0 0 
 .mvc-target-row { display: grid; grid-template-columns: 1fr 96px; gap: 6px 10px; align-items: center; margin: 6px 0; }
 .mvc-target-row span { grid-column: 1 / -1; font-size: 13px; }
 .mvc-target-row input[type="range"] { width: 100%; accent-color: var(--accent, var(--ios-blue)); }
-.mvc-panel .mvc-nudges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 6px 0 10px; }
+.mvc-panel .mvc-nudges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 6px 0 6px; }
+.mvc-panel .mvc-nudges [data-nudge] { touch-action: manipulation; user-select: none; -webkit-user-select: none; font-variant-numeric: tabular-nums; }
+.mvc-step-row { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 13px; }
+.mvc-step-row .mvc-steps { flex: 1; }
+.mvc-step-row .mvc-steps button { font-variant-numeric: tabular-nums; }
 .mvc-settings { margin-top: 8px; }
 .mvc-actions { margin-top: 12px; }
 .mvc-status { max-height: 140px; overflow: auto; font-size: 12px; margin-top: 8px; }
