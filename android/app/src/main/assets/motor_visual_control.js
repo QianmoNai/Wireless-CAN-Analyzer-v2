@@ -319,7 +319,8 @@ function targetDecimals(){const s=currentNudge(NUDGE_SCALES[0]);return s>0?Math.
 function targetText(v){return fixedText(v,targetDecimals())}
 // Plain decimal text (never 1e-7), trailing zeros dropped.
 function fixedText(v,d){if(!Number.isFinite(v))return '—';let t=v.toFixed(d);if(d>0)t=t.replace(/0+$/,'').replace(/\.$/,'');return t==='-0'?'0':t}
-function stepDecimals(s){return Math.max(0,-Math.floor(Math.log10(s)+1e-9))}
+// A zero span (e.g. output limit 0) gives a zero step, shown as 0.
+function stepDecimals(s){return s>0?Math.min(20,Math.max(0,-Math.floor(Math.log10(s)+1e-9))):0}
 function stepText(s){return fixedText(s,stepDecimals(s))}
 function currentNudge(scale){const [lo,hi]=targetRange();return nudgeStep(lo,hi,scale===undefined?nudgeScale:scale)}
 function configureNudges(){
