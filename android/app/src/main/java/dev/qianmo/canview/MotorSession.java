@@ -33,7 +33,7 @@ final class MotorSession {
     interface Listener { void report(Report report); }
 
     enum State { IDLE, ARMING, ARMED }
-    enum Kind { ARM, ENABLE, ONCE, RENEW, STREAM, GUARD_STOP, STOP_FRAME, SILENT_STOP }
+    enum Kind { ARM, ENABLE, ONCE, RENEW, STREAM, GUARD_STOP, STOP_FRAME, SILENT_STOP, PROBE }
 
     private static final class Entry {
         final Kind kind; final byte[] packet; final long notBefore;
@@ -41,7 +41,7 @@ final class MotorSession {
     }
 
     private final Listener listener;
-    private final ArrayDeque<Entry> stops = new ArrayDeque<>(), commands = new ArrayDeque<>();
+    private final ArrayDeque<Entry> stops = new ArrayDeque<>(), commands = new ArrayDeque<>(), probes = new ArrayDeque<>();
     private State state = State.IDLE;
     private MotorControl.Target target;
     private String key = "";
@@ -52,6 +52,9 @@ final class MotorSession {
     private long armDeadline, busyDeadline, renewAt, seen, nextAt;
     private byte[] stream;
     private int hz;
+    // Setpoint TTL of a host control loop: release when it stops updating.
+    private int ttl;
+    private long expires;
     // Release in progress: reported when both stop writes finish or time out.
     private String releaseMessage;
     private boolean releaseDji, guardStopOk, stopFrameOk;
@@ -116,12 +119,20 @@ final class MotorSession {
     void keepalive(long now) { if (armed()) seen = now; }
 
     /** Returns null when queued, otherwise the reason it was refused. */
-    String setpoint(Map<String, Double> values, int rate, long now) {
+    String setpoint(Map<String, Double> values, int rate, long now) { return setpoint(values, rate, now, false, 0); }
+
+    /**
+     * quiet: no report (a host control loop updates the stream every tick).
+     * ttlMs: nonzero releases the session when no further setpoint arrives in time.
+     */
+    String setpoint(Map<String, Double> values, int rate, long now, boolean quiet, int ttlMs) {
         if (!armed()) return "请先接管电机";
         if (rate != 0 && (rate < MotorControl.STREAM_MIN_HZ || rate > MotorControl.STREAM_MAX_HZ)) return "持续发送频率须为 1–100 Hz";
+        if (ttlMs != 0 && (ttlMs < MotorControl.SETPOINT_TTL_MIN_MS || ttlMs > MotorControl.SETPOINT_TTL_MAX_MS)) return "给定有效期须为 50–2000 ms";
         MotorControl.Frame frame;
         try { frame = target.setpoint(values); } catch (IllegalArgumentException e) { return e.getMessage(); }
         seen = now;
+        ttl = ttlMs; expires = ttlMs != 0 ? now + ttlMs : 0;
         byte[] packet = MotorControl.canCommand(frame.id, frame.data, target.channel, 0);
         if (rate == 0) {
             if (commands.size() >= MAX_QUEUED) return "电机指令发送过快，请稍后再试";
@@ -130,10 +141,18 @@ final class MotorSession {
         } else {
             stream = packet; hz = rate; nextAt = now;
         }
+        if (quiet) return null;
         Report r = new Report();
         r.armed = true; r.key = key; r.streaming = rate != 0;
         r.message = rate != 0 ? "持续发送 " + rate + " Hz" : "已发送一次给定";
         listener.report(r);
+        return null;
+    }
+
+    /** A read-only frame (Damiao CTRL_MODE read), independent of the control session. */
+    String probe(byte[] packet) {
+        if (probes.size() >= 2) return "读取请求过于频繁，请稍后再试";
+        probes.addLast(new Entry(Kind.PROBE, packet, 0));
         return null;
     }
 
@@ -188,6 +207,7 @@ final class MotorSession {
         boolean wasActive = active();
         clearSession();
         stops.clear();
+        probes.clear();
         inFlight = null;
         if (releaseMessage != null) finishRelease(guardStopOk || stopFrameOk);
         else if (wasActive) report(false, "连接已断开；上位机未能发出停止指令，设备端看门狗会在 " + MotorControl.GUARD_TIMEOUT_MS + " ms 内自动发送停止帧");
@@ -206,7 +226,7 @@ final class MotorSession {
     private void clearSession() {
         lastAttempt = state == State.ARMING || (state == State.ARMED && !announced) ? key : "";
         announced = false;
-        state = State.IDLE; target = null; key = ""; stream = null; hz = 0; armAccepted = false; armToken = 0;
+        state = State.IDLE; target = null; key = ""; stream = null; hz = 0; ttl = 0; expires = 0; armAccepted = false; armToken = 0;
         commands.clear();
     }
 
@@ -219,6 +239,7 @@ final class MotorSession {
             renewAt = now + RENEW_MS;
             entry = new Entry(Kind.RENEW, MotorControl.guardRenew(0), 0);
         } else if (!commands.isEmpty() && commands.peekFirst().notBefore <= now) entry = commands.removeFirst();
+        else if (!probes.isEmpty()) entry = probes.removeFirst();
         else if (state == State.ARMED && stream != null && now >= nextAt && !manualQueued) {
             nextAt = Math.max(nextAt + 1000L / hz, now);
             entry = new Entry(Kind.STREAM, stream, 0);
@@ -346,6 +367,8 @@ final class MotorSession {
             report(false, "未接管：设备未确认断线保护（看门狗），未发送任何电机指令；请升级到支持开发者模式的固件");
         } else if (state == State.ARMED && now - seen > UI_TIMEOUT_MS) {
             release("界面超过 3 秒无响应", now);
+        } else if (state == State.ARMED && expires != 0 && now > expires) {
+            release("上位机控制循环超过 " + ttl + " ms 未更新给定", now);
         }
         if (releaseMessage != null && now >= releaseDeadline) {
             for (Iterator<Entry> it = stops.iterator(); it.hasNext();) if (it.next().kind != Kind.SILENT_STOP) it.remove();

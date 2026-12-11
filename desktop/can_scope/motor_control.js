@@ -91,6 +91,9 @@
  }
  function stop(){if(armed||keepalive)invoke('motorControl',{op:'stop'});}
  window.motorControlStop=stop;
+ // Shared visual control (motor_visual_control.js) talks to the same native session.
+ window.motorControlSend=request=>invoke('motorControl',request);
+ const share=(type,detail)=>window.dispatchEvent(new CustomEvent(type,{detail}));
 
  $('motorControlTarget').onchange=()=>{renderFields();syncControls()};
  $('motorControlArm').onclick=()=>{
@@ -111,13 +114,14 @@
   if(type==='developerMode'){
    developer=!!d.enabled;$('developerModeSwitch').checked=developer;
    if(!developer)setArmed(false);
-   refreshTargets();syncControls();return;
+   refreshTargets();syncControls();share('developermode',{enabled:developer});return;
   }
   if(type==='motorControl'){
    setArmed(!!d.armed);if(d.armed&&d.key)armedKey=d.key;
    status(d.message||'',d.info?(d.stopFailed?'failed':'unknown'):d.armed?'success':d.tripped||d.stopSent===false?'failed':'unknown');
    if(d.info&&d.stopFailed)toast(d.message);
    if(d.tripped)toast(d.message);
+   share('motorcontrol',d);
    return;
   }
   const result=previousNative.apply(this,arguments);

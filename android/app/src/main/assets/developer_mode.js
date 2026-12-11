@@ -103,6 +103,9 @@
  // Show the motor the native session actually controls.
  function showTarget(key){const select=$('androidMotorTarget');if(key&&select.value!==key&&[...select.options].some(o=>o.value===key)){select.value=key;renderFields()}}
  window.androidMotorStop=stop;
+ // Shared visual control (motor_visual_control.js) talks to the same native session.
+ window.motorControlSend=send;
+ const share=(type,detail)=>window.dispatchEvent(new CustomEvent(type,{detail}));
  // The desktop app's own panel owns developer mode there; remove this copy.
  function desktopOwns(){
   if(removed||!$('motorControlPanel'))return removed;
@@ -129,16 +132,17 @@
    if(type==='developerMode'){
     developer=!!(d&&d.enabled);$('androidDeveloperSwitch').checked=developer;
     if(!developer){pendingKey='';setArmed(false)}
-    refreshTargets();syncControls();return;
+    refreshTargets();syncControls();share('developermode',{enabled:developer});return;
    }
    if(type==='motorControl'){
     d=d||{};
-    if(d.pending){status(d.message||'','pending');syncControls();return}
+    if(d.pending){status(d.message||'','pending');syncControls();share('motorcontrol',d);return}
     // A report about an earlier stop must not unlock an arm still in progress.
     if(d.idle||(d.attempt&&d.attempt===pendingKey))pendingKey='';
     setArmed(!!d.armed);if(d.armed&&d.key){armedKey=d.key;showTarget(d.key);syncControls()}
     status(d.message||'',d.info?(d.stopFailed?'failed':'unknown'):d.armed?'success':d.tripped||d.stopSent===false?'failed':'unknown');
     if(d.toast)toast(d.message);
+    share('motorcontrol',d);
     return;
    }
   }

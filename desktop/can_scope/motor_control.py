@@ -37,6 +37,29 @@ DJI_PROFILES = {
     'gm6020': dict(groups=(0x1FF, 0x2FF), limit=25000, max_id=7),
 }
 STREAM_HZ = (1, 100)
+# A host control loop (visual control page) sends every setpoint with a TTL:
+# when the page stops updating, the session is released instead of the motor
+# holding its last command.
+SETPOINT_TTL_MS = (50, 2000)
+DM_CTRL_MODE_RID = 0x0A
+DM_PARAMETER_ID = 0x7FF
+
+
+def dm_read_mode(raw):
+    """Read request for the Damiao CTRL_MODE register: STD 0x7FF, [ID_L, ID_H, 33, 0A].
+
+    Read only; the reply comes back on the motor's Master ID. Returns
+    (channel, identifier, data)."""
+    if not isinstance(raw, dict):
+        raise ValueError('控制对象无效')
+    profile, channel, identifier = raw.get('profile'), raw.get('canPort', 1), raw.get('id')
+    if not isinstance(profile, str) or not profile.startswith('dm') or profile == 'dm_imu_l1':
+        raise ValueError('只有达妙电机可以读取控制模式')
+    if type(channel) is not int or channel not in (1, 2):
+        raise ValueError('CAN 通道无效')
+    if type(identifier) is not int or not 1 <= identifier <= 0x7FE:
+        raise ValueError('达妙电机 ID 超出范围')
+    return channel, DM_PARAMETER_ID, bytes([identifier & 0xFF, identifier >> 8, 0x33, DM_CTRL_MODE_RID])
 
 
 def guard_arm(slot, channel, identifier, data, token):

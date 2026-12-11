@@ -1,0 +1,294 @@
+// Developer-mode visual motor control (shared motor_visual_control.js), driven
+// through the Android page: PID helpers, CTRL_MODE read from the raw feed,
+// mode-specific controls, host PID setpoints with TTL, and every stop path.
+const assert=require('node:assert/strict');
+const {resolve}=require('node:path');
+const {chromium}=require('playwright');
+
+// Pure helpers first (Node, no page).
+globalThis.Motors=require('../android/app/src/main/assets/motors.js');
+const V=require('../android/app/src/main/assets/motor_visual_control.js');
+{
+ const st={};
+ assert.equal(V.pidStep(st,{kp:2,ki:0,kd:0},3,0,.02,10),6);
+ assert.equal(V.pidStep({},{kp:100,ki:0,kd:0},3,0,.02,10),10,'output clamped');
+ const wind={};for(let i=0;i<500;i++)V.pidStep(wind,{kp:1,ki:50,kd:0},5,0,.02,10);
+ assert(wind.i<=10,'integral bounded by the output limit');
+ assert(V.pidStep(wind,{kp:1,ki:50,kd:0},-5,0,.02,10)<10,'anti-windup: reverses at once');
+ const d={};V.pidStep(d,{kp:0,ki:0,kd:1},0,0,.01,100);assert.equal(V.pidStep(d,{kp:0,ki:0,kd:1},0,1,.01,100),-100,'derivative on measurement');
+ assert.equal(V.ramp(0,10,5,1),5);assert.equal(V.ramp(0,-10,5,.5),-2.5);
+ const u={};V.unwrap(u,350,0,0,360);assert.equal(V.unwrap(u,10,600*6,.01,360),370,'wrap forward predicted from speed');
+ assert.equal(V.unwrap(u,350,-600*6,.01,360),350,'and back');
+ const fast={};V.unwrap(fast,0,0,0,360);assert.equal(V.unwrap(fast,90,6000*6,.01,360),450,'speed resolves a wrap beyond half a turn');
+ const mit=V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},'mit');
+ assert.deepEqual(mit.kinds,['torque','speed','position']);assert(mit.host);
+ assert.deepEqual(V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},'posvel').kinds,['position'],'position mode: position only');
+ assert.deepEqual(V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},'velocity').kinds,['speed'],'velocity mode: speed only');
+ assert(V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},'forcepos').error);
+ assert(V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},null).needMode);
+ assert(V.spec({profile:'gm3510'},null).error);assert(V.spec({profile:'dm_imu_l1'},null).error);
+ const c620=V.spec({profile:'c620'},null);assert.deepEqual(c620.kinds,['torque','speed','position']);assert.equal(c620.outMax,16384);
+ assert.equal(V.spec({profile:'gm6020'},null).outMax,25000);
+ // Cascade: position error → speed reference → current, all limited.
+ const s=c620,c={kind:'position',target:90,outLimit:3000,speedLimit:1500,travel:3600,speed:{kp:4,ki:0,kd:0},position:{kp:3,ki:0,kd:0}},state={start:0,ref:0};
+ const out=V.step(s,c,state,{pos:0,speed:0},.02);
+ assert(out.raw>0&&out.raw<=3000&&!state.trip);
+ assert.equal(V.step(s,{...c,kind:'torque',target:99999},{start:0},{pos:0,speed:0},1).raw,3000,'torque clamped to the output limit');
+ const trip={start:0};V.step(s,{...c,kind:'torque',target:0},trip,{pos:0,speed:2400},.02);assert.match(trip.trip,/超速/);
+ const travel={start:0};V.step(s,{...c,kind:'torque',target:0},travel,{pos:5000,speed:0},.02);assert.match(travel.trip,/行程/);
+ const pv=V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},'posvel'),pvState={start:12,ref:0};
+ const frame=V.step(pv,{kind:'position',target:3,outLimit:10,speedLimit:2,travel:3.14,speed:{},position:{}},pvState,{pos:0,speed:0},10);
+ assert.deepEqual(frame,{p:12.5,v:2},'position-speed target stays inside ±P_MAX');
+}
+
+const hex=bytes=>bytes.map(b=>b.toString(16).padStart(2,'0')).join('');
+function frame(type,id,data,stamp,port=1){const p=new Array(20).fill(0);p[0]=1;p[1]=type;p[2]=port===2?0x20:0;p[3]=data.length;p[4]=id&255;p[5]=id>>8;for(let i=0;i<data.length;i++)p[8+i]=data[i];p[16]=stamp&255;p[17]=(stamp>>8)&255;p[18]=(stamp>>16)&255;p[19]=(stamp>>>24)&255;return hex(p)}
+// DM status: [state<<4|id, P(16), V(12), T(12), MOS °C, coil °C]
+function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
+ const q=(x,max,bits)=>Math.round((x+max)*((2**bits)-1)/(2*max));
+ const p=q(pos,l.p,16),v=q(vel,l.v,12),t=q(torque,l.t,12);
+ return [0x10|(id&15),p>>8,p&255,v>>4,((v&15)<<4)|(t>>8),t&255,30,31];
+}
+
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,args:['--no-sandbox']});
+ try{
+  const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:2}),errors=[];page.on('pageerror',e=>errors.push(String(e)));
+  await page.route('https://app.local/**',r=>r.fulfill({path:resolve(__dirname,'../android/app/src/main/assets',new URL(r.request().url()).pathname.slice(1))}));
+  await page.addInitScript(()=>{window.calls=[];window.CanAndroid=new Proxy({},{get:(_,name)=>(...args)=>{window.calls.push([name,...args])}})});
+  await page.goto('https://app.local/index.html');
+  const motorCalls=()=>page.evaluate(()=>calls.filter(c=>c[0]==='motorControl').map(c=>JSON.parse(c[1])));
+  const lastDashboard=()=>page.evaluate(()=>JSON.parse(calls.filter(c=>c[0]==='dashboard').at(-1)[1]));
+  const feed=(...hexes)=>page.evaluate(h=>{for(const x of h)processPacket(x,0)},hexes);
+  const phase=()=>page.locator('#mvcPhase').textContent();
+
+  await page.evaluate(()=>{
+   onNative('state',{value:'ready',name:'CAN',transport:'ble'});
+   commitWatch({profile:'dm4310',id:1,master:0x11,pollHz:100,mode:'mit',limits:{p:12.5,v:30,t:10},canPort:1});
+   commitWatch({profile:'c620',id:2,canPort:1});
+  });
+  // Without developer mode the detail page has no control panel and keeps the detail subscription.
+  await page.evaluate(()=>openMotorDetail(watchedMotors[0]));
+  assert(await page.locator('#mvcPanel').isHidden());
+  assert.equal((await lastDashboard())[0].portFeedback,false);
+  await page.evaluate(()=>closeMotorDetail());
+
+  // Coming from the home page: the device is in quiet home mode until the raw subscription lands.
+  await page.evaluate(()=>{onNative('telemetryMode',{mode:1,quiet:true,hz:0});onNative('developerMode',{enabled:true});calls.length=0;openMotorDetail(watchedMotors[0])});
+  assert(await page.locator('#mvcPanel').isVisible());
+  assert.equal((await lastDashboard())[0].portFeedback,true,'Damiao control switches the detail to the raw feed');
+  assert(await page.locator('#mvcArm').isDisabled(),'no controls before the drive mode is known');
+  assert.equal(await page.locator('#mvcKinds button').count(),0);
+  // Mode read waits for the raw subscription.
+  await page.waitForTimeout(400);
+  assert.equal((await motorCalls()).filter(c=>c.op==='readMode').length,0,'waits for telemetry mode 0');
+  await page.evaluate(()=>onNative('telemetryMode',{mode:0,quiet:false,hz:0}));
+  await page.waitForTimeout(350);
+  const read=(await motorCalls()).filter(c=>c.op==='readMode');
+  assert.equal(read.length,1);assert.equal(read[0].target.id,1);
+  // TX success of the read, then the correlated reply on the Master ID: CTRL_MODE = 1 (MIT).
+  await feed(frame(2,0x7ff,[1,0,0x33,0x0a],100),frame(1,0x11,[1,0,0x33,0x0a,1,0,0,0],105));
+  await page.waitForTimeout(150);
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/MIT（已读取）/);
+  assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['力矩控制','转速控制','位置控制']);
+  assert(!(await page.locator('#mvcArm').isDisabled()));
+  assert(await page.locator('#mvcEstop').isHidden(),'stop button appears with control');
+
+  await page.click('#mvcArm');
+  const arm=(await motorCalls()).at(-1);
+  assert.equal(arm.op,'arm');assert.equal(arm.target.mode,'mit');
+  assert.equal(arm.key,await page.evaluate(()=>JSON.stringify(watchedMotors[0].config)));
+  assert.equal(await phase(),'接管中');
+  assert(await page.locator('#mvcEstop').isVisible(),'stop button on screen while arming');
+  await page.evaluate(k=>onNative('motorControl',{armed:true,key:k,message:'已接管并发送使能指令'}),arm.key);
+  assert.equal(await phase(),'等待反馈');
+  // Enable reply and a steady 100 Hz feedback stream.
+  let stamp=1000,speed=0;
+  await page.evaluate(()=>{window.feedTimer=0});
+  const startFeed=()=>page.evaluate(()=>{window.feedSpeed=0;window.feedStamp=2000;clearInterval(window.feedTimer);window.feedTimer=setInterval(()=>{
+   const q=(x,max,bits)=>Math.round((x+max)*((2**bits)-1)/(2*max)),p=q(0.5,12.5,16),v=q(window.feedSpeed,30,12),t=q(0,10,12);
+   const d=[((window.feedState??1)<<4)|1,p>>8,p&255,v>>4,((v&15)<<4)|(t>>8),t&255,30,31],b=new Array(20).fill(0);b[0]=1;b[1]=1;b[3]=8;b[4]=0x11;for(let i=0;i<8;i++)b[8+i]=d[i];
+   window.feedStamp+=10;const s=window.feedStamp;b[16]=s&255;b[17]=(s>>8)&255;b[18]=(s>>16)&255;
+   processPacket(b.map(x=>x.toString(16).padStart(2,'0')).join(''),0)},10)});
+  await startFeed();
+  await page.waitForTimeout(200);
+  assert.equal(await phase(),'控制中');
+  // Torque control: ramped, limited (default 20 % of T_MAX), sent as pure MIT torque with TTL.
+  await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='1.5';t.dispatchEvent(new Event('change'))});
+  await page.waitForTimeout(700);
+  let sp=(await motorCalls()).filter(c=>c.op==='setpoint');
+  assert(sp.length>=20,'50 Hz setpoints');
+  const lastSp=sp.at(-1);
+  assert.equal(lastSp.quiet,true);assert.equal(lastSp.ttl,300);assert.equal(lastSp.hz,50);
+  assert.deepEqual(Object.keys(lastSp.values),['p','v','kp','kd','t']);
+  assert.equal(lastSp.values.kp,0);assert.equal(lastSp.values.kd,0);
+  assert(Math.abs(lastSp.values.t-1.5)<1e-9,'torque reaches its target');
+  await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='9';t.dispatchEvent(new Event('change'))});
+  await page.waitForTimeout(300);
+  assert((await motorCalls()).filter(c=>c.op==='setpoint').at(-1).values.t<=2,'output limit 2 N·m');
+  // Speed control through the host PID: below target → positive torque.
+  await page.click('#mvcKinds button:nth-child(2)');
+  await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='2';t.dispatchEvent(new Event('change'))});
+  await page.waitForTimeout(400);
+  sp=(await motorCalls()).filter(c=>c.op==='setpoint');
+  assert(sp.at(-1).values.t>0&&sp.at(-1).values.t<=2,'speed PID drives positive torque within the limit');
+  await page.screenshot({path:process.env.MOTOR_VISUAL_SCREENSHOT||'/tmp/motor-visual-control.png',fullPage:false});
+  await page.evaluate(()=>document.getElementById('mvcPanel').scrollIntoView());
+  await page.screenshot({path:process.env.MOTOR_VISUAL_PANEL_SCREENSHOT||'/tmp/motor-visual-panel.png',fullPage:true});
+  assert((await motorCalls()).filter(c=>c.op==='keepalive').length>=2,'keepalive while armed');
+  // Overspeed (> 1.5 × limit) trips.
+  await page.evaluate(()=>{window.feedSpeed=20});
+  await page.waitForTimeout(150);
+  assert.equal(await phase(),'未接管');
+  assert.equal((await motorCalls()).filter(c=>c.op!=='keepalive').at(-1).op,'stop');
+  assert.match(await page.locator('#mvcStatus').textContent(),/超速保护/);
+  assert(await page.locator('#mvcEstop').isHidden());
+  await page.evaluate(()=>{window.feedSpeed=0});
+
+  // Stale feedback stops; then the big stop button and Esc.
+  const rearm=async()=>{await page.click('#mvcArm');await page.evaluate(k=>onNative('motorControl',{armed:true,key:k,message:'已接管'}),arm.key);await page.waitForTimeout(150);assert.equal(await phase(),'控制中')};
+  await rearm();
+  await page.evaluate(()=>clearInterval(window.feedTimer));
+  await page.waitForTimeout(450);
+  assert.equal(await phase(),'未接管');assert.match(await page.locator('#mvcStatus').textContent(),/反馈超过 300 ms/);
+  await startFeed();
+  // Drive fault / disable in the status nibble (3 consecutive samples) stops.
+  await rearm();
+  await page.evaluate(()=>{window.feedState=10});
+  await page.waitForTimeout(150);
+  assert.equal(await phase(),'未接管');assert.match(await page.locator('#mvcStatus').textContent(),/驱动器报告「过流」/);
+  await page.evaluate(()=>{window.feedState=1});
+  // A feedback rate below 50 Hz blocks arming (unreliable unwrapping and stale checks).
+  await page.evaluate(()=>{document.getElementById('detailSampleHz').value='10';saveDetailSampleRate()});
+  await page.waitForTimeout(150);
+  assert(await page.locator('#mvcArm').isDisabled());assert.match(await page.locator('#mvcBlock').textContent(),/10 Hz，低于 50 Hz/);
+  await page.evaluate(()=>{document.getElementById('detailSampleHz').value='100';saveDetailSampleRate()});
+  await page.waitForTimeout(150);
+  assert(!(await page.locator('#mvcArm').isDisabled()));assert(await page.locator('#mvcBlock').isHidden());
+  await rearm();
+  await page.evaluate(()=>{calls.length=0});await page.click('#mvcEstop');
+  assert.equal((await motorCalls()).filter(c=>c.op!=='keepalive').at(-1).op,'stop');
+  assert.equal(await phase(),'未接管');
+  const quiet=await page.evaluate(()=>calls.length);await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(n=>calls.slice(n).filter(c=>c[0]==='motorControl'&&JSON.parse(c[1]).op==='setpoint').length,quiet),0,'no setpoints after stop');
+  await rearm();
+  await page.keyboard.press('Escape');
+  assert.equal(await phase(),'未接管');
+  // A native report ends control (device guard trip).
+  await rearm();
+  await page.evaluate(()=>onNative('motorControl',{armed:false,tripped:true,toast:true,message:'设备端看门狗：上位机心跳超时；保护已触发'}));
+  assert.equal(await phase(),'未接管');
+  // Disconnect stops; leaving the detail page stops and restores the subscription.
+  await rearm();
+  await page.evaluate(()=>{calls.length=0;onNative('state',{value:'idle',message:'已断开'})});
+  await page.waitForTimeout(150);
+  assert.equal(await phase(),'未接管');assert((await motorCalls()).some(c=>c.op==='stop'));
+  await page.evaluate(()=>{onNative('state',{value:'ready',name:'CAN',transport:'ble'});onNative('telemetryMode',{mode:0,quiet:false,hz:0})});
+  await rearm();
+  await page.evaluate(()=>{calls.length=0;detailHome()});
+  assert((await motorCalls()).some(c=>c.op==='stop'),'leaving the page stops the motor');
+  assert(await page.locator('#mvcEstop').isHidden());
+  assert.equal((await lastDashboard())[0].portFeedback,false,'raw feed released');
+  await page.evaluate(()=>clearInterval(window.feedTimer));
+
+  // Position-speed mode: only position control, frames carry position + speed limit.
+  await page.evaluate(()=>{calls.length=0;openMotorDetail(watchedMotors[0]);onNative('telemetryMode',{mode:0,quiet:false,hz:0})});
+  await page.waitForTimeout(400);
+  assert.equal((await motorCalls()).filter(c=>c.op==='readMode').length,1);
+  await feed(frame(2,0x7ff,[1,0,0x33,0x0a],3000),frame(1,0x11,[1,0,0x33,0x0a,2,0,0,0],3005));
+  await page.waitForTimeout(150);
+  assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['位置控制']);
+  assert(await page.locator('#mvcPidBox').isHidden(),'drive closes the loop: no host PID');
+  await page.click('#mvcArm');
+  assert.equal((await motorCalls()).at(-1).target.mode,'posvel');
+  await page.evaluate(k=>onNative('motorControl',{armed:true,key:k,message:'已接管'}),arm.key);
+  await startFeed();await page.waitForTimeout(200);
+  // Start at 0.5 rad, P_MAX 12.5: the target range stops at +12.0 and says why.
+  assert.equal(await page.locator('#mvcTarget').getAttribute('max'),'3.14');
+  assert.match(await page.locator('#mvcTargetLabel').textContent(),/目标位置（相对接管位置）/);
+  await page.evaluate(()=>{const t=document.getElementById('mvcTravel');t.value='20';t.dispatchEvent(new Event('change'))});
+  assert.equal(Number(await page.locator('#mvcTarget').getAttribute('max')).toFixed(3),'12.000');
+  assert.match(await page.locator('#mvcTargetLabel').textContent(),/受 ±P_MAX 12.5 限制/);
+  await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='1';t.dispatchEvent(new Event('change'))});
+  await page.waitForTimeout(200);
+  const pv=(await motorCalls()).filter(c=>c.op==='setpoint').at(-1).values;
+  assert.deepEqual(Object.keys(pv),['p','v']);assert(pv.p>0.5&&pv.p<1.5,'ramped toward start + 1 rad');assert.equal(pv.v,3);
+  await page.click('#mvcEstop');
+  await page.evaluate(()=>{clearInterval(window.feedTimer);closeMotorDetail()});
+
+  // No reply: retried once, then a manual choice.
+  await page.evaluate(()=>{calls.length=0;openMotorDetail(watchedMotors[0]);onNative('telemetryMode',{mode:0,quiet:false,hz:0})});
+  await page.waitForTimeout(3200);
+  assert.equal((await motorCalls()).filter(c=>c.op==='readMode').length,2);
+  assert(await page.locator('#mvcManualMode').isVisible());
+  await page.selectOption('#mvcManualSelect','velocity');
+  assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['转速控制']);
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/手动指定/);
+  await page.evaluate(()=>closeMotorDetail());
+
+  // UART data: no CTRL_MODE read is sent.
+  await page.evaluate(()=>{window.uartMode=true;calls.length=0;openMotorDetail(watchedMotors[0]);onNative('telemetryMode',{mode:0,quiet:false,hz:0})});
+  await page.waitForTimeout(500);
+  assert.equal((await motorCalls()).filter(c=>c.op==='readMode').length,0);
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/UART/);
+  await page.evaluate(()=>{window.uartMode=false;closeMotorDetail()});
+
+  // DJI: no mode read, no raw feed, open-loop current plus host PID.
+  await page.evaluate(()=>{calls.length=0;openMotorDetail(watchedMotors[1])});
+  assert.equal((await lastDashboard())[1].portFeedback,false);
+  assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['电流控制','转速控制','位置控制']);
+  assert(await page.locator('#mvcReadMode').isHidden());
+  await page.click('#mvcKinds button:nth-child(3)');
+  await page.click('#mvcArm');
+  const djiArm=(await motorCalls()).at(-1);assert.equal(djiArm.target.mode,undefined);
+  await page.evaluate(k=>onNative('motorControl',{armed:true,key:k,message:'已接管'}),djiArm.key);
+  // C620 ID 2 feedback 0x202 in detail samples (event 11), rotor at 100°, 0 rpm.
+  await page.evaluate(()=>onNative('telemetryMode',{mode:2,quiet:false,hz:100}));
+  await page.evaluate(()=>{window.djiStamp=5000;window.djiTimer=setInterval(()=>{const b=new Array(20).fill(0);b[0]=1;b[1]=11;b[3]=8;const raw=Math.round(100*8192/360);b[8]=raw>>8;b[9]=raw&255;b[14]=30;window.djiStamp+=10;const s=window.djiStamp;b[16]=s&255;b[17]=(s>>8)&255;
+   motorDetailSample({key:JSON.stringify(watchedMotors[1].config),hex:b.map(x=>x.toString(16).padStart(2,'0')).join(''),age:0})},10)});
+  await page.waitForTimeout(200);
+  assert.equal(await phase(),'控制中');
+  await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='90';t.dispatchEvent(new Event('change'))});
+  await page.waitForTimeout(300);
+  const dji=(await motorCalls()).filter(c=>c.op==='setpoint').at(-1);
+  assert(Number.isInteger(dji.values.raw)&&dji.values.raw>0&&dji.values.raw<=3000,'position cascade → positive current within 3000');
+  await page.screenshot({path:process.env.MOTOR_VISUAL_DJI_SCREENSHOT||'/tmp/motor-visual-dji.png',fullPage:false});
+  // Turning developer mode off stops and hides the panel.
+  await page.evaluate(()=>{calls.length=0;onNative('developerMode',{enabled:false})});
+  assert((await motorCalls()).some(c=>c.op==='stop'));
+  assert(await page.locator('#mvcPanel').isHidden());assert(await page.locator('#mvcEstop').isHidden());
+  await page.evaluate(()=>clearInterval(window.djiTimer));
+  assert.deepEqual(errors,[]);
+
+  // Desktop: the injected motor_control.js owns the session; same panel, object requests.
+  const desk=await browser.newPage({viewport:{width:1280,height:900},deviceScaleFactor:2}),deskErrors=[];desk.on('pageerror',e=>deskErrors.push(String(e)));
+  await desk.route('https://app.local/**',r=>r.fulfill({path:resolve(__dirname,'../android/app/src/main/assets',new URL(r.request().url()).pathname.slice(1))}));
+  await desk.addInitScript(()=>{window.calls=[];window.CanAndroid=new Proxy({},{get:(_,name)=>(...args)=>{window.calls.push([name,...args])}})});
+  await desk.goto('https://app.local/index.html');
+  for(const file of ['desktop.js','motor_control.js'])await desk.addScriptTag({path:resolve(__dirname,'../desktop/can_scope',file)});
+  await desk.evaluate(()=>{document.body.classList.add('desktop-app');onNative('developerMode',{enabled:true});onNative('state',{value:'ready',name:'CAN',transport:'ble'});
+   commitWatch({profile:'gm6020',id:1,canPort:1});openMotorDetail(watchedMotors[0]);onNative('telemetryMode',{mode:2,quiet:false,hz:100})});
+  assert(await desk.locator('#mvcPanel').isVisible());
+  assert.deepEqual(await desk.locator('#mvcKinds button').allTextContents(),['电压控制','转速控制','位置控制']);
+  await desk.click('#mvcKinds button:nth-child(2)');
+  await desk.click('#mvcArm');
+  const deskCalls=()=>desk.evaluate(()=>calls.filter(c=>c[0]==='motorControl').map(c=>c[1]));
+  const deskArm=(await deskCalls()).at(-1);
+  assert.equal(typeof deskArm,'object','desktop requests are objects');assert.equal(deskArm.op,'arm');
+  await desk.evaluate(k=>onNative('motorControl',{armed:true,key:k,message:'已接管'}),deskArm.key);
+  await desk.evaluate(()=>{window.gmStamp=1;setInterval(()=>{const b=new Array(20).fill(0);b[0]=1;b[1]=11;b[3]=8;b[8]=4;b[11]=0;b[14]=30;window.gmStamp+=10;const s=window.gmStamp;b[16]=s&255;b[17]=(s>>8)&255;
+   motorDetailSample({key:JSON.stringify(watchedMotors[0].config),hex:b.map(x=>x.toString(16).padStart(2,'0')).join(''),age:0})},10)});
+  await desk.waitForTimeout(200);
+  assert.equal(await desk.locator('#mvcPhase').textContent(),'控制中');
+  await desk.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='60';t.dispatchEvent(new Event('change'))});
+  await desk.waitForTimeout(600);
+  const gm=(await deskCalls()).filter(c=>c.op==='setpoint').at(-1);
+  assert(gm.values.raw>0&&gm.values.raw<=6000&&gm.ttl===300,'GM6020 speed PID → voltage within the 6000 default');
+  await desk.screenshot({path:process.env.MOTOR_VISUAL_DESKTOP_SCREENSHOT||'/tmp/motor-visual-desktop.png'});
+  await desk.keyboard.press('Escape');
+  assert.equal(await desk.locator('#mvcPhase').textContent(),'未接管');
+  assert((await deskCalls()).some(c=>c.op==='stop'));
+  assert.deepEqual(deskErrors,[]);
+  console.log('Motor visual control: PID / unwrap / mode specs, CTRL_MODE read via raw feed, MIT / position-speed / velocity / DJI controls, TTL setpoints, limits and every stop path PASS');
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exit(1)});

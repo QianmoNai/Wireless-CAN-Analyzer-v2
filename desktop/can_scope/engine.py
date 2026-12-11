@@ -1139,6 +1139,8 @@ class Channel:
                         self.control['seen'] = time.monotonic()
                 elif op == 'arm':
                     await self.control_arm(request.get('target'), request.get('key'))
+                elif op == 'readMode':
+                    await self.control_read_mode(request.get('target'))
                 elif op in ('setpoint', 'action'):
                     control = self.control
                     if not control or not self.ready:
@@ -1154,13 +1156,19 @@ class Channel:
                     hz = request.get('hz', 0)
                     if type(hz) is not int or not (hz == 0 or mc.STREAM_HZ[0] <= hz <= mc.STREAM_HZ[1]):
                         raise ValueError('持续发送频率须为 1–100 Hz')
+                    ttl = request.get('ttl', 0)
+                    if type(ttl) is not int or not (ttl == 0 or mc.SETPOINT_TTL_MS[0] <= ttl <= mc.SETPOINT_TTL_MS[1]):
+                        raise ValueError('给定有效期须为 50–2000 ms')
                     frame = target.setpoint(request.get('values'))
                     control['frame'], control['hz'] = (frame, hz) if hz else (None, 0)
                     control['next_at'] = time.monotonic()
+                    control['ttl'] = ttl
+                    control['expires'] = time.monotonic() + ttl / 1000 if ttl else None
                     if not hz:
                         await self.control_write(*frame)
-                    self.emit('motorControl', dict(armed=True, key=control['key'], streaming=bool(hz),
-                                                   message=f'持续发送 {hz} Hz' if hz else '已发送一次给定'))
+                    if not request.get('quiet'):
+                        self.emit('motorControl', dict(armed=True, key=control['key'], streaming=bool(hz),
+                                                       message=f'持续发送 {hz} Hz' if hz else '已发送一次给定'))
                 else:
                     raise ValueError('未知的电机控制操作')
         except Exception as exc:
@@ -1238,6 +1246,19 @@ class Channel:
         self.emit('motorControl', dict(armed=True, key=self.control['key'], streaming=False,
             message=('已接管并发送使能指令' if enable else '已接管')+f'；断线或 {mc.GUARD_TIMEOUT_MS} ms 无心跳时设备会自动发送停止帧'))
 
+    async def control_read_mode(self, raw):
+        """Send a Damiao CTRL_MODE read; the page correlates the reply from the raw feed."""
+        if not self.developer:
+            raise ValueError('请先在设置中开启开发者模式')
+        if not self.ready or not self.transport:
+            raise ConnectionError('请先连接设备')
+        if self.uart:
+            raise ValueError('当前为 UART 数据，请在设备设置切回 CAN')
+        if self.updating_firmware or self.ota_queued:
+            raise ValueError('固件升级进行中，请等待完成')
+        channel, identifier, data = mc.dm_read_mode(raw)
+        await self.write(can_command(identifier, data, channel=channel, token=0))
+
     async def control_release(self, message):
         """Stop the controlled motor: device guard stop first, then a direct stop frame."""
         control, self.control = self.control, None
@@ -1273,6 +1294,11 @@ class Channel:
                 async with self.control_lock:
                     if self.control is control:
                         await self.control_release('界面超过 3 秒无响应')
+                continue
+            if control.get('expires') and now > control['expires']:
+                async with self.control_lock:
+                    if self.control is control:
+                        await self.control_release(f'上位机控制循环超过 {control["ttl"]} ms 未更新给定')
                 continue
             try:
                 if now >= control['renew_at']:
