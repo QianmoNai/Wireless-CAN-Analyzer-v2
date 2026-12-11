@@ -388,6 +388,18 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
    assert(after.length>0&&after.every(c=>c.values.raw===0),'zero output after the refused switch at '+angle+'°');
    await page.evaluate(()=>{window.djiAngle=100});await page.waitForTimeout(200);
   }
+  // Position, then back to current before the next control step: the last
+  // choice wins, nothing switches and the output stays 0 as the motor moves.
+  await page.evaluate(()=>{calls.length=0;const k=document.querySelectorAll('#mvcKinds button');k[2].click();k[0].click()});
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('#mvcKinds button[aria-pressed="true"]').textContent(),'电流控制','reselecting the running kind cancels the pending switch');
+  await page.evaluate(()=>{window.djiAngle=102});await page.waitForTimeout(200);
+  assert((await motorCalls()).filter(c=>c.op==='setpoint').every(c=>c.values.raw===0),'still zero current after the motor moves');
+  // Position, then speed before the next step: the later choice replaces the earlier one.
+  await page.evaluate(()=>{const k=document.querySelectorAll('#mvcKinds button');k[2].click();k[1].click()});
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('#mvcKinds button[aria-pressed="true"]').textContent(),'转速控制','later choice replaces the pending one');
+  await page.click('#mvcKinds button:nth-child(1)');await page.waitForTimeout(100);await setInput('mvcTargetNumber',0);
   await page.evaluate(()=>{window.djiAngle=110});await page.waitForTimeout(300);
   await page.click('#mvcKinds button:nth-child(3)');await page.waitForTimeout(100);await page.waitForTimeout(200);
   assert.equal(await page.locator('#mvcKinds button[aria-pressed="true"]').textContent(),'位置控制');

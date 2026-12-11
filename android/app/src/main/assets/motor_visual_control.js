@@ -367,8 +367,11 @@ function setTarget(value){
 // output all use the same sample (a sample landing between two steps cannot
 // slip past the check).
 function selectKind(kind){
- if(!sp||!sp.kinds.includes(kind)||settings.kind===kind)return;
- if(st){pendingKind=kind;return}
+ if(!sp||!sp.kinds.includes(kind))return;
+ // The latest choice wins: picking the running kind again cancels a pending
+ // switch, another kind replaces it.
+ if(st){pendingKind=settings.kind===kind?null:kind;return}
+ if(settings.kind===kind)return;
  applyKind(kind);
 }
 function applyKind(kind){
