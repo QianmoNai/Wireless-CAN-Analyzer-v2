@@ -1,0 +1,432 @@
+// Developer mode: visual control of the motor shown on the detail page (opened
+// from its home card). Shared by the desktop app and Android: the platform
+// developer-mode scripts own the native session (arm / stop / keepalive) and
+// expose window.motorControlSend plus "motorcontrol" / "developermode" events.
+//
+// Which controls appear depends on the model and, for Damiao, on the drive's
+// current control mode read from CTRL_MODE (RID 0x0A): MIT gets torque, speed
+// and position (speed and position through the host PID, output as MIT torque),
+// velocity mode only speed, position-speed mode only position. DJI C620 / C610
+// (current) and GM6020 (voltage) get open-loop output, speed and position
+// through the host PID.
+//
+// Safety: output, speed and travel limits; a large stop button fixed on screen
+// (and Esc); every setpoint carries a TTL so the native session stops the motor
+// when this loop stops updating; stale feedback, overspeed, travel overrun,
+// disconnect, leaving the page or hiding the app all stop the motor. The
+// device guard (0x24) still stops it when the host goes silent.
+(function(root){
+'use strict';
+const KIND_NAMES={torque:'力矩',speed:'转速',position:'位置'};
+const DM_MODES={1:'mit',2:'posvel',3:'velocity',4:'forcepos'};
+const DM_MODE_NAMES={mit:'MIT',posvel:'位置速度',velocity:'速度',forcepos:'力位混合'};
+const DJI_MAX={c620:16384,c610:10000,gm6020:25000};
+const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
+
+// What can be controlled, units, hard maxima and conservative defaults.
+// driveMode: Damiao control mode name, or null when not known yet.
+function spec(config,driveMode){
+ const p=root.Motors&&Motors.profiles[config.profile];
+ if(!p)return{error:'未知型号'};
+ if(p.family==='dji'){
+  const max=DJI_MAX[config.profile];
+  if(!max)return{error:p.rawAngle?'GM3510 不支持开发者控制':'该型号不支持开发者控制'};
+  const gm=config.profile==='gm6020';
+  return{family:'dji',kinds:['torque','speed','position'],host:true,outMax:max,outUnit:'raw',
+   outLabel:gm?'电压给定':'电流给定',torqueLabel:gm?'电压控制':'电流控制',posUnit:'°',speedUnit:'rpm',period:360,
+   speedMax:gm?400:10000,travelMax:gm?3600:360000,degPerUnit:6, // rpm → °/s
+   defaults:gm?{outLimit:6000,speedLimit:120,travel:180,speed:{kp:30,ki:300,kd:0},position:{kp:2,ki:0,kd:0}}
+    :{outLimit:config.profile==='c610'?2000:3000,speedLimit:1500,travel:3600,speed:{kp:4,ki:40,kd:0},position:{kp:3,ki:0,kd:0}},
+   note:(gm?'GM6020 仅电压模式（±25000）。':'')+'位置为转子多圈角度（相对接管时，减速箱输出轴需按减速比换算）；停止 = 整组发送 0，同组其他电机也会收到 0。'};
+ }
+ if(p.family!=='dm')return{error:'该设备不支持开发者控制'};
+ const l=config.limits;
+ if(!l||!(l.p>0&&l.v>0&&l.t>0))return{error:'请先在电机配置中填写 P/V/T 量程'};
+ if(!driveMode)return{family:'dm',needMode:true};
+ const base={family:'dm',driveMode,outMax:l.t,outUnit:'N·m',outLabel:'扭矩给定',torqueLabel:'力矩控制',posUnit:'rad',speedUnit:'rad/s',
+  period:2*l.p,speedMax:l.v,travelMax:2*l.p,degPerUnit:1,pMax:l.p};
+ const speedLimit=Math.min(l.v*.2,5),pid={speed:{kp:+(l.t*.02).toFixed(3),ki:+(l.t*.1).toFixed(3),kd:0},position:{kp:4,ki:0,kd:0}};
+ if(driveMode==='mit')return{...base,kinds:['torque','speed','position'],host:true,
+  defaults:{outLimit:+(l.t*.2).toFixed(3),speedLimit,travel:3.14,...pid},
+  note:'MIT 模式：转速、位置由上位机 PID 计算，以纯扭矩（Kp = Kd = 0）发送。'};
+ if(driveMode==='velocity')return{...base,kinds:['speed'],host:false,
+  defaults:{outLimit:l.t,speedLimit,travel:3.14,...pid},note:'速度模式：转速由驱动器闭环，上位机只发送限幅、斜坡后的目标转速。'};
+ if(driveMode==='posvel')return{...base,kinds:['position'],host:false,
+  defaults:{outLimit:l.t,speedLimit:Math.min(l.v*.2,3),travel:3.14,...pid},note:'位置速度模式：位置由驱动器闭环，速度限幅作为帧内速度上限发送。'};
+ return{error:'驱动器处于'+(DM_MODE_NAMES[driveMode]||'未知')+'模式，暂不支持可视化控制'};
+}
+
+// PID with derivative on measurement and conditional integration (anti-windup).
+function pidStep(state,gains,error,measurement,dt,limit){
+ const p=gains.kp*error;
+ let d=0;
+ if(gains.kd&&dt>0&&Number.isFinite(state.meas))d=-gains.kd*(measurement-state.meas)/dt;
+ state.meas=measurement;
+ let i=clamp((state.i||0)+gains.ki*error*(dt>0?dt:0),-limit,limit);
+ const raw=p+i+d;
+ if((raw>limit&&error>0)||(raw<-limit&&error<0))i=state.i||0;
+ state.i=i;
+ return clamp(p+i+d,-limit,limit);
+}
+// Moves value toward target by at most rate*dt.
+function ramp(value,target,rate,dt){const step=rate*Math.max(0,dt);return value+clamp(target-value,-step,step)}
+// Continuous position from a wrapping reading: pick the wrap that best matches
+// the displacement predicted from the measured speed (speed in units/s).
+function unwrap(state,reading,speed,dt,period){
+ if(!Number.isFinite(state.last)){state.last=reading;state.turns=0;return reading}
+ const predicted=Number.isFinite(speed)?speed*Math.max(0,dt):0;
+ const k=Math.round((predicted-(reading-state.last))/period);
+ state.turns+=k*period;state.last=reading;
+ return reading+state.turns;
+}
+
+// One control step. s: spec, c: user settings {kind,target,outLimit,speedLimit,
+// travel,speed:{kp,ki,kd},position:{kp,ki,kd}}, st: loop state, m: measurement
+// {pos (relative to the start), speed}. Returns the native setpoint values.
+function step(s,c,st,m,dt){
+ const outLimit=clamp(c.outLimit,0,s.outMax),speedLimit=clamp(c.speedLimit,0,s.speedMax);
+ st.trip='';
+ if(Math.abs(m.speed)>speedLimit*1.5+(s.family==='dji'?50:.5))st.trip='超速保护：实际转速 '+m.speed.toFixed(1)+' '+s.speedUnit+'，超过限幅 '+speedLimit+' 的 1.5 倍';
+ else if(Math.abs(m.pos)>c.travel*1.1+(s.family==='dji'?10:.05))st.trip='行程保护：偏离接管位置 '+m.pos.toFixed(2)+' '+s.posUnit+'，超过 ±'+c.travel;
+ let output=0;
+ if(c.kind==='torque'){
+  st.ref=ramp(st.ref||0,clamp(c.target,-outLimit,outLimit),outLimit*4,dt);output=st.ref;
+ }else if(c.kind==='speed'){
+  st.ref=ramp(Number.isFinite(st.ref)?st.ref:m.speed,clamp(c.target,-speedLimit,speedLimit),Math.max(speedLimit,1e-6)*2,dt);
+  if(s.host)output=pidStep(st.speedPid||(st.speedPid={}),c.speed,st.ref-m.speed,m.speed,dt,outLimit);
+ }else{
+  st.ref=ramp(Number.isFinite(st.ref)?st.ref:m.pos,clamp(c.target,-c.travel,c.travel),speedLimit*s.degPerUnit,dt);
+  if(s.host){
+   st.speedRef=pidStep(st.posPid||(st.posPid={}),c.position,st.ref-m.pos,m.pos,dt,speedLimit);
+   output=pidStep(st.speedPid||(st.speedPid={}),c.speed,st.speedRef-m.speed,m.speed,dt,outLimit);
+  }
+ }
+ st.output=output;
+ if(s.family==='dji')return{raw:Math.round(clamp(output,-outLimit,outLimit))};
+ if(s.driveMode==='velocity')return{v:clamp(st.ref,-s.speedMax,s.speedMax)};
+ if(s.driveMode==='posvel')return{p:clamp(st.start+st.ref,-s.pMax,s.pMax),v:clamp(speedLimit,0,s.speedMax)};
+ return{p:0,v:0,kp:0,kd:0,t:clamp(output,-outLimit,outLimit)};
+}
+const api={spec,pidStep,ramp,unwrap,step,DM_MODES,KIND_NAMES};
+root.MotorVisual=api;
+if(typeof module!=='undefined')module.exports=api;
+if(typeof document==='undefined'||!document.getElementById('view-detail'))return;
+
+// ---------------------------------------------------------------- page part
+const STALE_MS=300,FIRST_FEEDBACK_MS=800,KEEPALIVE_MS=250,TTL_MS=300,MODE_READ_MS=1200,HISTORY_MS=10000;
+let developer=false,motor=null,key='',driveMode=null,modeSource='',modeTimer=0,modeTries=0,modeWaitSince=0;
+let phase='idle',settings=null,sp=null,loop=0,keepalive=0,housekeeping=0,st=null,armedAt=0,lastTick=0,lastSample=0,history=[];
+const send=request=>{if(typeof root.motorControlSend==='function')root.motorControlSend(request)};
+const el=id=>document.getElementById(id);
+
+const panel=document.createElement('section');panel.className='panel mvc-panel';panel.id='mvcPanel';panel.hidden=true;
+panel.innerHTML='<div class="section-row"><h3>可视化控制 · 开发者模式</h3><span class="chip" id="mvcPhase">未接管</span></div>'+
+ '<p class="hint mvc-warning">电机可能突然转动：请固定电机与负载、远离人员，并确保可随时断电。真实电机上的停转尚未验证，请先用小限幅试运行。</p>'+
+ '<div class="mvc-mode"><span>驱动器模式</span><b id="mvcDriveMode">—</b><button type="button" class="secondary" id="mvcReadMode">重新读取</button></div>'+
+ '<div class="field" id="mvcManualMode" hidden><label for="mvcManualSelect">未读到模式，手动指定驱动器当前模式</label><select id="mvcManualSelect"><option value="">请选择</option><option value="mit">MIT</option><option value="posvel">位置速度</option><option value="velocity">速度</option></select><p class="hint">指定的模式必须与驱动器内一致；不一致时驱动器会忽略给定帧。</p></div>'+
+ '<p class="hint" id="mvcNote"></p>'+
+ '<div class="ios-segmented mvc-kinds" id="mvcKinds" role="group" aria-label="控制方式"></div>'+
+ '<div class="mvc-readouts"><div><span>目标</span><b id="mvcTargetValue">—</b></div><div><span>实际</span><b id="mvcActualValue">—</b></div><div><span id="mvcOutputLabel">输出</span><b id="mvcOutputValue">—</b></div></div>'+
+ '<svg class="mvc-trend" id="mvcTrend" viewBox="0 0 400 90" preserveAspectRatio="none" aria-label="目标与实际曲线（10 秒）"><path class="mvc-zero" id="mvcTrendZero"/><path class="mvc-target" id="mvcTrendTarget"/><path class="mvc-actual" id="mvcTrendActual"/></svg>'+
+ '<div class="mvc-legend"><span class="mvc-target-key">目标</span><span class="mvc-actual-key">实际</span><span id="mvcTrendScale"></span></div>'+
+ '<label class="mvc-target-row" for="mvcTarget"><span id="mvcTargetLabel">目标</span><input id="mvcTarget" type="range" step="any"><input id="mvcTargetNumber" class="query-hz" type="number" step="any" inputmode="decimal" aria-label="目标数值"></label>'+
+ '<div class="quick-grid mvc-nudges"><button type="button" class="secondary" data-nudge="-1">−</button><button type="button" class="secondary" id="mvcZero">归零</button><button type="button" class="secondary" data-nudge="1">＋</button></div>'+
+ '<details class="motor-limits mvc-settings"><summary>限幅与安全</summary><div class="form-grid" id="mvcLimits"></div><div class="field"><label for="mvcRate">控制频率</label><select id="mvcRate"><option value="20">20 Hz</option><option value="50" selected>50 Hz</option><option value="100">100 Hz</option></select></div><p class="hint">超出转速限幅 1.5 倍、偏离接管位置超过行程 1.1 倍、反馈超过 '+STALE_MS+' ms 未更新、控制循环停止 '+TTL_MS+' ms，都会立即停机。</p></details>'+
+ '<details class="motor-limits mvc-settings" id="mvcPidBox"><summary>PID 参数（上位机）</summary><div class="form-grid" id="mvcPid"></div><p class="hint">位置环输出目标转速，转速环输出电流 / 电压 / 扭矩；积分带抗饱和，微分作用于测量值。修改即时生效。</p></details>'+
+ '<div class="quick-grid mvc-actions"><button type="button" class="primary" id="mvcArm">接管并开始控制</button><button type="button" class="secondary" id="mvcClear" hidden>清除错误</button></div>'+
+ '<div class="desktop-result mvc-status" id="mvcStatus" role="status"></div>';
+const estop=document.createElement('button');estop.type='button';estop.className='mvc-estop';estop.id='mvcEstop';estop.hidden=true;
+estop.innerHTML='<b>急停</b><span>停止 / 失能（Esc）</span>';
+const anchor=el('detailNotice');anchor.after(panel);document.body.appendChild(estop);
+
+function status(text,state){
+ const line=document.createElement('div');line.className='manual-result';line.dataset.state=state||'pending';
+ line.textContent=new Date().toLocaleTimeString()+' '+text;el('mvcStatus').prepend(line);
+ while(el('mvcStatus').children.length>12)el('mvcStatus').lastChild.remove();
+}
+function number(v,d=3){return Number.isFinite(v)?Number(v.toFixed(d)).toString():'—'}
+function controllableProfile(c){const p=Motors.profiles[c.profile];return !!p&&((p.family==='dm'&&c.profile!=='dm_imu_l1')||!!DJI_MAX[c.profile])}
+function isDm(){return !!motor&&isDmConfig(motor.config)}
+function active(){return phase==='arming'||phase==='waiting'||phase==='running'}
+
+// The DM mode read needs the raw feed (the detail subscription drops parameter
+// replies), so the page switches this motor's detail to local raw sampling.
+function setRawFeed(on){
+ on=!!on;if(!!root.motorControlRawFeed===on)return;
+ root.motorControlRawFeed=on;
+ if(typeof publishDashboard==='function')publishDashboard();
+}
+function isDmConfig(c){const p=Motors.profiles[c.profile];return !!p&&p.family==='dm'}
+function attach(m){
+ detach(true);
+ motor=m;key=JSON.stringify(m.config);driveMode=null;modeSource='';modeTries=0;history=[];
+ settings=null;sp=null;phase='idle';
+ setRawFeed(isDm());
+ if(isDm()){m.mode=null;scheduleModeRead(250)}
+ rebuild();
+}
+// keepRaw: another motor is attached right after, which decides the feed.
+function detach(keepRaw){
+ if(active())stopMotor('已离开电机详情页');
+ clearTimeout(modeTimer);modeTimer=0;modeWaitSince=0;
+ motor=null;key='';if(!keepRaw)setRawFeed(false);sync();
+}
+function scheduleModeRead(delay){clearTimeout(modeTimer);modeTimer=setTimeout(readMode,delay)}
+function readMode(){
+ modeTimer=0;
+ if(!motor||!isDm()||!developer||active())return;
+ if(!connected){el('mvcDriveMode').textContent='等待连接';return}
+ // Wait for the raw feed (local detail sampling) before asking.
+ if(!(typeof portDetail==='function'&&portDetail())||!detailReady||(typeof monitorMode!=='undefined'&&monitorMode!==0)){scheduleModeRead(200);return}
+ modeTries++;motor.mode=null;modeWaitSince=Date.now();driveMode=null;modeSource='';
+ el('mvcDriveMode').textContent='读取中…';el('mvcManualMode').hidden=true;
+ send({op:'readMode',target:motor.config});
+ rebuild();
+}
+function pollMode(){
+ if(!modeWaitSince||!motor)return;
+ const raw=motor.mode;
+ if(raw!==null&&raw!==undefined){
+  modeWaitSince=0;driveMode=DM_MODES[raw]||null;modeSource='device';
+  status('已读取驱动器模式：'+(DM_MODE_NAMES[driveMode]||raw),'success');rebuild();return;
+ }
+ if(Date.now()-modeWaitSince<MODE_READ_MS)return;
+ modeWaitSince=0;
+ if(modeTries<2){scheduleModeRead(0);return}
+ el('mvcDriveMode').textContent='未读到';el('mvcManualMode').hidden=false;
+ status('未收到 CTRL_MODE 应答（驱动固件可能不支持读取，或电机未上电）；可重新读取或手动指定模式','failed');
+}
+
+function defaultsFor(s){return{kind:s.kinds[0],target:0,outLimit:s.defaults.outLimit,speedLimit:s.defaults.speedLimit,travel:s.defaults.travel,
+ speed:{...s.defaults.speed},position:{...s.defaults.position}}}
+function limitField(id,label,value,max){return '<div class="field"><label for="'+id+'">'+label+'（上限 '+number(max)+'）</label><input id="'+id+'" type="number" step="any" min="0" max="'+max+'" value="'+value+'" inputmode="decimal"></div>'}
+function pidField(id,label,value){return '<div class="field"><label for="'+id+'">'+label+'</label><input id="'+id+'" type="number" step="any" min="0" value="'+value+'" inputmode="decimal"></div>'}
+function rebuild(){
+ if(!motor){sync();return}
+ const c=motor.config;
+ sp=spec(c,driveMode);
+ const dm=isDm();
+ el('mvcReadMode').hidden=!dm;el('mvcClear').hidden=!dm;
+ if(dm&&!modeWaitSince&&modeSource)el('mvcDriveMode').textContent=(DM_MODE_NAMES[driveMode]||'未知')+(modeSource==='device'?'（已读取）':'（手动指定）');
+ if(!dm)el('mvcDriveMode').textContent=c.profile==='gm6020'?'电压模式':'电流模式';
+ if(sp.error||sp.needMode){
+  el('mvcNote').textContent=sp.error||'读取驱动器模式后显示对应的控制方式。';
+  el('mvcKinds').replaceChildren();el('mvcLimits').replaceChildren();el('mvcPid').replaceChildren();
+  sync();return;
+ }
+ if(!settings||settings.signature!==key+'|'+(driveMode||''))settings={...defaultsFor(sp),signature:key+'|'+(driveMode||'')};
+ if(!sp.kinds.includes(settings.kind))settings.kind=sp.kinds[0];
+ el('mvcNote').textContent=sp.note;
+ el('mvcKinds').replaceChildren(...sp.kinds.map(kind=>{const b=document.createElement('button');b.type='button';b.dataset.kind=kind;b.textContent=kind==='torque'?sp.torqueLabel:KIND_NAMES[kind]+'控制';b.onclick=()=>selectKind(kind);return b}));
+ el('mvcLimits').innerHTML=
+  (sp.host||settings.kind==='torque'?limitField('mvcOutLimit',sp.outLabel+'限幅 · '+sp.outUnit,settings.outLimit,sp.outMax):'')+
+  limitField('mvcSpeedLimit','转速限幅 · '+sp.speedUnit,settings.speedLimit,sp.speedMax)+
+  limitField('mvcTravel','行程 ± · '+sp.posUnit+'（相对接管位置）',settings.travel,sp.travelMax);
+ el('mvcPidBox').hidden=!sp.host;
+ el('mvcPid').innerHTML=sp.host?pidField('mvcSpKp','转速环 Kp',settings.speed.kp)+pidField('mvcSpKi','转速环 Ki',settings.speed.ki)+pidField('mvcSpKd','转速环 Kd',settings.speed.kd)+
+  pidField('mvcPosKp','位置环 Kp',settings.position.kp)+pidField('mvcPosKi','位置环 Ki',settings.position.ki)+pidField('mvcPosKd','位置环 Kd',settings.position.kd):'';
+ for(const input of panel.querySelectorAll('#mvcLimits input,#mvcPid input'))input.onchange=readSettings;
+ configureTarget();sync();
+}
+function readSettings(){
+ const read=(id,max)=>{const e=el(id);if(!e)return undefined;const v=Number(e.value);if(String(e.value).trim()===''||!Number.isFinite(v)||v<0||(max!==undefined&&v>max))throw Error(e.previousElementSibling.textContent.replace(/（.*$/,'')+' 无效或超出上限');return v};
+ try{
+  const next={outLimit:read('mvcOutLimit',sp.outMax),speedLimit:read('mvcSpeedLimit',sp.speedMax),travel:read('mvcTravel',sp.travelMax)};
+  const pid=sp.host?{speed:{kp:read('mvcSpKp'),ki:read('mvcSpKi'),kd:read('mvcSpKd')},position:{kp:read('mvcPosKp'),ki:read('mvcPosKi'),kd:read('mvcPosKd')}}:{};
+  for(const k in next)if(next[k]!==undefined)settings[k]=next[k];
+  if(sp.host){settings.speed=pid.speed;settings.position=pid.position}
+  configureTarget();
+ }catch(e){toast(e.message);rebuild()}
+}
+function targetRange(){
+ if(!sp||sp.error||sp.needMode)return[0,1,'',''];
+ const k=settings.kind;
+ if(k==='torque')return[-settings.outLimit,settings.outLimit,sp.outUnit,sp.torqueLabel];
+ if(k==='speed')return[-settings.speedLimit,settings.speedLimit,sp.speedUnit,'目标转速'];
+ return[-settings.travel,settings.travel,sp.posUnit,'目标位置（相对接管位置）'];
+}
+function configureTarget(){
+ const [lo,hi,unit,label]=targetRange(),t=el('mvcTarget'),n=el('mvcTargetNumber');
+ settings.target=clamp(settings.target,lo,hi);
+ t.min=n.min=lo;t.max=n.max=hi;t.step=n.step=(hi-lo)/400||'any';t.value=n.value=Number(settings.target.toFixed(4));
+ el('mvcTargetLabel').textContent=label+' · '+unit;
+ for(const b of el('mvcKinds').children)b.setAttribute('aria-pressed',String(b.dataset.kind===settings.kind));
+ el('mvcOutputLabel').textContent=sp&&sp.host?'输出 · '+sp.outUnit:'发送';
+}
+function setTarget(value){
+ const [lo,hi]=targetRange();if(!Number.isFinite(value))return;
+ settings.target=clamp(value,lo,hi);el('mvcTarget').value=el('mvcTargetNumber').value=Number(settings.target.toFixed(4));
+}
+function selectKind(kind){
+ if(!sp||!sp.kinds.includes(kind)||settings.kind===kind)return;
+ settings.kind=kind;
+ // Bumpless switch: hold the present state instead of jumping to an old target.
+ if(st){const pos=st.pos-st.start;settings.target=kind==='position'?pos:0;st.ref=kind==='torque'?0:kind==='speed'?st.speed:pos;st.speedPid={};st.posPid={}}
+ else settings.target=0;
+ history=[];configureTarget();sync();
+}
+
+function sync(){
+ const visible=developer&&!!motor;
+ panel.hidden=!visible;
+ const ready=visible&&!!sp&&!sp.error&&!sp.needMode;
+ el('mvcArm').disabled=!ready||!connected||active()||!!modeWaitSince;
+ el('mvcArm').textContent=active()?'控制中…':isDm()?'接管、使能并开始控制':'接管并开始控制';
+ el('mvcClear').disabled=phase!=='running';
+ el('mvcReadMode').disabled=!connected||active()||!!modeWaitSince;
+ for(const b of el('mvcKinds').children)b.disabled=!ready;
+ el('mvcTarget').disabled=el('mvcTargetNumber').disabled=!ready;
+ for(const b of panel.querySelectorAll('.mvc-nudges button'))b.disabled=!ready;
+ el('mvcRate').disabled=active();
+ // The stop button stays on screen while anything could move.
+ estop.hidden=!(visible&&active());
+ document.body.classList.toggle('mvc-armed',!estop.hidden);
+ el('mvcPhase').textContent=phase==='arming'?'接管中':phase==='waiting'?'等待反馈':phase==='running'?'控制中':'未接管';
+ el('mvcPhase').dataset.state=phase;
+}
+
+function arm(){
+ if(!motor||!sp||sp.error||sp.needMode||active())return;
+ if(!connected)return toast('请先连接设备');
+ readSettings();
+ phase='arming';sync();status('正在接管：启用设备端看门狗…');
+ // Damiao: the mode actually running on the drive selects the frame type.
+ const target=isDm()?{...motor.config,mode:driveMode}:motor.config;
+ send({op:'arm',key,target});
+}
+function begin(){
+ phase='waiting';armedAt=Date.now();st=null;lastTick=0;lastSample=0;history=[];
+ clearInterval(keepalive);keepalive=setInterval(()=>send({op:'keepalive'}),KEEPALIVE_MS);
+ clearInterval(loop);loop=setInterval(tick,1000/Number(el('mvcRate').value));
+ sync();
+}
+function halt(){
+ clearInterval(loop);clearInterval(keepalive);loop=keepalive=0;
+ if(active()){phase='idle';st=null;sync()}
+}
+function stopMotor(reason,state){
+ const was=active();
+ send({op:'stop'});
+ halt();
+ if(was||reason)status(reason||'已停止',state||'unknown');
+}
+root.motorVisualStop=stopMotor;
+
+function measure(now){
+ const f=motor.feedback,v=f&&f.values;
+ if(!v||!motor.time)return null;
+ if(!Number.isFinite(v.position)||!Number.isFinite(v.speed))return{bad:true};
+ if(motor.time===lastSample&&st)return{pos:st.pos,speed:st.speed,fresh:now-motor.time};
+ const dt=st&&lastSample?(motor.time-lastSample)/1000:0;
+ lastSample=motor.time;
+ const unwrapState=st?st.unwrap:{};
+ const pos=unwrap(unwrapState,v.position,v.speed*sp.degPerUnit,dt,sp.period);
+ return{pos,speed:v.speed,fresh:now-motor.time,unwrap:unwrapState};
+}
+function tick(){
+ if(!motor||!active())return halt();
+ const now=Date.now();
+ if(!connected)return stopMotor('设备已断开','failed');
+ if(document.hidden)return stopMotor('页面已隐藏，已停机','failed');
+ const m=measure(now);
+ if(phase==='waiting'){
+  // Damiao drives answer the enable frame; DJI controllers report continuously.
+  if(m&&!m.bad&&motor.time>=armedAt-50&&m.fresh<STALE_MS){
+   st={unwrap:m.unwrap,pos:m.pos,speed:m.speed,start:m.pos,ref:NaN,output:0};
+   setTarget(0); // torque / speed start at zero, position holds where it is
+   phase='running';lastTick=now;sync();status('已收到反馈，开始控制','success');
+  }else if(now-armedAt>FIRST_FEEDBACK_MS)return stopMotor('接管后 '+FIRST_FEEDBACK_MS+' ms 内未收到电机反馈，已停机','failed');
+  return;
+ }
+ if(!m||m.bad)return stopMotor(m&&m.bad?'电机反馈异常（角度或速度无效），已停机':'没有电机反馈，已停机','failed');
+ if(m.fresh>STALE_MS)return stopMotor('电机反馈超过 '+STALE_MS+' ms 未更新，已停机','failed');
+ if(m.unwrap)st.unwrap=m.unwrap;
+ st.pos=m.pos;st.speed=m.speed;
+ const dt=lastTick?Math.min(.2,(now-lastTick)/1000):0;lastTick=now;
+ const values=step(sp,settings,st,{pos:st.pos-st.start,speed:st.speed},dt);
+ if(st.trip)return stopMotor(st.trip+'，已停机','failed');
+ send({op:'setpoint',values,hz:Number(el('mvcRate').value),quiet:true,ttl:TTL_MS});
+ record(now);
+}
+function record(now){
+ const k=settings.kind,actual=k==='torque'?(motor.feedback.values.effort):k==='speed'?st.speed:st.pos-st.start;
+ const target=k==='torque'&&sp.family==='dji'?st.output:st.ref;
+ history.push({t:now,target,actual});
+ while(history.length&&now-history[0].t>HISTORY_MS)history.shift();
+}
+function paint(){
+ if(panel.hidden||!motor)return;
+ const k=settings&&settings.kind,unit=!sp||sp.error||sp.needMode?'':k==='torque'?(sp.family==='dji'?'raw':sp.outUnit):k==='speed'?sp.speedUnit:sp.posUnit;
+ const running=phase==='running'&&st;
+ el('mvcTargetValue').textContent=running?number(k==='torque'&&sp.family==='dji'?st.output:st.ref)+' '+unit:settings?number(settings.target)+' '+unit:'—';
+ const v=motor.feedback&&motor.feedback.values;
+ const actual=k==='torque'?v&&v.effort:k==='speed'?v&&v.speed:running?st.pos-st.start:null;
+ el('mvcActualValue').textContent=(Number.isFinite(actual)?number(actual)+' '+(k==='torque'&&sp.family==='dji'?'raw':unit):'—')+(k==='torque'&&sp&&sp.family==='dji'?' · 反馈电流':'');
+ el('mvcOutputValue').textContent=running&&sp.host?number(st.output,sp.family==='dji'?0:3):running?(sp.driveMode==='posvel'?'位置 + 速度上限':'目标转速'):'—';
+ // Trend: target and actual over the last 10 s, one shared scale.
+ const now=Date.now(),W=400,H=90;let lo=Infinity,hi=-Infinity;
+ for(const p of history){for(const x of [p.target,p.actual])if(Number.isFinite(x)){lo=Math.min(lo,x);hi=Math.max(hi,x)}}
+ if(!(hi>lo)){lo=(Number.isFinite(lo)?lo:0)-1;hi=lo+2}
+ const pad=(hi-lo)*.1;lo-=pad;hi+=pad;
+ const y=x=>(H-(x-lo)/(hi-lo)*H).toFixed(1),path=key=>{let d='';for(const p of history){const x=p[key];if(!Number.isFinite(x))continue;d+=(d?'L':'M')+((p.t-now+HISTORY_MS)/HISTORY_MS*W).toFixed(1)+','+y(x)}return d};
+ el('mvcTrendTarget').setAttribute('d',path('target'));el('mvcTrendActual').setAttribute('d',path('actual'));
+ el('mvcTrendZero').setAttribute('d',lo<0&&hi>0?'M0,'+y(0)+'H'+W:'');
+ el('mvcTrendScale').textContent=history.length?number(lo,2)+' ～ '+number(hi,2)+' '+unit+' · 10 秒':'接管后显示 10 秒曲线';
+}
+
+el('mvcTarget').oninput=e=>setTarget(Number(e.target.value));
+el('mvcTargetNumber').onchange=e=>setTarget(Number(e.target.value));
+for(const b of panel.querySelectorAll('[data-nudge]'))b.onclick=()=>{const [lo,hi]=targetRange();setTarget(settings.target+Number(b.dataset.nudge)*(hi-lo)/20)};
+el('mvcZero').onclick=()=>setTarget(0);
+el('mvcArm').onclick=arm;
+el('mvcClear').onclick=()=>send({op:'action',action:'clearError'});
+el('mvcReadMode').onclick=()=>{modeTries=0;readMode()};
+el('mvcManualSelect').onchange=e=>{if(!e.target.value)return;driveMode=e.target.value;modeSource='manual';status('已手动指定驱动器模式：'+DM_MODE_NAMES[driveMode],'unknown');rebuild()};
+estop.onclick=()=>stopMotor('已按急停','unknown');
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&active()){e.preventDefault();stopMotor('已按 Esc 急停','unknown')}},true);
+window.addEventListener('pagehide',()=>{if(active())stopMotor('页面关闭')});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&active())stopMotor('页面已隐藏，已停机','failed')});
+
+window.addEventListener('developermode',e=>{
+ developer=!!(e.detail&&e.detail.enabled);
+ if(!developer){if(active())stopMotor('开发者模式已关闭');detach()}
+ else if(typeof detailMotor!=='undefined'&&detailMotor&&controllableProfile(detailMotor.config))attach(detailMotor);
+ sync();
+});
+window.addEventListener('motorcontrol',e=>{
+ const d=e.detail||{};
+ if(d.pending||d.info){if(d.info&&motor)status(d.message||'',d.stopFailed?'failed':'unknown');return}
+ if(d.armed){
+  if(phase==='arming'&&d.key===key){status(d.message||'已接管','success');begin();return}
+  // Another panel armed a different motor: this page is not in control.
+  if(active()&&d.key!==key){halt();status('电机控制已转到其他电机','unknown')}
+  return;
+ }
+ if(active()||phase==='arming'){halt();status(d.message||'控制已结束',d.tripped||d.stopSent===false?'failed':'unknown')}
+});
+
+// Follow the detail page: open → attach, close or switch → stop and detach.
+const originalOpen=root.openMotorDetail,originalClose=root.closeMotorDetail;
+if(typeof originalOpen==='function')root.openMotorDetail=function(m){
+ if(motor&&motor!==m)detach(true);
+ // Choose the feed before the page publishes its subscription, so it subscribes once.
+ root.motorControlRawFeed=!!(developer&&m&&controllableProfile(m.config)&&isDmConfig(m.config));
+ const r=originalOpen.apply(this,arguments);
+ if(developer&&m&&controllableProfile(m.config))attach(m);else detach();
+ return r;
+};
+if(typeof originalClose==='function')root.closeMotorDetail=function(){
+ if(motor)detach();
+ return originalClose.apply(this,arguments);
+};
+let wasConnected=false;
+housekeeping=setInterval(()=>{
+ if(motor&&(typeof detailMotor==='undefined'||detailMotor!==motor||!watchedMotors.includes(motor)||JSON.stringify(motor.config)!==key)){detach();return}
+ if(motor&&!connected&&active())stopMotor('设备已断开','failed');
+ // The drive may have been reconfigured while the link was down: read again.
+ if(motor&&connected&&!wasConnected&&isDm()&&developer&&!modeWaitSince){modeTries=0;scheduleModeRead(250)}
+ wasConnected=connected;
+ pollMode();sync();
+},100);
+(function frame(){paint();requestAnimationFrame(frame)})();
+})(typeof window==='undefined'?globalThis:window);

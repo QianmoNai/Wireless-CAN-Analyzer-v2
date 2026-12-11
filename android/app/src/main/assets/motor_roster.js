@@ -138,7 +138,8 @@ const viewMotorEl=$('view-motor');
 setInterval(()=>{if(watchedDirty||(viewMotorEl&&!viewMotorEl.hidden))refreshWatchedMotors()},250);
 
 // Native Activity combines these independent channel snapshots into the home page.
-function usesPortFeedback(){return !!window.dualMotorBus||watchedMotors.some(m=>m.config.canPort===2)}
+// Developer-mode visual control of a Damiao motor also needs the raw feed (CTRL_MODE replies).
+function usesPortFeedback(){return !!window.motorControlRawFeed||!!window.dualMotorBus||watchedMotors.some(m=>m.config.canPort===2)}
 function dashboardSnapshot(){const now=Date.now(),portFeedback=usesPortFeedback();return watchedMotors.map(m=>{
  const p=Motors.profiles[m.config.profile],temperatureSupported=p.family!=='imu'&&m.config.profile!=='c610'&&!p.rawAngle;
  const temperature=homeQuiet?m.homeTemperature:m.feedback&&m.feedback.values&&m.feedback.values.temperature;

@@ -189,6 +189,42 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.transport.writes), count)  # streaming and renewals end
         self.assertFalse(self.control_events()[-1]['armed'])
 
+    async def test_read_mode_sends_ctrl_mode_read(self):
+        await self.command('motorControl', dict(op='readMode', target=DM))
+        self.assertIn('开发者模式', self.errors()[-1])
+        self.assertEqual(self.transport.frames(), [])
+        await self.command('developerMode', True)
+        await self.command('motorControl', dict(op='readMode', target=DM))
+        self.assertEqual(self.transport.frames(), [(0x7FF, bytes([1, 0, 0x33, 0x0A]), 2)])
+        self.assertEqual(u32(self.transport.writes[-1], 16), 0)
+        await self.command('motorControl', dict(op='readMode', target=dict(DM, id=0x123, canPort=1)))
+        self.assertEqual(self.transport.frames()[-1], (0x7FF, bytes([0x23, 0x01, 0x33, 0x0A]), 1))
+        for bad in (dict(profile='c620', id=1), dict(profile='dm_imu_l1', id=1), dict(DM, id=0x7FF), dict(DM, canPort=3)):
+            with self.subTest(bad=bad):
+                count = len(self.transport.frames())
+                await self.command('motorControl', dict(op='readMode', target=bad))
+                self.assertEqual(len(self.transport.frames()), count)
+
+    async def test_setpoint_ttl_releases_and_quiet_suppresses_reports(self):
+        await self.arm()
+        events = len(self.control_events())
+        await self.command('motorControl', dict(op='setpoint', values=dict(p=0, v=0, kp=0, kd=0, t=0.5), hz=50, quiet=True, ttl=150))
+        self.assertEqual(len(self.control_events()), events, 'quiet setpoints send no report')
+        for _ in range(3):
+            await asyncio.sleep(.08)
+            await self.command('motorControl', dict(op='setpoint', values=dict(p=0, v=0, kp=0, kd=0, t=0.5), hz=50, quiet=True, ttl=150))
+        self.assertIsNotNone(self.channel.control, 'renewed TTL keeps control')
+        await asyncio.sleep(.3)
+        self.assertIsNone(self.channel.control)
+        self.assertIn('150 ms 未更新给定', self.control_events()[-1]['message'])
+        self.assertEqual(self.transport.guards()[-1][2], mc.GUARD_STOP)
+        self.assertEqual(self.transport.frames()[-1], (1, b'\xff' * 7 + b'\xfd', 2))
+        await self.arm()
+        for ttl in (10, 5000, 1.5):
+            with self.subTest(ttl=ttl):
+                await self.command('motorControl', dict(op='setpoint', values=dict(p=0, v=0, kp=0, kd=0, t=0), hz=50, ttl=ttl))
+                self.assertIn('50–2000', self.errors()[-1])
+
     async def test_disconnect_sends_stop_before_closing(self):
         await self.arm(dict(profile='c620', id=2, canPort=1))
         await self.channel.disconnect()

@@ -1608,3 +1608,48 @@ select[aria-expanded="true"] { border-color: var(--ios-blue); box-shadow: 0 0 0 
 @media (prefers-reduced-motion: reduce) {
   .select-sheet-panel, .select-sheet-backdrop { transition: none; }
 }
+
+/* Developer-mode visual motor control (motor_visual_control.js). */
+.mvc-panel { margin: 12px 0 16px; border: 1px solid var(--ios-red-tint); }
+.mvc-panel .chip[data-state="running"] { color: #fff; background: var(--ios-red-fill); }
+.mvc-panel .chip[data-state="arming"], .mvc-panel .chip[data-state="waiting"] { color: var(--ios-red); background: var(--ios-red-tint); }
+.mvc-warning { color: var(--ios-red); }
+.mvc-mode { display: flex; align-items: center; gap: 10px; margin: 8px 0; flex-wrap: wrap; }
+.mvc-mode span { color: var(--muted, #8e8e93); font-size: 13px; }
+.mvc-mode b { flex: 1; min-width: 120px; }
+.mvc-mode button { min-height: 32px; padding: 4px 12px; }
+.mvc-kinds { margin: 10px 0; }
+.mvc-kinds button:disabled { opacity: .45; }
+.mvc-readouts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 6px; }
+.mvc-readouts div { padding: 8px 10px; border-radius: var(--ios-radius-sm, 10px); background: var(--ios-fill, rgba(120, 120, 128, .12)); min-width: 0; }
+.mvc-readouts span { display: block; font-size: 12px; color: var(--muted, #8e8e93); }
+.mvc-readouts b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mvc-trend { display: block; width: 100%; height: 90px; border-radius: var(--ios-radius-sm, 10px); background: var(--ios-fill, rgba(120, 120, 128, .08)); }
+.mvc-trend path { fill: none; vector-effect: non-scaling-stroke; stroke-width: 2; }
+.mvc-trend .mvc-zero { stroke: var(--muted, #8e8e93); stroke-width: 1; stroke-dasharray: 4 4; opacity: .5; }
+.mvc-trend .mvc-target { stroke: var(--ios-orange, #FF9500); stroke-dasharray: 6 3; }
+.mvc-trend .mvc-actual { stroke: var(--accent, var(--ios-blue, #007AFF)); }
+.mvc-legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted, #8e8e93); margin: 4px 0 10px; flex-wrap: wrap; }
+.mvc-legend span:last-child { margin-left: auto; }
+.mvc-target-key::before, .mvc-actual-key::before { content: ""; display: inline-block; width: 14px; height: 0; margin-right: 5px; vertical-align: middle; border-top: 2px dashed var(--ios-orange, #FF9500); }
+.mvc-actual-key::before { border-top: 2px solid var(--accent, var(--ios-blue, #007AFF)); }
+.mvc-target-row { display: grid; grid-template-columns: 1fr 96px; gap: 6px 10px; align-items: center; margin: 6px 0; }
+.mvc-target-row span { grid-column: 1 / -1; font-size: 13px; }
+.mvc-target-row input[type="range"] { width: 100%; accent-color: var(--accent, var(--ios-blue)); }
+.mvc-panel .mvc-nudges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 6px 0 10px; }
+.mvc-settings { margin-top: 8px; }
+.mvc-actions { margin-top: 12px; }
+.mvc-status { max-height: 140px; overflow: auto; font-size: 12px; margin-top: 8px; }
+/* The stop button stays fixed on screen while a motor is under control. */
+.mvc-estop {
+  position: fixed; z-index: 60; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-width: 132px; min-height: 76px; padding: 10px 18px; border: 3px solid #fff; border-radius: 22px;
+  color: #fff; background: var(--ios-red-fill, #FF3B30); box-shadow: 0 6px 24px rgba(215, 0, 21, .45);
+  font: inherit; cursor: pointer; touch-action: manipulation;
+}
+.mvc-estop b { font-size: 24px; letter-spacing: 4px; line-height: 1.1; }
+.mvc-estop span { font-size: 11px; opacity: .9; }
+.mvc-estop:active { transform: scale(.97); filter: brightness(.92); }
+body.mvc-armed:not(.desktop-app) .mvc-estop { left: 16px; right: 16px; min-height: 64px; flex-direction: row; gap: 10px; }
+body.mvc-armed #view-detail { padding-bottom: 96px; }

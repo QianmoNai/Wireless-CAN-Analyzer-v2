@@ -1231,9 +1231,25 @@ public class MainActivity extends Activity {
                     pumpMotor(now);
                     return;
                 }
+                case "readMode":{
+                    if(session!=generation)throw new IllegalStateException("连接已变化，请重试");
+                    if(!developerMode)throw new IllegalStateException("请先在应用设置中开启开发者模式");
+                    if(!ready||(lan==null&&(gatt==null||writer==null)))throw new IllegalStateException("请先连接设备");
+                    if(deviceUart)throw new IllegalStateException("当前为 UART 数据，请在设备设置切回 CAN");
+                    JSONObject raw=request.optJSONObject("target");
+                    if(raw==null)throw new IllegalArgumentException("控制对象无效");
+                    Object port=raw.has("canPort")?raw.opt("canPort"):Integer.valueOf(1),id=raw.opt("id");
+                    if(!(port instanceof Integer)||!(id instanceof Integer))throw new IllegalArgumentException("控制对象无效");
+                    String refused=motor.probe(MotorControl.dmReadMode(raw.optString("profile"),(Integer)port,(Integer)id));
+                    if(refused!=null)throw new IllegalArgumentException(refused);
+                    pumpMotor(now);
+                    return;
+                }
                 case "setpoint":{
                     Object hz=request.has("hz")?request.opt("hz"):Integer.valueOf(0);
                     if(!(hz instanceof Integer))throw new IllegalArgumentException("持续发送频率须为 1–100 Hz");
+                    Object ttl=request.has("ttl")?request.opt("ttl"):Integer.valueOf(0);
+                    if(!(ttl instanceof Integer))throw new IllegalArgumentException("给定有效期须为 50–2000 ms");
                     JSONObject values=request.optJSONObject("values");
                     Map<String,Double> numbers=new HashMap<>();
                     if(values!=null)for(String key:new String[]{"raw","p","v","kp","kd","t"})if(values.has(key)){
@@ -1241,7 +1257,7 @@ public class MainActivity extends Activity {
                         if(value==null)throw new IllegalArgumentException("请输入有效数字");
                         numbers.put(key,value);
                     }
-                    String refused=motor.setpoint(numbers,(Integer)hz,now);
+                    String refused=motor.setpoint(numbers,(Integer)hz,now,request.optBoolean("quiet"),(Integer)ttl);
                     if(refused!=null)throw new IllegalArgumentException(refused);
                     pumpMotor(now);
                     return;

@@ -19,6 +19,21 @@ final class MotorControl {
     static final int GUARD_REASON_BUSY = 5;
     static final int STREAM_MIN_HZ = 1, STREAM_MAX_HZ = 100;
     static final double DM_KP_MAX = 500, DM_KD_MAX = 5;
+    // Host control loops send setpoints with a TTL; see MotorSession.setpoint.
+    static final int SETPOINT_TTL_MIN_MS = 50, SETPOINT_TTL_MAX_MS = 2000;
+    static final int DM_CTRL_MODE_RID = 0x0A, DM_PARAMETER_ID = 0x7FF;
+
+    /**
+     * Read request for the Damiao CTRL_MODE register: STD 0x7FF, [ID_L, ID_H, 33, 0A].
+     * Read only; the reply comes back on the motor's Master ID and the page correlates it.
+     */
+    static byte[] dmReadMode(String profile, int channel, int id) {
+        if (profile == null || !profile.startsWith("dm") || profile.equals("dm_imu_l1"))
+            throw new IllegalArgumentException("只有达妙电机可以读取控制模式");
+        if (channel != 1 && channel != 2) throw new IllegalArgumentException("CAN 通道无效");
+        if (id < 1 || id > 0x7FE) throw new IllegalArgumentException("达妙电机 ID 超出范围");
+        return canCommand(DM_PARAMETER_ID, new byte[]{(byte) id, (byte) (id >> 8), 0x33, (byte) DM_CTRL_MODE_RID}, channel, 0);
+    }
 
     static String guardReason(int reason) {
         switch (reason) {

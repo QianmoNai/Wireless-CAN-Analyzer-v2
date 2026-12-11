@@ -31,7 +31,8 @@ public final class MotorControlTest {
         encodings();
         session();
         gate();
-        System.out.println("MotorControlTest: frame encodings, guard packets, arm/renew/stream order, trips and stop paths PASS");
+        visualControl();
+        System.out.println("MotorControlTest: frame encodings, guard packets, arm/renew/stream order, trips, stop paths, CTRL_MODE read and setpoint TTL PASS");
     }
 
     private static void encodings() {
@@ -332,5 +333,50 @@ public final class MotorControlTest {
         check(s.armed() && reports.get(reports.size() - 1).armed, "DJI armed without enable");
         byte[] r9 = s.nextPacket(9405, false);
         check(r9 == null, "DJI sends no enable");
+    }
+
+    /** Visual control: CTRL_MODE read probe and quiet setpoints with a TTL. */
+    private static void visualControl() {
+        check(hex(MotorControl.dmReadMode("dm4310", 2, 0x123)).equals("01102004ff0700002301330a0000000000000000"), "CTRL_MODE read: 0x7FF DLC4 [ID_L ID_H 33 0A] on CAN2, token 0");
+        refused(() -> MotorControl.dmReadMode("c620", 1, 1), "DJI has no CTRL_MODE");
+        refused(() -> MotorControl.dmReadMode("dm_imu_l1", 1, 1), "IMU has no CTRL_MODE");
+        refused(() -> MotorControl.dmReadMode("dm4310", 1, 0x7FF), "0x7FF is not a slave ID");
+        refused(() -> MotorControl.dmReadMode("dm4310", 3, 1), "channel");
+
+        ArrayList<MotorSession.Report> reports = new ArrayList<>();
+        MotorSession s = new MotorSession(reports::add, 0x80);
+        check(s.probe(MotorControl.dmReadMode("dm4310", 1, 1)) == null, "probe while idle");
+        byte[] probe = s.nextPacket(0, false);
+        check(probe != null && (probe[4] & 255) == 0xFF && (probe[5] & 255) == 0x07 && probe[3] == 4, "probe goes out without a session");
+        s.written(0, 1);
+        check(reports.isEmpty(), "probe sends no report");
+        check(s.probe(probe) == null && s.probe(probe) == null && s.probe(probe) != null, "at most two probes queued");
+        s.reset();
+        check(s.nextPacket(2, false) == null, "reset drops probes");
+
+        MotorControl.Target dm = new MotorControl.Target("dm4310", 1, 1, "mit", 12.5, 30, 10);
+        s.arm(dm, "k", 10);
+        byte[] arm = s.nextPacket(10, false); s.written(0, 11);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(arm)), 12);
+        s.nextPacket(13, false); s.written(0, 14); // enable
+        int count = reports.size();
+        Map<String, Double> torque = values("p", 0, "v", 0, "kp", 0, "kd", 0, "t", 0.5);
+        check(s.setpoint(torque, 50, 20, true, 300) == null && reports.size() == count, "quiet setpoint sends no report");
+        check(s.setpoint(torque, 50, 20, true, 10) != null && s.setpoint(torque, 50, 20, true, 5000) != null, "TTL range 50–2000 ms");
+        s.tick(200);
+        check(s.armed(), "within TTL");
+        check(s.setpoint(torque, 50, 250, true, 300) == null, "renewed");
+        s.tick(500);
+        check(s.armed(), "renewed TTL still running at 500 ms");
+        s.tick(551);
+        check(!s.armed() && s.stopping(), "TTL expiry releases the session");
+        byte[] stop = s.nextPacket(552, false);
+        check(stop[1] == 0x24 && stop[2] == 3, "guard stop first");
+        s.written(0, 553);
+        byte[] frame = s.nextPacket(554, false);
+        check(frame[1] == 0x10 && (frame[15] & 255) == 0xFD, "then the disable frame");
+        s.written(0, 555);
+        MotorSession.Report last = reports.get(reports.size() - 1);
+        check(!last.armed && last.message.contains("300 ms 未更新给定") && Boolean.TRUE.equals(last.stopSent), "TTL release report");
     }
 }
