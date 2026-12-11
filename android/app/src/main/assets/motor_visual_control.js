@@ -317,17 +317,19 @@ function blocker(){
  return '';
 }
 function configureTarget(){
- const [lo,hi,unit,label]=targetRange(),t=el('mvcTarget'),n=el('mvcTargetNumber');
+ // Before takeover a position target is the present position (NaN without one).
  if(settings.kind==='position'&&!active())settings.target=posOrigin();
- settings.target=Number.isFinite(settings.target)?clamp(settings.target,lo,hi):settings.kind==='position'?NaN:0;
  el('mvcZero').textContent=settings.kind==='position'?'回接管位置':'归零';
+ const [lo,hi,unit,label]=targetRange(),t=el('mvcTarget'),n=el('mvcTargetNumber');
+ settings.target=clamp(settings.target,lo,hi);
  t.min=n.min=lo;t.max=n.max=hi;t.step=n.step=(hi-lo)/400||'any';t.value=n.value=Number(settings.target.toFixed(4));
  el('mvcTargetLabel').textContent=label+' · '+unit;
  for(const b of el('mvcKinds').children)b.setAttribute('aria-pressed',String(b.dataset.kind===settings.kind));
  el('mvcOutputLabel').textContent=sp&&sp.host?'输出 · '+sp.outUnit:'发送';
 }
 function setTarget(value){
- const [lo,hi]=targetRange();if(!Number.isFinite(value)||positionWaiting())return;
+ if(positionWaiting())return;
+ const [lo,hi]=targetRange();if(!Number.isFinite(value))return;
  settings.target=clamp(value,lo,hi);el('mvcTarget').value=el('mvcTargetNumber').value=Number(settings.target.toFixed(4));
 }
 function selectKind(kind){
@@ -351,11 +353,11 @@ function sync(){
  el('mvcClear').disabled=phase!=='running';
  el('mvcReadMode').disabled=!connected||active()||!!modeWaitSince;
  for(const b of el('mvcKinds').children)b.disabled=!ready;
- // No valid position yet: no position target to show or adjust.
- const targetReady=ready&&!positionWaiting();
- el('mvcTarget').disabled=el('mvcTargetNumber').disabled=!targetReady;
- for(const b of panel.querySelectorAll('.mvc-nudges button'))b.disabled=!targetReady;
+ el('mvcTarget').disabled=el('mvcTargetNumber').disabled=!ready;
+ for(const b of panel.querySelectorAll('.mvc-nudges button'))b.disabled=!ready;
  el('mvcRate').disabled=active();
+ // No valid position yet: no position target to show or adjust.
+ if(ready&&positionWaiting())for(const e of [el('mvcTarget'),el('mvcTargetNumber'),...panel.querySelectorAll('.mvc-nudges button')])e.disabled=true;
  // The stop button stays on screen while anything could move.
  estop.hidden=!(visible&&active());
  document.body.classList.toggle('mvc-armed',!estop.hidden);
@@ -450,11 +452,13 @@ function paint(){
  if(panel.hidden||!motor)return;
  const k=settings&&settings.kind,unit=!sp||sp.error||sp.needMode?'':k==='torque'?(sp.family==='dji'?'raw':sp.outUnit):k==='speed'?sp.speedUnit:sp.posUnit;
  const running=phase==='running'&&st;
- el('mvcTargetValue').textContent=running?number(k==='torque'&&sp.family==='dji'?st.output:(k==='position'?st.start+st.ref:st.ref))+' '+unit:settings?number(settings.target)+' '+unit:'—';
+ el('mvcTargetValue').textContent=running?number(k==='torque'&&sp.family==='dji'?st.output:st.ref)+' '+unit:settings?number(settings.target)+' '+unit:'—';
  const v=motor.feedback&&motor.feedback.values;
  const actual=k==='torque'?v&&v.effort:k==='speed'?v&&v.speed:running?st.pos:k==='position'?posOrigin():null;
  el('mvcActualValue').textContent=(Number.isFinite(actual)?number(actual)+' '+(k==='torque'&&sp.family==='dji'?'raw':unit):'—')+(k==='torque'&&sp&&sp.family==='dji'?' · 反馈电流':'');
  el('mvcOutputValue').textContent=running&&sp.host?number(st.output,sp.family==='dji'?0:3):running?(sp.driveMode==='posvel'?'位置 + 速度上限':'目标转速'):'—';
+ // Position: st.ref is relative to the takeover position; show it in motor coordinates.
+ if(running&&k==='position')el('mvcTargetValue').textContent=number(st.start+st.ref)+' '+unit;
  // Trend: target and actual over the last 10 s, one shared scale.
  const now=Date.now(),W=400,H=90;let lo=Infinity,hi=-Infinity;
  for(const p of history){for(const x of [p.target,p.actual])if(Number.isFinite(x)){lo=Math.min(lo,x);hi=Math.max(hi,x)}}
@@ -469,9 +473,12 @@ function paint(){
 el('mvcTarget').oninput=e=>setTarget(Number(e.target.value));
 el('mvcTargetNumber').onchange=e=>setTarget(Number(e.target.value));
 for(const b of panel.querySelectorAll('[data-nudge]'))b.onclick=()=>{const [lo,hi]=targetRange();setTarget(settings.target+Number(b.dataset.nudge)*(hi-lo)/20)};
-el('mvcZero').onclick=()=>setTarget(settings&&settings.kind==='position'?posOrigin():0);
+el('mvcZero').onclick=()=>setTarget(0);
 el('mvcRate').onchange=saveTuning;
 el('mvcArm').onclick=arm;
+// Position targets are in motor coordinates: the middle button returns to the
+// takeover position (before takeover: the present one) instead of absolute 0.
+el('mvcZero').onclick=()=>setTarget(settings&&settings.kind==='position'?posOrigin():0);
 el('mvcClear').onclick=()=>send({op:'action',action:'clearError'});
 el('mvcReadMode').onclick=()=>{modeTries=0;readMode()};
 el('mvcManualSelect').onchange=e=>{if(!e.target.value)return;driveMode=e.target.value;modeSource='manual';status('已手动指定驱动器模式：'+DM_MODE_NAMES[driveMode],'unknown');rebuild()};
