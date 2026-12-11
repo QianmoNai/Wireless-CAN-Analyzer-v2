@@ -55,7 +55,7 @@ desktop/.venv/bin/python desktop/main.py --wifi-diag-log "$HOME/grokbot/wifi-uar
 看门狗在接受接管时开始 300 ms 倒计时，此后每条续期心跳重新计时。快照的 `guard_*` 字段可区分两类问题：
 
 - `guard_first_renew_ms` 为 0，且 `guard_trip_reason` 为 1：超时前一条心跳都没处理到，是首条心跳来得太晚。`guard_late_renew_ms - guard_arm_ms` 给出首条心跳实际晚了多久（0 表示超时后也没收到）。
-- 已处理多条心跳（`guard_renews` > 0），超时那一段 `guard_trip_ms - guard_last_renew_ms` ≥ 300：控制过程中出现排队。`tls_block_us_max`、`tls_call_us_max` 只能当线索：它们是开机以来的高水位，可能来自另一轮写入。先用这两个记录的 `at_ms`（极值最后更新的时刻）对照本次租约的 `guard_last_renew_ms`～`guard_trip_ms` 窗口，只有落在窗口内或紧贴窗口、且幅值接近 300 ms 时，才能推断是上传写阻塞让固件没读到已在 TCP 缓冲区的心跳；落在触发之后的极值（例如断线前的最后一次写）不能归因。最好在接管前后各读一份快照，比较极值是否在这段时间内变化。
+- 已处理多条心跳（`guard_renews` > 0），超时那一段 `guard_trip_ms - guard_last_renew_ms` ≥ 300：控制过程中出现排队。`tls_block_us_max`、`tls_call_us_max` 只能当线索，不能单独归因。两者是同一次启动以来的高水位，`at_ms` 是极值最后更新的时刻，也就是那次 TLS 写调用**结束**的时刻，耗时在调用结束时才记录。所以要用 `at_ms - tls_call_us_max/1000` 到 `at_ms` 还原那次调用的完整区间，再看它是否与 `guard_last_renew_ms`～`guard_trip_ms` 有重叠；不能只看 `at_ms` 是否落在窗口内，否则会漏掉跨过触发点的长写入。例如末次心跳 57587 ms、触发 57893 ms，一次 TLS 调用在 59164 ms 结束、耗时 1510190 µs，调用区间约 57654–59164 ms，覆盖了触发点。`tls_block_us_max` 是单次写调用内 WANT 等待的累计时长，不是一段连续阻塞的起止时间。即使调用区间覆盖了窗口，这些字段也只说明固件当时在写，无法说明下一条心跳何时进入 TCP 缓冲区；要确认还需上位机侧记录心跳的发送时刻。同时留意 `tls_send_timeouts` 在这段时间是否增加。
 - `guard_max_gap_ms` 接近 300 但没触发：余量很小，同样说明心跳存在排队。
 
 蓝牙模式读不到这个快照，但 0x25 触发事件（status 1）本身带摘要：u16@12 为接管到首条心跳的毫秒数（0xFFFF 表示没有），u16@14 为续期条数；桌面端和 Android 把它附在“保护已触发”提示里。

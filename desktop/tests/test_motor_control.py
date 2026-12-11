@@ -22,6 +22,7 @@ class GuardTransport:
         self.busy_arms = 0
         self.fail_renew = False   # the first renewal write fails
         self.trip_after_arm = False  # a timeout trip follows the arm reply in one batch
+        self.reject_renew = False  # the device refuses the first renewal
 
     async def write(self, p):
         if self.fail:
@@ -37,7 +38,16 @@ class GuardTransport:
                 reply[4] = mc.GUARD_REASON_BUSY
                 self.channel.receive(bytes(reply))
                 return
-            self.channel.receive(packet(mc.GUARD_EVENT, 0, 1 if p[2] == mc.GUARD_ARM else 0, token=u32(p, 16)))
+            if p[2] == mc.GUARD_RENEW and self.reject_renew:
+                # The lease already expired: the device answers TRIPPED, and
+                # its asynchronous trip event comes later.
+                self.reject_renew = False
+                reply = bytearray(packet(mc.GUARD_EVENT, mc.GUARD_TRIPPED, 0, token=u32(p, 16)))
+                reply[4] = 1
+                reply[12:16] = (310).to_bytes(2, 'little') + bytes(2)
+                self.channel.receive(bytes(reply))
+                return
+            self.channel.receive(packet(mc.GUARD_EVENT, 0, 1 if p[2] != mc.GUARD_STOP else 0, token=u32(p, 16)))
             if p[2] == mc.GUARD_ARM and self.trip_after_arm:
                 self.trip_after_arm = False
                 trip = bytearray(packet(mc.GUARD_EVENT, mc.GUARD_TRIPPED, 0, x=1))
@@ -200,10 +210,10 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.transport.fail_renew = True
         await self.arm()
         self.assertIsNone(self.channel.control)
-        self.assertIn('首条心跳发送失败', self.errors()[-1])
+        self.assertIn('首条心跳未得到设备确认', self.errors()[-1])
         self.assertFalse(self.control_events()[-1]['armed'])
-        # No enable (0xFC) and no setpoint: only the guard stop and the direct disable.
-        self.assertEqual([f[1][-1] for f in self.transport.frames()], [0xFD])
+        # No motor frame at all, the lease is withdrawn with a guard stop.
+        self.assertEqual(self.transport.frames(), [])
         self.assertEqual(self.transport.guards()[-1][2], mc.GUARD_STOP)
         await asyncio.sleep(.15)
         self.assertFalse(self.transport.guards(mc.GUARD_RENEW))
@@ -218,9 +228,29 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.transport.write = write
         await self.arm()
         self.assertIsNone(self.channel.control)
-        self.assertIn('首条心跳发送失败', self.errors()[-1])
+        self.assertIn('首条心跳未得到设备确认', self.errors()[-1])
         self.assertEqual(self.transport.frames(), [])  # nothing reached the motor
         self.assertFalse(self.control_events()[-1]['armed'])
+
+    async def test_first_renewal_refused_by_the_device_cancels_before_the_late_trip(self):
+        # The write succeeds, the device answers TRIPPED, and its async trip
+        # notice only arrives afterwards: no armed report, no enable.
+        self.transport.reject_renew = True
+        await self.arm()
+        self.assertIsNone(self.channel.control)
+        self.assertIn('设备拒绝首条心跳', self.errors()[-1])
+        self.assertIn('310 ms 处理首条心跳', self.errors()[-1])
+        self.assertEqual(self.transport.frames(), [])
+        self.assertFalse(any(e.get('armed') for e in self.control_events()))
+        self.channel.receive(packet(mc.GUARD_EVENT, mc.GUARD_TRIPPED, 0, x=1))  # the late notice
+        self.assertIsNone(self.channel.control)
+        self.assertEqual(self.transport.frames(), [])
+
+    async def test_first_renewal_is_confirmed_before_enable(self):
+        await self.arm()
+        renew = self.transport.guards(mc.GUARD_RENEW)[0]
+        self.assertNotEqual(u32(renew, 16), 0)  # answered by the device
+        self.assertTrue(self.control_events()[-1]['armed'])
 
     async def test_trip_in_the_same_batch_as_the_arm_reply_cancels(self):
         self.transport.trip_after_arm = True
@@ -247,7 +277,8 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         sent = [f for f in self.transport.frames() if f[1][0] != 0xFF]
         self.assertGreaterEqual(len(sent), 15)
         self.assertGreaterEqual(len(self.transport.guards(mc.GUARD_RENEW)), 2)
-        self.assertTrue(all(u32(p, 16) == 0 for p in self.transport.guards(mc.GUARD_RENEW)))
+        # Only the first renewal asks for an answer; periodic ones stay silent.
+        self.assertTrue(all(u32(p, 16) == 0 for p in self.transport.guards(mc.GUARD_RENEW)[1:]))
         await self.command('motorControl', dict(op='stop'))
         self.assertEqual(self.transport.guards()[-1][2], mc.GUARD_STOP)
         self.assertEqual(self.transport.frames()[-1], (1, b'\xff' * 7 + b'\xfd', 2))

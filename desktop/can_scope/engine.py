@@ -1247,33 +1247,39 @@ class Channel:
             raise ValueError('设备拒绝启用断线保护：' + (mc.GUARD_REASONS.get(reply[4]) or f'状态 {reply[2]}'))
         if self.closed or generation != self.epoch or not self.ready:
             raise ConnectionError('连接已变化，未接管')  # disconnect tripped the guard
+        # The device started its 300 ms lease when it accepted the arm, and
+        # the reply already spent part of it on the link: renew right away,
+        # ahead of any motor frame. This first renewal carries a token so the
+        # device answers it; only an OK answer with slot 0 still armed confirms
+        # the lease. A trip, refusal, lost link or missing answer cancels the
+        # takeover before the enable frame or a setpoint goes out.
+        failure = None
+        if self.arm_trip is None:
+            sent_at, token = time.monotonic(), self.next_token()
+            try:
+                renew = await self.acknowledge(mc.guard_renew(token), mc.GUARD_EVENT, token, timeout=1)
+            except Exception:
+                failure = '首条心跳未得到设备确认'
+            else:
+                if renew[2] != mc.GUARD_OK or not renew[3] & 1:
+                    failure = '设备拒绝首条心跳：' + (mc.GUARD_REASONS.get(renew[4]) or f'状态 {renew[2]}') + \
+                        (mc.guard_heartbeats(renew) if renew[2] == mc.GUARD_TRIPPED else '')
         if self.arm_trip is not None:
-            # The device tripped while the arm reply was on its way. Withdraw
-            # the lease in case the trip was an older one; no motor frame went out.
             trip = self.arm_trip
+            failure = (mc.GUARD_REASONS.get(trip[4]) or '设备端看门狗已触发') + mc.guard_heartbeats(trip) + \
+                '：接管确认后保护立即触发'
+        if failure is None and (self.closed or generation != self.epoch or not self.ready):
+            raise ConnectionError('连接已变化，未接管')  # disconnect tripped the guard
+        if failure is not None:
+            # Withdraw the lease in case the device still holds it; no motor frame went out.
             try:
                 await self.write(mc.guard_stop(self.next_token()))
             except Exception:
                 pass
-            raise ValueError((mc.GUARD_REASONS.get(trip[4]) or '设备端看门狗已触发') + mc.guard_heartbeats(trip) +
-                             '：接管确认后保护立即触发，未发送使能或给定') from None
+            raise ValueError(failure + '，已停止接管，未发送使能或给定')
         now = time.monotonic()
         control = self.control = dict(target=target, key=key if isinstance(key, str) else '', frame=None, hz=0,
-                                      next_at=now, renew_at=now + GUARD_RENEW_SECONDS, seen=now)
-        # The device started its 300 ms lease when it accepted the arm, and
-        # the reply already spent part of it on the link: renew right away,
-        # ahead of the enable frame, instead of one renewal period later.
-        try:
-            renewed = await self.write(mc.guard_renew(), control)
-        except Exception:
-            renewed = False
-        if not renewed:
-            # No motor frame has gone out yet: end the takeover instead of
-            # enabling a motor whose lease may expire unrenewed.
-            if self.control is control:
-                await self.control_release('首条心跳发送失败')
-            raise ValueError('首条心跳发送失败，已停止接管，未发送使能或给定') from None
-        control['renew_at'] = time.monotonic() + GUARD_RENEW_SECONDS
+                                      next_at=now, renew_at=sent_at + GUARD_RENEW_SECONDS, seen=now)
         enable = target.enable_frame()
         if enable:
             try:
