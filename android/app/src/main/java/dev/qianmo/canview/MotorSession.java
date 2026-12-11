@@ -17,6 +17,11 @@ final class MotorSession {
     static final long RENEW_MS = 100;
     static final long UI_TIMEOUT_MS = 3000;
     static final long ARM_REPLY_MS = 1000;
+    // The first renewal's OK must come back within this window from when it was
+    // put on the lane: the device processed it no earlier, so the lease it
+    // renewed is still running. A later OK may describe an expired lease whose
+    // trip notice is still on the way. 300 ms lease less a margin.
+    static final long FIRST_RENEW_REPLY_MS = 250;
     static final long BUSY_WAIT_MS = 2000;
     static final long BUSY_RETRY_MS = 50;
     static final long STOP_TIMEOUT_MS = 500;
@@ -244,7 +249,7 @@ final class MotorSession {
         Entry entry = null;
         if (!stops.isEmpty()) entry = stops.removeFirst();
         else if (state == State.ARMING && renewPending) {
-            renewPending = false; renewSentAt = now;
+            renewPending = false; renewSentAt = now; renewDeadline = now + FIRST_RENEW_REPLY_MS;
             entry = new Entry(Kind.FIRST_RENEW, MotorControl.guardRenew(renewToken), 0);
         } else if (state == State.ARMED && now >= renewAt) {
             renewAt = now + RENEW_MS;
@@ -283,7 +288,6 @@ final class MotorSession {
             case FIRST_RENEW:
                 if (state != State.ARMING || MotorControl.token(entry.packet) != renewToken) return;
                 if (status != 0) cancelTakeover("首条心跳发送失败（状态 " + status + "）");
-                else renewDeadline = now + ARM_REPLY_MS;
                 return;
             case ENABLE:
                 if (status != 0 && active()) release("使能指令发送失败（状态 " + status + "），已停止接管", now);
@@ -345,6 +349,10 @@ final class MotorSession {
                         + (status == MotorControl.GUARD_TRIPPED ? MotorControl.guardHeartbeats(p) : ""));
                     return;
                 }
+                if (now - renewSentAt >= FIRST_RENEW_REPLY_MS) {
+                    cancelTakeover("首条心跳确认过晚（" + (now - renewSentAt) + " ms），租约可能已到期");
+                    return;
+                }
                 state = State.ARMED; renewToken = 0; renewDeadline = 0;
                 seen = now; renewAt = renewSentAt + RENEW_MS;
                 MotorControl.Frame enable = target.enableFrame();
@@ -403,7 +411,7 @@ final class MotorSession {
             stops.addLast(new Entry(Kind.SILENT_STOP, MotorControl.guardStop(0), 0));
             report(false, "未接管：设备未确认断线保护（看门狗），未发送任何电机指令；请升级到支持开发者模式的固件");
         } else if (state == State.ARMING && renewDeadline != 0 && now >= renewDeadline) {
-            cancelTakeover("首条心跳未得到设备确认");
+            cancelTakeover("首条心跳未在 " + FIRST_RENEW_REPLY_MS + " ms 内得到设备确认");
         } else if (state == State.ARMED && now - seen > UI_TIMEOUT_MS) {
             release("界面超过 3 秒无响应", now);
         } else if (state == State.ARMED && expires != 0 && now > expires) {

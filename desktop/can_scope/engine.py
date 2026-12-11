@@ -26,6 +26,12 @@ USB_WIFI_POLL_SECONDS = .2
 # (reload, crash, hang) releases control from the Python side.
 CONTROL_TICK = .005
 GUARD_RENEW_SECONDS = .1
+# The first renewal's OK must come back while the lease it renewed is still
+# running: the device processed it no earlier than it was sent, so an answer
+# within this window (the 300 ms lease less a margin for the enable frame and
+# the next renewal) proves the lease is live. A later OK may describe a lease
+# that has already expired, with its trip notice still on the way.
+FIRST_RENEW_REPLY_SECONDS = .25
 CONTROL_UI_TIMEOUT = 3.0  # hidden Chromium pages throttle timers to ~1 Hz
 CONTROL_STOP_TIMEOUT = .5
 GUARD_BUSY_WAIT = 2.0
@@ -114,6 +120,7 @@ class Channel:
         # resumes and installs the session.
         self.arming = False
         self.arm_trip = None
+        self.arm_cancel = None  # stop or developer mode off while the arm waits
         self.control_lock = asyncio.Lock()
         # Serializes every transport write of this channel (owner, UART,
         # motor control): one write in flight, in submission order.
@@ -215,6 +222,12 @@ class Channel:
             return
         if name in ('developerMode', 'motorControl'):
             # Out of band: a stop never waits behind scans, ACK waits or OTA.
+            # A takeover still waiting for its confirmation holds the control
+            # lock; mark it cancelled now so a late OK cannot enable the motor.
+            if self.arming and (name == 'developerMode' and args == [False] or
+                                name == 'motorControl' and len(args) == 1 and isinstance(args[0], dict)
+                                and args[0].get('op') == 'stop'):
+                self.arm_cancel = '开发者模式已关闭' if name == 'developerMode' else '已停止'
             task = asyncio.create_task(self.control_command(name, args))
             self.control_tasks.add(task)
             task.add_done_callback(self.control_tasks.discard)
@@ -1221,11 +1234,11 @@ class Channel:
         target = mc.Target(raw)
         if self.control:
             await self.control_release('已切换控制对象')
-        self.arming, self.arm_trip = True, None
+        self.arming, self.arm_trip, self.arm_cancel = True, None, None
         try:
             await self.control_arm_session(target, key)
         finally:
-            self.arming, self.arm_trip = False, None
+            self.arming, self.arm_trip, self.arm_cancel = False, None, None
 
     async def control_arm_session(self, target, key):
         generation = self.epoch
@@ -1257,11 +1270,17 @@ class Channel:
         if self.arm_trip is None:
             sent_at, token = time.monotonic(), self.next_token()
             try:
-                renew = await self.acknowledge(mc.guard_renew(token), mc.GUARD_EVENT, token, timeout=1)
+                renew = await self.acknowledge(mc.guard_renew(token), mc.GUARD_EVENT, token,
+                                               timeout=FIRST_RENEW_REPLY_SECONDS)
+            except TimeoutError:
+                failure = f'首条心跳未在 {FIRST_RENEW_REPLY_SECONDS * 1000:.0f} ms 内得到设备确认'
             except Exception:
-                failure = '首条心跳未得到设备确认'
+                failure = '首条心跳发送失败'
             else:
-                if renew[2] != mc.GUARD_OK or not renew[3] & 1:
+                age = time.monotonic() - sent_at
+                if age >= FIRST_RENEW_REPLY_SECONDS:
+                    failure = f'首条心跳确认过晚（{age * 1000:.0f} ms），租约可能已到期'
+                elif renew[2] != mc.GUARD_OK or not renew[3] & 1:
                     failure = '设备拒绝首条心跳：' + (mc.GUARD_REASONS.get(renew[4]) or f'状态 {renew[2]}') + \
                         (mc.guard_heartbeats(renew) if renew[2] == mc.GUARD_TRIPPED else '')
         if self.arm_trip is not None:
@@ -1270,6 +1289,16 @@ class Channel:
                 '：接管确认后保护立即触发'
         if failure is None and (self.closed or generation != self.epoch or not self.ready):
             raise ConnectionError('连接已变化，未接管')  # disconnect tripped the guard
+        if self.arm_cancel is not None:
+            # The user stopped while the device was confirming: withdraw the
+            # lease and report the stop, without an enable frame or setpoint.
+            cancel = self.arm_cancel
+            try:
+                await self.write(mc.guard_stop(self.next_token()))
+            except Exception:
+                pass
+            self.emit('motorControl', dict(armed=False, message=cancel + '，接管尚未确认，已撤回看门狗，未发送使能或给定'))
+            return
         if failure is not None:
             # Withdraw the lease in case the device still holds it; no motor frame went out.
             try:

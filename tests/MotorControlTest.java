@@ -424,24 +424,51 @@ public final class MotorControlTest {
         byte[] f5 = s.nextPacket(9650, false); s.written(0, 9651);
         s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(f5)), 9652);
         s.nextPacket(9652, false); s.written(0, 9653);
-        s.tick(9653 + MotorSession.ARM_REPLY_MS - 1);
+        s.tick(9652 + MotorSession.FIRST_RENEW_REPLY_MS - 1);
         check(s.active() && !s.armed(), "still waiting for the answer");
-        s.tick(9653 + MotorSession.ARM_REPLY_MS);
-        check(!s.active() && reports.get(reports.size() - 1).message.contains("首条心跳未得到设备确认"), "missing answer cancels");
+        s.tick(9652 + MotorSession.FIRST_RENEW_REPLY_MS);
+        check(!s.active() && reports.get(reports.size() - 1).message.contains("首条心跳未在 250 ms 内得到设备确认"), "missing answer cancels");
         s.nextPacket(10700, false); s.written(0, 10701);
         check(s.nextPacket(10702, false) == null, "only the guard stop went out");
 
+        // A valid OK that comes back after the lease window (350 ms round trip)
+        // is refused even before tick() noticed, and the trip notice that
+        // follows in a second batch changes nothing.
+        s.arm(dm, "f6", 10800);
+        byte[] f6 = s.nextPacket(10800, false); s.written(0, 10801);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(f6)), 10802);
+        byte[] f6r = s.nextPacket(10802, false); s.written(0, 10803);
+        before = reports.size();
+        s.event(renewReply(MotorControl.GUARD_OK, 1, MotorControl.token(f6r)), 11152);
+        check(!s.active() && reports.size() == before + 1 && reports.get(before).message.contains("确认过晚"), "late OK refused");
+        s.event(event(MotorControl.GUARD_TRIPPED, 1, 0), 11160);
+        check(reports.size() == before + 1, "late trip notice adds nothing");
+        byte[] f6s = s.nextPacket(11161, false); s.written(0, 11162);
+        check(f6s[2] == MotorControl.GUARD_STOP && s.nextPacket(11200, false) == null, "no enable, no renewal after the late OK");
+        s.event(renewReply(MotorControl.GUARD_OK, 1, MotorControl.token(f6r)), 11210); // a duplicate cannot restart it
+        check(!s.active() && s.nextPacket(11300, false) == null, "stale OK cannot restart the takeover");
+        // Stop while the first renewal awaits its OK: the OK that follows enables nothing.
+        s.arm(dm, "f7", 11400);
+        byte[] f7 = s.nextPacket(11400, false); s.written(0, 11401);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(f7)), 11402);
+        byte[] f7r = s.nextPacket(11402, false); s.written(0, 11403);
+        s.release("已停止", 11404);
+        s.event(renewReply(MotorControl.GUARD_OK, 1, MotorControl.token(f7r)), 11434);
+        check(!s.active(), "stop wins over the later OK");
+        byte[] f7s = s.nextPacket(11435, false); s.written(0, 11436);
+        check(f7s[2] == MotorControl.GUARD_STOP && s.nextPacket(11500, false) == null, "only the guard stop after the stop");
+
         // The link drops while the first renewal is in flight: nothing more goes out.
-        s.arm(dm, "f2", 11000);
-        byte[] f2 = s.nextPacket(11000, false); s.written(0, 11001);
-        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(f2)), 11002);
-        byte[] f2r = s.nextPacket(11002, false);
+        s.arm(dm, "f2", 12000);
+        byte[] f2 = s.nextPacket(12000, false); s.written(0, 12001);
+        s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(f2)), 12002);
+        byte[] f2r = s.nextPacket(12002, false);
         int beforeDrop = reports.size();
         s.reset();
-        s.written(0, 11003); // late callback after the reset
-        s.event(renewReply(MotorControl.GUARD_OK, 1, MotorControl.token(f2r)), 11004); // late answer
+        s.written(0, 12003); // late callback after the reset
+        s.event(renewReply(MotorControl.GUARD_OK, 1, MotorControl.token(f2r)), 12004); // late answer
         check(!s.active() && reports.size() == beforeDrop + 1 && !reports.get(beforeDrop).armed, "lost link reported once");
-        check(s.nextPacket(11100, false) == null, "no enable after the lost link");
+        check(s.nextPacket(12100, false) == null, "no enable after the lost link");
     }
 
     /** Visual control: CTRL_MODE read probe and quiet setpoints with a TTL. */

@@ -23,6 +23,7 @@ class GuardTransport:
         self.fail_renew = False   # the first renewal write fails
         self.trip_after_arm = False  # a timeout trip follows the arm reply in one batch
         self.reject_renew = False  # the device refuses the first renewal
+        self.held_renew = None  # set to a list: the first renewal's OK is held there for the test to deliver
 
     async def write(self, p):
         if self.fail:
@@ -37,6 +38,11 @@ class GuardTransport:
                 reply = bytearray(packet(mc.GUARD_EVENT, mc.GUARD_REJECTED, 0, token=u32(p, 16)))
                 reply[4] = mc.GUARD_REASON_BUSY
                 self.channel.receive(bytes(reply))
+                return
+            if p[2] == mc.GUARD_RENEW and self.held_renew is not None:
+                ok = packet(mc.GUARD_EVENT, 0, 1, token=u32(p, 16))
+                self.held_renew.append(lambda: self.channel.receive(ok))
+                self.held_renew = None
                 return
             if p[2] == mc.GUARD_RENEW and self.reject_renew:
                 # The lease already expired: the device answers TRIPPED, and
@@ -210,7 +216,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.transport.fail_renew = True
         await self.arm()
         self.assertIsNone(self.channel.control)
-        self.assertIn('首条心跳未得到设备确认', self.errors()[-1])
+        self.assertIn('首条心跳发送失败', self.errors()[-1])
         self.assertFalse(self.control_events()[-1]['armed'])
         # No motor frame at all, the lease is withdrawn with a guard stop.
         self.assertEqual(self.transport.frames(), [])
@@ -228,7 +234,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.transport.write = write
         await self.arm()
         self.assertIsNone(self.channel.control)
-        self.assertIn('首条心跳未得到设备确认', self.errors()[-1])
+        self.assertIn('首条心跳发送失败', self.errors()[-1])
         self.assertEqual(self.transport.frames(), [])  # nothing reached the motor
         self.assertFalse(self.control_events()[-1]['armed'])
 
@@ -245,6 +251,58 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.channel.receive(packet(mc.GUARD_EVENT, mc.GUARD_TRIPPED, 0, x=1))  # the late notice
         self.assertIsNone(self.channel.control)
         self.assertEqual(self.transport.frames(), [])
+
+    async def test_late_ok_after_the_lease_window_cancels_and_cannot_restart(self):
+        held = self.transport.held_renew = []
+        task = asyncio.create_task(self.arm())
+        while not held:
+            await asyncio.sleep(.005)
+        await asyncio.sleep(engine.FIRST_RENEW_REPLY_SECONDS + .1)  # the device's lease ran out meanwhile
+        held[0]()  # a valid OK, but too late
+        await task
+        self.assertIsNone(self.channel.control)
+        self.assertIn('首条心跳未在 250 ms 内得到设备确认', self.errors()[-1])
+        self.assertEqual(self.transport.frames(), [])
+        self.assertEqual(self.transport.guards()[-1][2], mc.GUARD_STOP)
+        # Then the trip notice arrives in a second batch: still nothing.
+        self.channel.receive(packet(mc.GUARD_EVENT, mc.GUARD_TRIPPED, 0, x=1))
+        await asyncio.sleep(.15)
+        self.assertIsNone(self.channel.control)
+        self.assertEqual(self.transport.frames(), [])
+        self.assertFalse(any(e.get('armed') for e in self.control_events()))
+
+    async def test_ok_older_than_the_window_is_refused(self):
+        real = self.transport.write
+        async def slow_write(p):
+            if p[1] == mc.GUARD_COMMAND and p[2] == mc.GUARD_RENEW and u32(p, 16):
+                await asyncio.sleep(engine.FIRST_RENEW_REPLY_SECONDS + .02)  # e.g. a slow GATT write response
+            return await real(p)
+        self.transport.write = slow_write
+        await self.arm()
+        self.assertIsNone(self.channel.control)
+        self.assertIn('首条心跳确认过晚', self.errors()[-1])
+        self.assertEqual(self.transport.frames(), [])
+
+    async def test_stop_while_the_first_renewal_awaits_its_ok(self):
+        for name, args, said in (('motorControl', [dict(op='stop')], '已停止'),
+                                 ('developerMode', [False], '开发者模式已关闭')):
+            with self.subTest(name=name):
+                self.transport.writes.clear()
+                await self.command('developerMode', True)
+                held = self.transport.held_renew = []
+                self.channel.submit('motorControl', [dict(op='arm', key='k', target=DM)])
+                while not held:
+                    await asyncio.sleep(.005)
+                self.channel.submit(name, args)  # waits for the control lock
+                await asyncio.sleep(.03)
+                held[0]()  # a fresh, valid OK after the stop
+                await asyncio.sleep(.15)
+                self.assertIsNone(self.channel.control)
+                self.assertEqual(self.transport.frames(), [])  # no enable, no setpoint, no direct stop needed
+                self.assertEqual(self.transport.guards()[-1][2], mc.GUARD_STOP)
+                self.assertFalse(self.control_events()[-1]['armed'])
+                self.assertIn(said, self.control_events()[-1]['message'])
+                self.assertFalse(any(e.get('armed') for e in self.control_events()[-3:]))
 
     async def test_first_renewal_is_confirmed_before_enable(self):
         await self.arm()
