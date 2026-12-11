@@ -147,19 +147,19 @@ public class MainActivity extends Activity {
     private final LinkedHashMap<Integer,String> reconnectResults=new LinkedHashMap<>();
     private String reconnectMessage="";
     private int reconnectSucceeded,reconnectFailed;
-    private static final int RECONNECT_PERMISSION=12,RECONNECT_ENABLE=13,HOST_WIFI_PERMISSION=14;
+    private static final int RECONNECT_PERMISSION=RequestCodes.RECONNECT_PERMISSION,RECONNECT_ENABLE=RequestCodes.RECONNECT_ENABLE,HOST_WIFI_PERMISSION=RequestCodes.HOST_WIFI_PERMISSION;
     // The phone scans Wi-Fi with its own radio for device provisioning; the
     // device itself no longer scans. One scan serves every panel that asked.
     private final Set<DevicePanel> hostWifiPanels=new LinkedHashSet<>();
     private BroadcastReceiver hostWifiReceiver;
     private boolean hostWifiPermissionWaiting;
     private int hostWifiGeneration;
-    private static final int EXPORT_CONFIG=20,IMPORT_CONFIG=21,MAX_CONFIG_BYTES=1048576;
+    private static final int EXPORT_CONFIG=RequestCodes.EXPORT_CONFIG,IMPORT_CONFIG=RequestCodes.IMPORT_CONFIG,MAX_CONFIG_BYTES=1048576;
     // Phone Wi-Fi OTA: one picker and one transfer at a time, across all panels.
-    private static final int FIRMWARE_PICK=22;
-    private DevicePanel firmwarePickPanel,firmwarePanel;
+    private static final int FIRMWARE_PICK=RequestCodes.FIRMWARE_PICK;
+    private final FirmwareTarget<DevicePanel> firmwareTarget=new FirmwareTarget<>();
+    private int firmwarePickOperation;
     private FirmwareOta firmwareOta;
-    private int firmwareGeneration;
     @Override public void dump(String prefix,FileDescriptor fd,PrintWriter writer,String[] args){
         if(args!=null&&Arrays.asList(args).contains("can-ble-stats")){
             for(DevicePanel panel:panels){
@@ -425,7 +425,7 @@ public class MainActivity extends Activity {
             tab.setOnClickListener(v->select(p));
             tab.setOnLongClickListener(v->{
                 if(configBusy){Toast.makeText(this,"请等待配置操作结束",Toast.LENGTH_SHORT).show();return true;}
-                if(firmwarePanel==p||firmwarePickPanel==p){Toast.makeText(this,"该设备正在升级固件，请等待结果",Toast.LENGTH_SHORT).show();return true;}
+                if(firmwareTarget.owns(p)){Toast.makeText(this,"该设备正在升级固件，请等待结果",Toast.LENGTH_SHORT).show();return true;}
                 showThemed(dialogBuilder().setTitle("关闭设备 "+p.slot).setMessage("断开该设备并清除本次监控记录？其他设备继续连接。")
                     .setPositiveButton("关闭",(d,w)->{
                         if(permissionPanel==p)permissionPanel=null;
@@ -528,7 +528,7 @@ public class MainActivity extends Activity {
             else finishHostWifi(null,"需要“精确位置”权限才能用手机扫描 Wi-Fi；可在系统设置允许，或在下方手动输入 Wi-Fi 名称");
             return;
         }
-        if(request!=10)return;
+        if(request!=RequestCodes.BLE_PERMISSION)return;
         manualPermissionWaiting=false;
         DevicePanel p=permissionPanel;permissionPanel=null;
         if(p!=null&&panels.contains(p)){if(p.permissions()){if(foreground)p.beginScan();else manualResumePanel=p;}else p.error("需要附近设备权限，请在系统设置允许");}
@@ -537,12 +537,12 @@ public class MainActivity extends Activity {
         super.onActivityResult(request,result,data);
         if(appUpdater.onActivityResult(request,result,data))return;
         if(request==RECONNECT_ENABLE){if(!reconnectGate.waiting(ReconnectHistory.Gate.ENABLE)){publishReconnectStatus();return;}if(reconnectGate.result(ReconnectHistory.Gate.ENABLE,result==RESULT_OK)){if(foreground)resumeReconnect();}else cancelReconnect("已取消开启蓝牙或连接请求，点击连接可重试");return;}
-        if(request==FIRMWARE_PICK){firmwarePicked(result==RESULT_OK&&data!=null?data.getData():null);return;}
+        if(request==FIRMWARE_PICK){int operation=firmwarePickOperation;firmwarePickOperation=0;firmwarePicked(operation,result==RESULT_OK&&data!=null?data.getData():null);return;}
         if(request==EXPORT_CONFIG||request==IMPORT_CONFIG){
             if(result!=RESULT_OK||data==null||data.getData()==null){configGeneration++;exportText=null;configNotice("已取消，当前配置未改变",false);return;}
             if(request==EXPORT_CONFIG)writeExport(data.getData());else readImport(data.getData());return;
         }
-        if(request!=11)return;
+        if(request!=RequestCodes.BLE_ENABLE)return;
         manualEnableWaiting=false;DevicePanel p=permissionPanel;permissionPanel=null;
         if(result==RESULT_OK&&p!=null&&panels.contains(p)){if(foreground)p.beginScan();else manualResumePanel=p;}
     }
@@ -694,21 +694,29 @@ public class MainActivity extends Activity {
         },"config-export").start();
     }
     private String firmwareBlocker(DevicePanel p){
-        if(firmwarePanel!=null)return firmwarePanel==p?"该设备正在升级固件，请等待结果":"设备 "+firmwarePanel.slot+" 正在升级固件，请等待结果";
+        if(firmwareTarget.busy()){DevicePanel owner=firmwareTarget.owner();return owner==p?"该设备正在升级固件，请等待结果":"设备 "+(owner==null?"":owner.slot)+" 正在升级固件，请等待结果";}
         if(configBusy)return "请等待配置操作结束";
         if(!p.connectionMode.equals("wifi")||!p.ready||p.lan==null)return "请先通过 Wi-Fi 连接要升级的分析仪（蓝牙不支持固件升级）";
         return null;
     }
+    private void firmwareEnd(int operation,DevicePanel p,String message){
+        if(!firmwareTarget.release(operation))return;
+        if(panels.contains(p))p.firmwareStatus("otaResult",message,false,false,null);
+    }
     private void requestFirmware(DevicePanel p){
         if(!panels.contains(p)||!foreground)return;
         String blocked=firmwareBlocker(p);if(blocked!=null){p.firmwareStatus("otaResult",blocked,false,false,null);return;}
-        firmwareGeneration++;firmwarePickPanel=p;
+        // Pin the target now: the picker can stop this Activity, and onStop
+        // closes the data session before the result comes back.
+        int operation=firmwareTarget.reserve(p,p.networkIp);
+        if(operation==0){p.firmwareStatus("otaResult","已有固件升级任务，请等待结果",false,false,null);return;}
+        firmwarePickOperation=operation;
         try{
             Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
             intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/octet-stream","application/macbinary","application/x-binary","*/*"});
             startActivityForResult(intent,FIRMWARE_PICK);
-            p.firmwareStatus("otaProgress","请选择 can_scope_v2mini.bin",true,false,null);
-        }catch(Exception e){firmwarePickPanel=null;p.firmwareStatus("otaResult","无法打开文件选择器："+e.getMessage(),false,false,null);}
+            p.firmwareStatus("otaProgress","请选择 can_scope_v2mini.bin（目标 "+p.networkIp+"）",true,false,null);
+        }catch(Exception e){firmwarePickOperation=0;firmwareEnd(operation,p,"无法打开文件选择器："+e.getMessage());}
     }
     private String displayName(Uri uri){
         try(android.database.Cursor c=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
@@ -716,52 +724,71 @@ public class MainActivity extends Activity {
         }catch(Exception ignored){}
         String last=uri.getLastPathSegment();return last==null?"固件文件":last;
     }
-    private void firmwarePicked(Uri uri){
-        DevicePanel p=firmwarePickPanel;firmwarePickPanel=null;
-        if(p==null||!panels.contains(p))return;
-        if(uri==null){p.firmwareStatus("otaResult","已取消，未选择固件",false,false,null);return;}
-        final int operation=++firmwareGeneration;
-        p.firmwareStatus("otaProgress","正在检查固件文件…",true,false,null);
+    private void firmwarePicked(int operation,Uri uri){
+        if(!firmwareTarget.current(operation,FirmwareTarget.Phase.PICKING))return;
+        DevicePanel p=firmwareTarget.owner();String ip=firmwareTarget.ip();
+        if(!panels.contains(p)){firmwareTarget.release(operation);return;}
+        if(uri==null){firmwareEnd(operation,p,"已取消，未选择固件");return;}
+        firmwareTarget.advance(operation,FirmwareTarget.Phase.PICKING,FirmwareTarget.Phase.CHECKING);
+        // The picker may have closed the data session; if it is still open,
+        // it proves the target is reachable and must not be disturbed by a probe.
+        boolean linked=p.ready&&p.lan!=null&&p.connectionMode.equals("wifi")&&ip.equals(p.networkIp);
+        p.firmwareStatus("otaProgress",linked?"正在检查固件文件…":"正在检查固件文件，并重新连接 "+ip+"…",true,false,null);
         new Thread(()->{
-            String name=displayName(uri);
+            String name=displayName(uri);FirmwareOta.Image image;
             try(InputStream in=getContentResolver().openInputStream(uri)){
                 if(in==null)throw new IOException("无法读取文件");
-                FirmwareOta.Image image=FirmwareOta.validate(FirmwareOta.readLimited(in));
-                runOnUiThread(()->{if(operation==firmwareGeneration)confirmFirmware(p,name,image,operation);});
+                image=FirmwareOta.validate(FirmwareOta.readLimited(in));
             }catch(Exception e){
                 String message=e instanceof IllegalArgumentException?e.getMessage():"无法读取固件："+e.getMessage();
-                runOnUiThread(()->{if(operation==firmwareGeneration&&panels.contains(p))p.firmwareStatus("otaResult",message,false,false,null);});
+                runOnUiThread(()->firmwareEnd(operation,p,message));return;
             }
+            String running="";
+            if(!linked)try{
+                // Rebuild contact with the pinned target: a read-only OTA
+                // session returns the running build and changes nothing.
+                running=FirmwareOta.hex(new FirmwareOta(target->LanNetwork.socket(this,target)).probe(ip));
+            }catch(Exception e){
+                String detail=e.getMessage()==null||e.getMessage().trim().isEmpty()?LanTransport.failureMessage(e):e.getMessage();
+                runOnUiThread(()->firmwareEnd(operation,p,"无法重新连接 "+ip+"，设备未改动："+detail));return;
+            }
+            String build=running;
+            runOnUiThread(()->confirmFirmware(operation,p,ip,name,image,build));
         },"firmware-read").start();
     }
-    private void confirmFirmware(DevicePanel p,String name,FirmwareOta.Image image,int operation){
-        if(!panels.contains(p))return;
-        String blocked=firmwareBlocker(p);if(blocked!=null){p.firmwareStatus("otaResult",blocked,false,false,null);return;}
-        String ip=p.networkIp;
-        String message="将 "+name+" 安装到设备 "+p.slot+"（"+ip+"）？\n\n版本："+(image.version.isEmpty()?"未知":image.version)+"\n构建 SHA："+image.build.substring(0,16)+"…\n大小："+image.bytes.length+" 字节\n\n采集会断开。传输期间请保持 App 在前台、手机与设备在同一 Wi-Fi；提交启动切换后会重新连接并核对完整构建标识。";
-        Runnable cancel=()->{if(operation==firmwareGeneration)p.firmwareStatus("otaResult","已取消，设备未改动",false,false,null);};
+    private void confirmFirmware(int operation,DevicePanel p,String ip,String name,FirmwareOta.Image image,String running){
+        if(!firmwareTarget.advance(operation,FirmwareTarget.Phase.CHECKING,FirmwareTarget.Phase.CONFIRMING))return;
+        if(!panels.contains(p)){firmwareTarget.release(operation);return;}
+        String current=running.isEmpty()?"":"\n当前构建："+running.substring(0,16)+"…"+(running.equals(image.build)?"（与所选固件相同，不会重复写入）":"");
+        String message="将 "+name+" 安装到设备 "+p.slot+"（"+ip+"）？\n\n版本："+(image.version.isEmpty()?"未知":image.version)+"\n构建 SHA："+image.build.substring(0,16)+"…"+current+"\n大小："+image.bytes.length+" 字节\n\n采集会断开。传输期间请保持 App 在前台、手机与设备在同一 Wi-Fi；提交启动切换后会重新连接并核对完整构建标识。";
+        Runnable cancel=()->firmwareEnd(operation,p,"已取消，设备未改动");
+        p.firmwareStatus("otaProgress","请确认升级",true,false,null);
         showThemed(dialogBuilder().setTitle("Wi-Fi 固件升级").setMessage(message)
             .setNegativeButton("取消",(d,w)->cancel.run()).setOnCancelListener(d->cancel.run())
             .setPositiveButton("开始升级",(d,w)->{
-                if(operation!=firmwareGeneration||!panels.contains(p))return;
-                String again=firmwareBlocker(p);if(again!=null||!ip.equals(p.networkIp)){p.firmwareStatus("otaResult",again!=null?again:"设备地址已变化，请重新选择固件",false,false,null);return;}
-                startFirmware(p,ip,image,operation);
+                if(!firmwareTarget.current(operation,FirmwareTarget.Phase.CONFIRMING))return;
+                if(!panels.contains(p)){firmwareTarget.release(operation);return;}
+                if(configBusy){firmwareEnd(operation,p,"请等待配置操作结束");return;}
+                // The owner may only still hold the pinned Wi-Fi session; anything else changed the target.
+                if((p.ready||p.lanConnecting||p.gatt!=null)&&!(p.connectionMode.equals("wifi")&&ip.equals(p.networkIp))){firmwareEnd(operation,p,"设备连接已变化，请重新选择固件");return;}
+                if(!firmwareTarget.advance(operation,FirmwareTarget.Phase.CONFIRMING,FirmwareTarget.Phase.RUNNING))return;
+                startFirmware(operation,p,ip,image);
             }),false);
     }
-    private void startFirmware(DevicePanel p,String ip,FirmwareOta.Image image,int operation){
+    private void startFirmware(int operation,DevicePanel p,String ip,FirmwareOta.Image image){
         FirmwareOta ota=new FirmwareOta(target->LanNetwork.socket(this,target));
-        firmwarePanel=p;firmwareOta=ota;
+        firmwareOta=ota;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         // The OTA session replaces the data session; the device serves one at a time.
         p.disconnectDevice();p.state("idle","已暂停采集，正在通过 Wi-Fi 升级固件");
         p.firmwareStatus("otaProgress","镜像预检通过，已暂停采集",true,false,null);
         new Thread(()->{
             FirmwareOta.Result result=ota.install(ip,image,(phase,message,percent)->runOnUiThread(()->{
-                if(firmwareOta==ota&&panels.contains(p))p.firmwareStatus("otaProgress",message,true,false,phase,percent);
+                if(firmwareTarget.current(operation)&&panels.contains(p))p.firmwareStatus("otaProgress",message,true,false,phase,percent);
             }));
             runOnUiThread(()->{
-                if(firmwareOta!=ota)return;
-                firmwareOta=null;firmwarePanel=null;
+                if(firmwareOta==ota)firmwareOta=null;
+                if(!firmwareTarget.release(operation))return;
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if(!panels.contains(p))return;
                 p.firmwareStatus("otaResult",result.message+(result.ok()?"。可重新连接继续采集":""),false,result.ok(),result);
@@ -771,6 +798,7 @@ public class MainActivity extends Activity {
     }
     private void beginImport(){
         if(configBusy)return;
+        if(firmwareTarget.busy()){configNotice("固件升级进行中，请等待结果后再导入配置",false);return;}
         if(!devicesDisconnected()){configNotice("请先断开所有设备连接，再导入配置",false);return;}
         try{configGeneration++;configNotice("请选择 CAN Scope JSON 配置文件",true);Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");startActivityForResult(intent,IMPORT_CONFIG);}
         catch(Exception e){configNotice("无法打开文件选择器："+e.getMessage(),false);}
@@ -808,6 +836,8 @@ public class MainActivity extends Activity {
         try{return ReconnectHistory.imported((String)address,(String)name);}catch(IllegalArgumentException e){throw new JSONException(e.getMessage());}
     }
     private void commitImport(JSONObject backup){
+        // An upgrade may have started while the summary was open; its panel must survive.
+        if(firmwareTarget.busy()){configNotice("固件升级进行中，当前配置未改变；请等待结果后重新导入",false);return;}
         if(!devicesDisconnected()){configNotice("设备已连接，请断开后重新导入",false);return;}
         try{
             String revision=UUID.randomUUID().toString();JSONObject ledger=new JSONObject().put("revision",revision).put("backup",backup);
@@ -887,13 +917,14 @@ public class MainActivity extends Activity {
     private void networkState(){emit("networkMode",obj("mode",connectionMode,"id",networkId,"ip",networkIp,"configured",!networkIp.isEmpty(),"busy",networkBusy()));}
     private void chooseConnectionMode(String mode){
         if(!mode.equals("ble")&&!mode.equals("wifi"))return;
-        if(firmwarePanel==this){error("固件升级进行中，请等待结果");networkState();return;}
+        if(firmwareTarget.owns(this)){error("固件升级进行中，请等待结果");networkState();return;}
         if(networkBusy()){error("请先完成 Wi-Fi 配置");networkState();return;}
         if(!connectionMode.equals(mode)){disconnectDevice();connectionMode=mode;getPreferences(MODE_PRIVATE).edit().putString("connection_mode_"+slot,mode).apply();state("idle",mode.equals("wifi")?"请通过远程设置把设备切换为 Wi-Fi，再连接局域网":"请选择蓝牙设备");}
         networkState();
     }
     private void scanLan(){
         if(closed||!foreground||configBusy||ready||lanConnecting)return;
+        if(firmwareTarget.owns(this)){error("固件升级进行中，请等待结果后再搜索");return;}
         int scan=++discoveryGeneration;state("scanning","正在搜索局域网设备…");emit("scanStart",obj());
         if(!networkIp.isEmpty())emit("device",obj("address","wifi:"+networkIp,"name",deviceName,"rssi",0,"transport","wifi"));
         LanTransport.discover("",new LanTransport.Discovery(){
@@ -903,8 +934,9 @@ public class MainActivity extends Activity {
     }
     private void connectLan(String ip){
         if(closed||!foreground||!pageReady||configBusy||networkBusy()||ready||lanConnecting)return;
-        if(firmwarePanel==this){error("固件升级进行中，请等待结果后再连接");return;}
         try{LanTransport.validateIp(ip);}catch(IllegalArgumentException e){error(e.getMessage());return;}
+        // Hold the upgrading analyzer's address for the whole transfer and post-reboot check.
+        if(firmwareTarget.blocks(this,ip)){error(firmwareTarget.owns(this)?"固件升级进行中，请等待结果后再连接":"分析仪 "+ip+" 正在升级固件，请等待结果后再连接");return;}
         for(DevicePanel p:panels)if(p!=this&&(p.ready||p.lanConnecting)&&ip.equals(p.networkIp)){error("分析仪已由设备 "+p.slot+" 连接");return;}
         disconnectDevice();networkIp=ip;connectionMode="wifi";getPreferences(MODE_PRIVATE).edit().putString("network_ip_"+slot,ip).putString("connection_mode_"+slot,"wifi").apply();
         lanConnecting=true;state("connecting","正在连接局域网设备…");networkState();
@@ -1585,11 +1617,11 @@ public class MainActivity extends Activity {
         if (!permissions()) {
             permissionPanel = this;
             manualPermissionWaiting=true;
-            try{requestPermissions(Build.VERSION.SDK_INT >= 31 ? new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT} : new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, 10);}catch(Exception e){manualPermissionWaiting=false;permissionPanel=null;error("无法申请蓝牙权限，请在系统设置允许");}
+            try{requestPermissions(Build.VERSION.SDK_INT >= 31 ? new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT} : new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, RequestCodes.BLE_PERMISSION);}catch(Exception e){manualPermissionWaiting=false;permissionPanel=null;error("无法申请蓝牙权限，请在系统设置允许");}
             return;
         }
         try {
-            if (!adapter.isEnabled()) { permissionPanel = this;manualEnableWaiting=true; startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), 11); return; }
+            if (!adapter.isEnabled()) { permissionPanel = this;manualEnableWaiting=true; startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), RequestCodes.BLE_ENABLE); return; }
             if (Build.VERSION.SDK_INT < 31) {
                 LocationManager lm = (LocationManager)getSystemService(LOCATION_SERVICE);
                 if (lm != null && !lm.isProviderEnabled(LocationManager.GPS_PROVIDER) && !lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
@@ -1631,7 +1663,7 @@ public class MainActivity extends Activity {
     };
     private void connectDevice(String address) {
         if (closed||!foreground) return;
-        if(firmwarePanel==this){error("固件升级进行中，请等待结果后再连接");return;}
+        if(firmwareTarget.owns(this)){error("固件升级进行中，请等待结果后再连接");return;}
         if(!pageReady||configBusy){error("配置处理中，请稍后连接");return;}
         if(reconnectGate.pending()||reconnectGate.prompting()){error("请先完成首页的连接操作");return;}
         address=ReconnectHistory.normalize(address);

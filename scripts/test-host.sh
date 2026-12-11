@@ -107,6 +107,7 @@ python3 tests/test_uart_downstream.py
 python3 scripts/dual-uart-measure.py --self-test
 python3 tests/test_build_scripts.py
 python3 tests/test_asset_routes.py
+python3 tests/test_request_codes.py
 python3 tests/test_panel_font.py
 python3 tests/test_panel_dma.py
 python3 tests/test_serial_hardware.py
@@ -154,8 +155,8 @@ node tests/test_select_sheet.cjs
 java_src=android/app/src/main/java/dev/qianmo/canview
 javac -encoding UTF-8 -d "$test_build_dir/java" \
     "$java_src/LanIngress.java" "$java_src/WebConfirm.java" "$java_src/LanWriteSlot.java" "$java_src/LanTransport.java" "$java_src/MonitorCommands.java" "$java_src/CanWriteQueue.java" "$java_src/CanTxResult.java" "$java_src/FeedbackQueries.java" "$java_src/HomeTelemetry.java" \
-    "$java_src/PollingStatus.java" "$java_src/ReconnectHistory.java" "$java_src/TelemetryInbox.java" "$java_src/ConnectionPriority.java" "$java_src/BleNotifications.java" "$java_src/LanSubnet.java" "$java_src/ThemeColors.java" "$java_src/MotorControl.java" "$java_src/MotorSession.java" "$java_src/HostWifi.java" "$java_src/AppUpdate.java" "$java_src/FirmwareOta.java" tests/*Test.java
-for name in LanIngressTest WebConfirmTest FeedbackQueriesTest HomeTelemetryTest MonitorCommandsTest LanWriteSlotTest CanWriteQueueTest PollingStatusTest ReconnectHistoryTest TelemetryInboxTest ConnectionPriorityTest BleNotificationsTest LanSubnetTest LanDiscoveryTest LanPacketReadTest ThemeColorsTest MotorControlTest HostWifiTest AppUpdateTest; do
+    "$java_src/PollingStatus.java" "$java_src/ReconnectHistory.java" "$java_src/TelemetryInbox.java" "$java_src/ConnectionPriority.java" "$java_src/BleNotifications.java" "$java_src/LanSubnet.java" "$java_src/ThemeColors.java" "$java_src/MotorControl.java" "$java_src/MotorSession.java" "$java_src/HostWifi.java" "$java_src/AppUpdate.java" "$java_src/FirmwareOta.java" "$java_src/FirmwareTarget.java" "$java_src/RequestCodes.java" tests/*Test.java
+for name in LanIngressTest WebConfirmTest FeedbackQueriesTest HomeTelemetryTest MonitorCommandsTest LanWriteSlotTest CanWriteQueueTest PollingStatusTest ReconnectHistoryTest TelemetryInboxTest ConnectionPriorityTest BleNotificationsTest LanSubnetTest LanDiscoveryTest LanPacketReadTest ThemeColorsTest MotorControlTest HostWifiTest AppUpdateTest FirmwareTargetTest; do
     java -cp "$test_build_dir/java" "dev.qianmo.canview.$name"
 done
 

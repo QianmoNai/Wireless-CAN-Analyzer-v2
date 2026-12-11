@@ -116,6 +116,11 @@ public class FirmwareOtaTest {
   r=run(ctx,Arrays.copyOfRange(good,176,208),good,Receipt.FULL,"SEND",true,new ArrayList<>(),5000);
   check(r.outcome.equals("already_current")&&r.ok()&&!r.commitAttempted,"already current");
 
+  // Read-only probe used after the picker: returns the running build, writes nothing.
+  try(Peer peer=new Peer(ctx,old,good,Receipt.FULL,"SEND",true)){
+   byte[] build=new FirmwareOta(ip->new java.net.Socket(),peer.port(),500,50,5000).probe("127.0.0.1");
+   check(Arrays.equals(build,old)&&!peer.received,"probe");
+  }
   r=run(ctx,old,good,Receipt.FULL,"FAIL",true,new ArrayList<>(),5000);
   check(r.outcome.equals("rejected")&&!r.commitAttempted&&r.message.contains("未提交启动切换"),"rejected: "+r.outcome+" "+r.message);
 

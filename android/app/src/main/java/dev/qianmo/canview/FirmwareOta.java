@@ -81,6 +81,12 @@ final class FirmwareOta {
   if(socket!=null)new Thread(()->closeQuietly(socket),"CAN-OTA-cancel").start();
  }
 
+ /** Read-only OTA session: returns the running build ID and closes; the device writes nothing. */
+ byte[] probe(String ip)throws IOException{
+  LanTransport.validateIp(ip);
+  try(Socket socket=open(ip)){return greeting(new DataInputStream(socket.getInputStream()));}
+ }
+
  /** Blocking; call off the UI thread. Never throws: every path ends in a Result. */
  Result install(String ip,Image image,Progress progress){
   targetBuild=image.build;
