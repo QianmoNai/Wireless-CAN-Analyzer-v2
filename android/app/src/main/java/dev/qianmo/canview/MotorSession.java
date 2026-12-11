@@ -17,6 +17,11 @@ final class MotorSession {
     static final long RENEW_MS = 100;
     static final long UI_TIMEOUT_MS = 3000;
     static final long ARM_REPLY_MS = 1000;
+    // The first renewal's OK must come back within this window from when it was
+    // put on the lane: the device processed it no earlier, so the lease it
+    // renewed is still running. A later OK may describe an expired lease whose
+    // trip notice is still on the way. 300 ms lease less a margin.
+    static final long FIRST_RENEW_REPLY_MS = 250;
     static final long BUSY_WAIT_MS = 2000;
     static final long BUSY_RETRY_MS = 50;
     static final long STOP_TIMEOUT_MS = 500;
@@ -33,7 +38,7 @@ final class MotorSession {
     interface Listener { void report(Report report); }
 
     enum State { IDLE, ARMING, ARMED }
-    enum Kind { ARM, ENABLE, ONCE, RENEW, STREAM, GUARD_STOP, STOP_FRAME, SILENT_STOP, PROBE }
+    enum Kind { ARM, ENABLE, ONCE, FIRST_RENEW, RENEW, STREAM, GUARD_STOP, STOP_FRAME, SILENT_STOP, PROBE }
 
     private static final class Entry {
         final Kind kind; final byte[] packet; final long notBefore;
@@ -49,6 +54,13 @@ final class MotorSession {
     private int nextToken;
     private int armToken;
     private boolean armAccepted;
+    // First renewal after the arm reply. It carries renewToken so the device
+    // answers it; the session only becomes ARMED (enable, setpoints) on an OK
+    // answer with slot 0 still armed. A failed write, a refusal, a trip or no
+    // answer before renewDeadline cancels the takeover.
+    private int renewToken;
+    private boolean renewPending;
+    private long renewSentAt, renewDeadline;
     private long armDeadline, busyDeadline, renewAt, seen, nextAt;
     private byte[] stream;
     private int hz;
@@ -76,7 +88,7 @@ final class MotorSession {
     /** Until when a disconnect should wait for pending stop writes. */
     long stopDeadline(long now) { return releaseMessage != null ? releaseDeadline : now + STOP_TIMEOUT_MS; }
     /** Work that must take the lane before the next manual command, query or telemetry write. */
-    boolean urgent(long now) { return !stops.isEmpty() || (state == State.ARMED && now >= renewAt); }
+    boolean urgent(long now) { return !stops.isEmpty() || (state == State.ARMED && now >= renewAt) || (state == State.ARMING && renewPending); }
 
     private int token() {
         do nextToken++; while (nextToken == 0);
@@ -175,7 +187,7 @@ final class MotorSession {
     void release(String message, long now) {
         if (!active()) return;
         boolean confirmed = state == State.ARMED;
-        boolean armSent = confirmed || armAccepted || (inFlight != null && inFlight.kind == Kind.ARM);
+        boolean armSent = confirmed || armAccepted || renewToken != 0 || (inFlight != null && inFlight.kind == Kind.ARM);
         MotorControl.Target old = target;
         clearSession();
         if (!armSent) { report(false, message + "，未发送任何电机指令"); return; }
@@ -227,6 +239,7 @@ final class MotorSession {
         lastAttempt = state == State.ARMING || (state == State.ARMED && !announced) ? key : "";
         announced = false;
         state = State.IDLE; target = null; key = ""; stream = null; hz = 0; ttl = 0; expires = 0; armAccepted = false; armToken = 0;
+        renewToken = 0; renewPending = false; renewDeadline = 0;
         commands.clear();
     }
 
@@ -235,10 +248,22 @@ final class MotorSession {
         if (inFlight != null) return null;
         Entry entry = null;
         if (!stops.isEmpty()) entry = stops.removeFirst();
-        else if (state == State.ARMED && now >= renewAt) {
+        else if (state == State.ARMING && renewPending) {
+            renewPending = false; renewSentAt = now; renewDeadline = now + FIRST_RENEW_REPLY_MS;
+            entry = new Entry(Kind.FIRST_RENEW, MotorControl.guardRenew(renewToken), 0);
+        } else if (state == State.ARMED && now >= renewAt) {
             renewAt = now + RENEW_MS;
             entry = new Entry(Kind.RENEW, MotorControl.guardRenew(0), 0);
-        } else if (!commands.isEmpty() && commands.peekFirst().notBefore <= now) entry = commands.removeFirst();
+        } else if (!commands.isEmpty() && commands.peekFirst().notBefore <= now) {
+            entry = commands.removeFirst();
+            // The enable frame relies on the confirmed first renewal: once its
+            // window has passed (the lane was busy), a silent renewal written
+            // since is no substitute for that confirmation.
+            if (entry.kind == Kind.ENABLE && now - renewSentAt >= FIRST_RENEW_REPLY_MS) {
+                cancelTakeover("首条心跳确认后 " + (now - renewSentAt) + " ms 仍未发出使能，租约确认已过期");
+                entry = stops.pollFirst();
+            }
+        }
         else if (!probes.isEmpty()) entry = probes.removeFirst();
         else if (state == State.ARMED && stream != null && now >= nextAt && !manualQueued) {
             nextAt = Math.max(nextAt + 1000L / hz, now);
@@ -268,6 +293,10 @@ final class MotorSession {
                     return;
                 }
                 armAccepted = true; armDeadline = now + ARM_REPLY_MS;
+                return;
+            case FIRST_RENEW:
+                if (state != State.ARMING || MotorControl.token(entry.packet) != renewToken) return;
+                if (status != 0) cancelTakeover("首条心跳发送失败（状态 " + status + "）");
                 return;
             case ENABLE:
                 if (status != 0 && active()) release("使能指令发送失败（状态 " + status + "），已停止接管", now);
@@ -305,6 +334,13 @@ final class MotorSession {
         listener.report(r);
     }
 
+    /** The device armed but the first renewal was not confirmed: withdraw the lease, no motor frame went out. */
+    private void cancelTakeover(String why) {
+        clearSession();
+        stops.addLast(new Entry(Kind.SILENT_STOP, MotorControl.guardStop(0), 0));
+        report(false, "未接管：" + why + "，已撤回看门狗，未发送使能或给定");
+    }
+
     private void armedReport(String what) {
         announced = true;
         report(true, what + "；断线或 " + MotorControl.GUARD_TIMEOUT_MS + " ms 无心跳时设备会自动发送停止帧");
@@ -315,6 +351,24 @@ final class MotorSession {
         if (p == null || p.length != 20 || (p[1] & 255) != MotorControl.GUARD_EVENT) return;
         int token = MotorControl.token(p), status = p[2] & 255, reason = p[4] & 255;
         if (token != 0) {
+            if (state == State.ARMING && renewToken != 0 && token == renewToken) {
+                if (status != MotorControl.GUARD_OK || (p[3] & 1) == 0) {
+                    String why = MotorControl.guardReason(reason);
+                    cancelTakeover("设备拒绝首条心跳：" + (why.isEmpty() ? "状态 " + status : why)
+                        + (status == MotorControl.GUARD_TRIPPED ? MotorControl.guardHeartbeats(p) : ""));
+                    return;
+                }
+                if (now - renewSentAt >= FIRST_RENEW_REPLY_MS) {
+                    cancelTakeover("首条心跳确认过晚（" + (now - renewSentAt) + " ms），租约可能已到期");
+                    return;
+                }
+                state = State.ARMED; renewToken = 0; renewDeadline = 0;
+                seen = now; renewAt = renewSentAt + RENEW_MS;
+                MotorControl.Frame enable = target.enableFrame();
+                if (enable != null) commands.addFirst(new Entry(Kind.ENABLE, MotorControl.canCommand(enable.id, enable.data, target.channel, 0), 0));
+                else armedReport("已接管");
+                return;
+            }
             if (state != State.ARMING || token != armToken) return;
             if (status == MotorControl.GUARD_REJECTED && reason == MotorControl.GUARD_REASON_BUSY && now < busyDeadline) {
                 // The previous motor's stop frame is still pending on the device;
@@ -328,11 +382,11 @@ final class MotorSession {
                 report(false, "未接管：设备拒绝启用断线保护：" + (why.isEmpty() ? "状态 " + status : why));
                 return;
             }
-            state = State.ARMED; armAccepted = false;
-            seen = now; renewAt = now + RENEW_MS;
-            MotorControl.Frame enable = target.enableFrame();
-            if (enable != null) commands.addFirst(new Entry(Kind.ENABLE, MotorControl.canCommand(enable.id, enable.data, target.channel, 0), 0));
-            else armedReport("已接管");
+            // The device started its 300 ms lease when it accepted the arm and the
+            // reply already spent part of it on the link: the first renewal goes
+            // out now, and the session stays ARMING until the device confirms it.
+            armAccepted = false; armToken = 0;
+            renewToken = token(); renewPending = true; renewDeadline = 0;
             return;
         }
         String why = MotorControl.guardReason(reason);
@@ -343,7 +397,7 @@ final class MotorSession {
             awaitingDone = true;
             Report r = new Report();
             r.tripped = true; r.toast = true; r.attempt = takeAttempt();
-            r.message = why + "；保护已触发，设备正在发送" + (dji ? "零给定" : "失能") + "帧，等待发送结果";
+            r.message = why + MotorControl.guardHeartbeats(p) + "；保护已触发，设备正在发送" + (dji ? "零给定" : "失能") + "帧，等待发送结果";
             listener.report(r);
         } else if (status == MotorControl.GUARD_DONE) {
             int sent = p[6] & 255, failed = p[7] & 255;
@@ -365,6 +419,8 @@ final class MotorSession {
             // The device may have armed even though its reply was lost.
             stops.addLast(new Entry(Kind.SILENT_STOP, MotorControl.guardStop(0), 0));
             report(false, "未接管：设备未确认断线保护（看门狗），未发送任何电机指令；请升级到支持开发者模式的固件");
+        } else if (state == State.ARMING && renewDeadline != 0 && now >= renewDeadline) {
+            cancelTakeover("首条心跳未在 " + FIRST_RENEW_REPLY_MS + " ms 内得到设备确认");
         } else if (state == State.ARMED && now - seen > UI_TIMEOUT_MS) {
             release("界面超过 3 秒无响应", now);
         } else if (state == State.ARMED && expires != 0 && now > expires) {

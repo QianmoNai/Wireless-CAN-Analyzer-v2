@@ -31,8 +31,23 @@ typedef struct {
     uint8_t data[8];
 } motor_guard_slot_t;
 
+/* Heartbeat timing of the latest lease, in device uptime ms (0 = not yet).
+ * Kept after a trip until the next accepted arm so a diagnostic read can
+ * tell a first heartbeat that never arrived from a gap during control. */
+typedef struct {
+    uint32_t arm_ms;         /* last accepted arm */
+    uint32_t first_renew_ms; /* first renewal that extended this lease */
+    uint32_t last_renew_ms;  /* latest renewal that extended this lease */
+    uint32_t renews;         /* renewals that extended this lease */
+    uint32_t max_gap_ms;     /* longest arm/renew to renew interval that still extended it */
+    uint32_t trip_ms;        /* trip seen by the owner check or a renewal/arm/stop command */
+    uint32_t trip_reason;    /* MOTOR_GUARD_REASON_* of the trip ending this lease */
+    uint32_t late_renew_ms;  /* first renewal that arrived after a timeout trip */
+} motor_guard_timing_t;
+
 typedef struct {
     motor_guard_slot_t slot[MOTOR_GUARD_SLOTS];
+    motor_guard_timing_t timing;
     int64_t deadline_ms;
     uint8_t reason;       /* last trip reason */
     uint8_t sent, failed; /* stop-frame results of the current trip */
@@ -70,5 +85,7 @@ void motor_guard_result(motor_guard_t *g, const motor_guard_frame_t *frame, bool
 /* True once after any trip: the owner discards queued CAN commands so a
  * setpoint queued before the trip cannot follow the stop frame. */
 bool motor_guard_take_flush(motor_guard_t *g);
-/* Fills the next asynchronous event (token 0): trip, then completion. */
+/* Fills the next asynchronous event (token 0): trip, then completion.
+ * A trip event (status 1) carries the lease's heartbeat summary: u16@12 ms
+ * from the arm to the first renewal (0xFFFF none), u16@14 renewals. */
 bool motor_guard_report(motor_guard_t *g, uint8_t reply[20]);

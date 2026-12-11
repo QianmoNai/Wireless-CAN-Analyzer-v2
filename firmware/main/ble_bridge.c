@@ -900,6 +900,7 @@ void ble_bridge_guard_result(const motor_guard_frame_t *frame, bool success)
     portEXIT_CRITICAL(&guard_lock);
     guard_publish_reports();
 }
+void ble_bridge_guard_timing(motor_guard_timing_t *out){portENTER_CRITICAL(&guard_lock);*out=motor_guard.timing;portEXIT_CRITICAL(&guard_lock);}
 void ble_bridge_guard_trip(uint8_t reason){portENTER_CRITICAL(&guard_lock);motor_guard_trip(&motor_guard,reason);portEXIT_CRITICAL(&guard_lock);}
 bool ble_bridge_guard_pending_ready(unsigned ready_mask){portENTER_CRITICAL(&guard_lock);bool pending=motor_guard_pending_ready(&motor_guard,ready_mask);portEXIT_CRITICAL(&guard_lock);return pending;}
 

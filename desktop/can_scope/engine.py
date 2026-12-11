@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import json
 import re
 import time
-from .protocol import packet, u32, setting_command, can_command, ipv4, device_settings_command, device_settings_status, ble_pairing_command, ble_pairing_status, wifi_commands
+from .protocol import WriteRefused, packet, u32, setting_command, can_command, ipv4, device_settings_command, device_settings_status, ble_pairing_command, ble_pairing_status, wifi_commands
 from .transports import BleTransport, LanTransport, scan_ble, discover
 from .usb_transport import UsbTransport, scan_usb, usb_identity, resolve_usb
 from .polling_status import message as polling_message
@@ -26,6 +26,12 @@ USB_WIFI_POLL_SECONDS = .2
 # (reload, crash, hang) releases control from the Python side.
 CONTROL_TICK = .005
 GUARD_RENEW_SECONDS = .1
+# The first renewal's OK must come back while the lease it renewed is still
+# running: the device processed it no earlier than it was sent, so an answer
+# within this window (the 300 ms lease less a margin for the enable frame and
+# the next renewal) proves the lease is live. A later OK may describe a lease
+# that has already expired, with its trip notice still on the way.
+FIRST_RENEW_REPLY_SECONDS = .25
 CONTROL_UI_TIMEOUT = 3.0  # hidden Chromium pages throttle timers to ~1 Hz
 CONTROL_STOP_TIMEOUT = .5
 GUARD_BUSY_WAIT = 2.0
@@ -109,6 +115,18 @@ class Channel:
         self.usb_wifi_operation = None
         self.developer = False
         self.control = None
+        # A trip event seen while an arm is waiting for its reply. The reply
+        # and the trip can arrive in one receive batch, before control_arm()
+        # resumes and installs the session.
+        self.arming = False
+        self.arm_trip = None
+        # Every submitted arm gets a sequence number. A stop or developer mode
+        # switch-off, at the moment it is submitted, invalidates every arm
+        # submitted before it, also one still waiting for the control lock or
+        # with its enable frame waiting for the write lock.
+        self.arm_seq = 0
+        self.stop_seq = 0
+        self.stop_reason = ''
         self.control_lock = asyncio.Lock()
         # Serializes every transport write of this channel (owner, UART,
         # motor control): one write in flight, in submission order.
@@ -210,7 +228,8 @@ class Channel:
             return
         if name in ('developerMode', 'motorControl'):
             # Out of band: a stop never waits behind scans, ACK waits or OTA.
-            task = asyncio.create_task(self.control_command(name, args))
+            args = self.control_submitted(name, args)
+            task = asyncio.create_task(self.control_command(name, args, submitted=True))
             self.control_tasks.add(task)
             task.add_done_callback(self.control_tasks.discard)
             return
@@ -317,15 +336,29 @@ class Channel:
             finally:
                 self.current = None
 
-    async def write(self, p, control=None):
+    async def write(self, p, control=None, deadline=None):
         async with self.write_lock:
             if not self.ready or not self.transport:
                 raise ConnectionError('请先连接设备')
             # Streaming setpoints and renewals belong to one control session:
-            # once control_release() cleared it, none may follow its stop.
-            if control is not None and self.control is not control:
+            # once control_release() cleared it, or a stop was submitted for
+            # it, none may follow its stop.
+            def allowed():
+                return ((control is None or (self.control is control and
+                                             control.get('seq', float('inf')) > self.stop_seq)) and
+                        (deadline is None or time.monotonic() < deadline))
+            if not allowed():
                 return False
-            await self.transport.write(p)
+            if control is None and deadline is None:
+                await self.transport.write(p)
+                return True
+            # The transport may wait on its own lock (the LAN heartbeat, a
+            # GATT write in flight): it checks again after that last lock,
+            # right before the frame reaches the link.
+            try:
+                await self.transport.write(p, gate=allowed)
+            except WriteRefused:
+                return False
             return True
 
     async def acknowledge(self, p, kind, key, timeout=2):
@@ -1118,7 +1151,23 @@ class Channel:
         else:
             self.emit('hostWifiScan', dict(scanning=False, rows=rows))
 
-    async def control_command(self, name, args):
+    def control_submitted(self, name, args):
+        """Runs synchronously when a control command is submitted, before it
+        waits for the control lock. Numbers arms; a stop or developer mode
+        switch-off invalidates every takeover submitted before it."""
+        request = args[0] if isinstance(args, list) and len(args) == 1 else None
+        if name == 'motorControl' and isinstance(request, dict) and request.get('op') == 'arm' and '_seq' not in request:
+            self.arm_seq += 1
+            return [dict(request, _seq=self.arm_seq)]
+        if (name == 'developerMode' and args == [False] or
+                name == 'motorControl' and isinstance(request, dict) and request.get('op') == 'stop'):
+            self.stop_seq = self.arm_seq
+            self.stop_reason = '开发者模式已关闭' if name == 'developerMode' else '已停止'
+        return args
+
+    async def control_command(self, name, args, submitted=False):
+        if not submitted:
+            args = self.control_submitted(name, args)
         try:
             async with self.control_lock:
                 if name == 'developerMode':
@@ -1138,7 +1187,7 @@ class Channel:
                     if self.control:
                         self.control['seen'] = time.monotonic()
                 elif op == 'arm':
-                    await self.control_arm(request.get('target'), request.get('key'))
+                    await self.control_arm(request.get('target'), request.get('key'), request.get('_seq'))
                 elif op == 'readMode':
                     await self.control_read_mode(request.get('target'))
                 elif op in ('setpoint', 'action'):
@@ -1179,11 +1228,13 @@ class Channel:
     def guard_report(self, p):
         """Asynchronous guard events: a trip, then the stop frames' CAN result."""
         reason = mc.GUARD_REASONS.get(p[4]) or '设备端看门狗已触发'
-        if p[2] == mc.GUARD_TRIPPED and self.control:
+        if p[2] == mc.GUARD_TRIPPED and not self.control and self.arming:
+            self.arm_trip = p
+        elif p[2] == mc.GUARD_TRIPPED and self.control:
             dji = self.control['target'].family == 'dji'
             self.control = None
             self.emit('motorControl', dict(armed=False, tripped=True,
-                message=reason + '；保护已触发，设备正在发送' + ('零给定' if dji else '失能') + '帧，等待发送结果'))
+                message=reason + mc.guard_heartbeats(p) + '；保护已触发，设备正在发送' + ('零给定' if dji else '失能') + '帧，等待发送结果'))
         elif p[2] == mc.GUARD_DONE:
             sent, failed = p[6], p[7]
             message = (f'设备端停止帧：{sent} 帧收到 CAN ACK' if sent else '设备端停止帧未收到 CAN ACK') + \
@@ -1193,16 +1244,16 @@ class Channel:
             self.emit('motorControl', dict(armed=control is not None, key=control['key'] if control else '',
                                            info=True, stopFailed=bool(failed or not sent), message=message))
 
-    async def control_write(self, identifier, data):
+    async def control_write(self, identifier, data, deadline=None):
         control = self.control
         if not control:
             raise ValueError('请先接管电机')
         # Token 0: these frames never enter the manual-send result table.
         # Bound to this control session: nothing is sent after its release.
-        if not await self.write(can_command(identifier, data, channel=control['target'].channel, token=0), control):
+        if not await self.write(can_command(identifier, data, channel=control['target'].channel, token=0), control, deadline):
             raise ValueError('电机控制已停止，未发送')
 
-    async def control_arm(self, raw, key):
+    async def control_arm(self, raw, key, seq=None):
         if not self.developer:
             raise ValueError('请先在设置中开启开发者模式')
         if not self.ready or not self.transport:
@@ -1214,6 +1265,19 @@ class Channel:
         target = mc.Target(raw)
         if self.control:
             await self.control_release('已切换控制对象')
+        if seq is None:  # called directly, not through control_command
+            self.arm_seq += 1
+            seq = self.arm_seq
+        if seq <= self.stop_seq:
+            self.emit('motorControl', dict(armed=False, message=self.stop_reason + '，未接管'))
+            return
+        self.arming, self.arm_trip = True, None
+        try:
+            await self.control_arm_session(target, key, seq)
+        finally:
+            self.arming, self.arm_trip = False, None
+
+    async def control_arm_session(self, target, key, seq):
         generation = self.epoch
         stop_id, stop_data = target.stop_frame()
         deadline = time.monotonic() + GUARD_BUSY_WAIT
@@ -1233,17 +1297,98 @@ class Channel:
             raise ValueError('设备拒绝启用断线保护：' + (mc.GUARD_REASONS.get(reply[4]) or f'状态 {reply[2]}'))
         if self.closed or generation != self.epoch or not self.ready:
             raise ConnectionError('连接已变化，未接管')  # disconnect tripped the guard
+        # The device started its 300 ms lease when it accepted the arm, and
+        # the reply already spent part of it on the link: renew right away,
+        # ahead of any motor frame. This first renewal carries a token so the
+        # device answers it; only an OK answer with slot 0 still armed confirms
+        # the lease. A trip, refusal, lost link or missing answer cancels the
+        # takeover before the enable frame or a setpoint goes out.
+        failure = None
+        if self.arm_trip is None:
+            sent_at, token = time.monotonic(), self.next_token()
+            try:
+                renew = await self.acknowledge(mc.guard_renew(token), mc.GUARD_EVENT, token,
+                                               timeout=FIRST_RENEW_REPLY_SECONDS)
+            except TimeoutError:
+                failure = f'首条心跳未在 {FIRST_RENEW_REPLY_SECONDS * 1000:.0f} ms 内得到设备确认'
+            except Exception:
+                failure = '首条心跳发送失败'
+            else:
+                age = time.monotonic() - sent_at
+                if age >= FIRST_RENEW_REPLY_SECONDS:
+                    failure = f'首条心跳确认过晚（{age * 1000:.0f} ms），租约可能已到期'
+                elif renew[2] != mc.GUARD_OK or not renew[3] & 1:
+                    failure = '设备拒绝首条心跳：' + (mc.GUARD_REASONS.get(renew[4]) or f'状态 {renew[2]}') + \
+                        (mc.guard_heartbeats(renew) if renew[2] == mc.GUARD_TRIPPED else '')
+        if self.arm_trip is not None:
+            trip = self.arm_trip
+            failure = (mc.GUARD_REASONS.get(trip[4]) or '设备端看门狗已触发') + mc.guard_heartbeats(trip) + \
+                '：接管确认后保护立即触发'
+        if failure is None and (self.closed or generation != self.epoch or not self.ready):
+            raise ConnectionError('连接已变化，未接管')  # disconnect tripped the guard
+        if seq <= self.stop_seq:
+            # The user stopped while the device was confirming: withdraw the
+            # lease and report the stop, without an enable frame or setpoint.
+            cancel = self.stop_reason
+            try:
+                await self.write(mc.guard_stop(self.next_token()))
+            except Exception:
+                pass
+            self.emit('motorControl', dict(armed=False, message=cancel + '，接管尚未确认，已撤回看门狗，未发送使能或给定'))
+            return
+        if failure is not None:
+            # Withdraw the lease in case the device still holds it; no motor frame went out.
+            try:
+                await self.write(mc.guard_stop(self.next_token()))
+            except Exception:
+                pass
+            raise ValueError(failure + '，已停止接管，未发送使能或给定')
         now = time.monotonic()
-        self.control = dict(target=target, key=key if isinstance(key, str) else '', frame=None, hz=0,
-                            next_at=now, renew_at=now + GUARD_RENEW_SECONDS, seen=now)
+        control = self.control = dict(target=target, key=key if isinstance(key, str) else '', frame=None, hz=0,
+                                      next_at=now, renew_at=sent_at + GUARD_RENEW_SECONDS, seen=now, seq=seq)
+        # The confirmed first renewal licenses the first motor frame only
+        # within its window, checked again when the frame reaches the
+        # transport: a silent renewal written meanwhile is no confirmation.
+        valid_until = sent_at + FIRST_RENEW_REPLY_SECONDS
         enable = target.enable_frame()
         if enable:
             try:
-                await self.control_write(*enable)
+                sent = await self.write(can_command(*enable, channel=target.channel, token=0), control, valid_until)
             except Exception as exc:
-                await self.control_release('使能指令发送失败（' + (str(exc) or type(exc).__name__) + '）')
-                raise ValueError('使能指令发送失败，已停止接管') from None
-        self.emit('motorControl', dict(armed=True, key=self.control['key'], streaming=False,
+                # Handed to the transport, or the link failed under it: the
+                # enable frame may have gone out. Stop the motor as for any
+                # failed control write, including the direct disable frame.
+                if self.control is not control:
+                    return  # tripped or released meanwhile; that path already reported it
+                # control_release reports whether its stop writes went out.
+                await self.control_release('使能指令发送结果未知（' + (str(exc) or type(exc).__name__) + '）')
+                raise ValueError('使能指令发送结果未知，接管已结束') from None
+            if not sent:
+                # Refused before any byte reached the link: definitely not sent.
+                if self.control is not control:
+                    return  # tripped or released meanwhile; that path already reported it
+                if seq <= self.stop_seq:
+                    await self.control_release(self.stop_reason + '，未发送使能')
+                    return
+                self.control = None
+                try:
+                    await self.write(mc.guard_stop(self.next_token()))
+                except Exception:
+                    pass
+                raise ValueError(f'首条心跳确认后 {(time.monotonic() - sent_at) * 1000:.0f} ms 仍未发出使能，'
+                                 '租约确认已过期，已停止接管，未发送使能或给定')
+        elif time.monotonic() >= valid_until and self.control is control:
+            self.control = None
+            try:
+                await self.write(mc.guard_stop(self.next_token()))
+            except Exception:
+                pass
+            raise ValueError('首条心跳确认已过期，已停止接管，未发送给定')
+        if self.control is not control:
+            return  # tripped or released meanwhile; that path already reported it
+        if seq <= self.stop_seq:
+            return  # the submitted stop releases it
+        self.emit('motorControl', dict(armed=True, key=control['key'], streaming=False,
             message=('已接管并发送使能指令' if enable else '已接管')+f'；断线或 {mc.GUARD_TIMEOUT_MS} ms 无心跳时设备会自动发送停止帧'))
 
     async def control_read_mode(self, raw):

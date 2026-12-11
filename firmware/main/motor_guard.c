@@ -33,6 +33,15 @@ static void guard_status(const motor_guard_t *g, uint8_t reply[20], uint8_t resu
     reply[6] = g->sent;
     reply[7] = g->failed;
     guard_put_u32(reply + 8, MOTOR_GUARD_TIMEOUT_MS);
+    if (result == MOTOR_GUARD_TRIPPED) {
+        const motor_guard_timing_t *t = &g->timing;
+        uint32_t first = t->first_renew_ms ? t->first_renew_ms - t->arm_ms : 0xffff;
+        uint32_t renews = t->renews;
+        if (first > 0xffff) first = 0xfffe;
+        if (renews > 0xffff) renews = 0xffff;
+        reply[12] = first; reply[13] = first >> 8;
+        reply[14] = renews; reply[15] = renews >> 8;
+    }
     guard_put_u32(reply + 16, token);
 }
 
@@ -58,17 +67,23 @@ bool motor_guard_trip(motor_guard_t *g, uint8_t reason)
         s->attempts = 0;
     }
     g->reason = reason;
+    g->timing.trip_reason = reason;
     g->report = true;
     g->done = false;
     g->flush = true;
     return true;
 }
 
+static void guard_trip_at(motor_guard_t *g, uint8_t reason, int64_t now_ms)
+{
+    if (motor_guard_trip(g, reason)) g->timing.trip_ms = (uint32_t)now_ms;
+}
+
 void motor_guard_check(motor_guard_t *g, int64_t now_ms, bool connected)
 {
     if (!motor_guard_armed(g)) return;
-    if (!connected) motor_guard_trip(g, MOTOR_GUARD_REASON_LINK);
-    else if (now_ms >= g->deadline_ms) motor_guard_trip(g, MOTOR_GUARD_REASON_TIMEOUT);
+    if (!connected) guard_trip_at(g, MOTOR_GUARD_REASON_LINK, now_ms);
+    else if (now_ms >= g->deadline_ms) guard_trip_at(g, MOTOR_GUARD_REASON_TIMEOUT, now_ms);
 }
 
 bool motor_guard_command(motor_guard_t *g, const uint8_t p[20], int64_t now_ms,
@@ -100,6 +115,8 @@ bool motor_guard_command(motor_guard_t *g, const uint8_t p[20], int64_t now_ms,
         s->attempts = 0;
         memcpy(s->data, p + 8, 8);
         g->deadline_ms = now_ms + MOTOR_GUARD_TIMEOUT_MS;
+        memset(&g->timing, 0, sizeof(g->timing));
+        g->timing.arm_ms = (uint32_t)now_ms;
         guard_status(g, reply, MOTOR_GUARD_OK, MOTOR_GUARD_REASON_NONE, token);
         return true;
     }
@@ -108,16 +125,24 @@ bool motor_guard_command(motor_guard_t *g, const uint8_t p[20], int64_t now_ms,
         /* A late renewal finds the lease expired even if the owner has not
          * looked yet: it trips instead of extending. */
         motor_guard_check(g, now_ms, true);
+        motor_guard_timing_t *t = &g->timing;
         if (!motor_guard_armed(g)) {
+            if (t->arm_ms && t->trip_reason == MOTOR_GUARD_REASON_TIMEOUT && !t->late_renew_ms)
+                t->late_renew_ms = (uint32_t)now_ms;
             guard_status(g, reply, MOTOR_GUARD_TRIPPED, g->reason, token);
             return true;
         }
+        uint32_t now = (uint32_t)now_ms, gap = now - (t->last_renew_ms ? t->last_renew_ms : t->arm_ms);
+        if (!t->first_renew_ms) t->first_renew_ms = now;
+        t->last_renew_ms = now;
+        if (t->renews < UINT32_MAX) t->renews++;
+        if (gap > t->max_gap_ms) t->max_gap_ms = gap;
         g->deadline_ms = now_ms + MOTOR_GUARD_TIMEOUT_MS;
         guard_status(g, reply, MOTOR_GUARD_OK, MOTOR_GUARD_REASON_NONE, token);
         return true;
     }
     if (op == MOTOR_GUARD_OP_STOP) {
-        motor_guard_trip(g, MOTOR_GUARD_REASON_STOP);
+        guard_trip_at(g, MOTOR_GUARD_REASON_STOP, now_ms);
         g->report = false; /* the reply below is the trip report */
         guard_status(g, reply, MOTOR_GUARD_OK, MOTOR_GUARD_REASON_STOP, token);
         return true;

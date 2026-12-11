@@ -1227,7 +1227,8 @@ public class MainActivity extends Activity {
         ControlEvent event;
         while((event=controlEvents.poll())!=null){
             if(event.source!=gatt||event.lanSource!=lan||event.session!=generation||!ready)continue;
-            if(event.ack!=null&&(event.ack[1]&255)==MotorControl.GUARD_EVENT){motor.event(event.ack,event.arrived);continue;}
+            // The guard checks reply age when it acts on it, not when the reply was queued.
+            if(event.ack!=null&&(event.ack[1]&255)==MotorControl.GUARD_EVENT){motor.event(event.ack,SystemClock.elapsedRealtime());continue;}
             if(event.ack!=null){
                 java.nio.ByteBuffer b=java.nio.ByteBuffer.wrap(event.ack).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 int id=b.getInt(4),hz=b.getInt(8),actual=b.getInt(12),token=b.getInt(16),reason=event.ack[2]&255;
@@ -1238,8 +1239,10 @@ public class MainActivity extends Activity {
             if(event.sequence!=writeSequence)continue;
             // Re-arbitrate after every write: pending stops and due renewals go before
             // the next manual command (its fragments still go out back to back).
-            if(motorInFlight){motorInFlight=false;motor.written(event.status,event.arrived);pumpMotor(event.arrived);manualWrites.resume(event.arrived);continue;}
-            if(manualWrites.onWriteResult(event.status,event.arrived)){pumpMotor(event.arrived);manualWrites.resume(event.arrived);continue;}
+            // A new motor write is released by the clock of now, not of the queued
+            // callback: the first-renewal window must hold when the frame goes out.
+            if(motorInFlight){motorInFlight=false;motor.written(event.status,event.arrived);pumpMotor(SystemClock.elapsedRealtime());manualWrites.resume(event.arrived);continue;}
+            if(manualWrites.onWriteResult(event.status,event.arrived)){pumpMotor(SystemClock.elapsedRealtime());manualWrites.resume(event.arrived);continue;}
             if(!writing)continue;
             writing=false;
             FeedbackQueries.Request request=currentQueryWrite;currentQueryWrite=null;

@@ -46,6 +46,18 @@ final class MotorControl {
         }
     }
 
+    /**
+     * Heartbeat summary of a trip event (status 1): u16@12 ms from the arm to the
+     * first renewal (0xFFFF none), u16@14 renewals. Older firmware leaves both
+     * zero, which no lease produces, and gets no summary.
+     */
+    static String guardHeartbeats(byte[] p) {
+        int first = (p[12] & 255) | (p[13] & 255) << 8, renews = (p[14] & 255) | (p[15] & 255) << 8;
+        if (first == 0xFFFF) return "（设备记录：接管后未处理到任何心跳）";
+        if (first == 0 && renews == 0) return "";
+        return "（设备记录：接管后 " + first + (first == 0xFFFE ? "+" : "") + " ms 处理首条心跳，共处理 " + renews + " 条）";
+    }
+
     static byte[] packet(int kind, int a, int b, int x, int token) {
         ByteBuffer p = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN);
         p.put((byte) 1).put((byte) kind).put((byte) a).put((byte) b).putInt(x).putInt(0).putInt(0).putInt(token);

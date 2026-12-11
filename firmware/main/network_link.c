@@ -303,6 +303,10 @@ static bool tls_diagnostic_reply(esp_tls_t *tls,uint32_t token){
  if(esp_wifi_sta_get_rssi(&rssi)!=ESP_OK)rssi=INT32_MIN;
  wifi_diag_set(WD_WIFI_RSSI,(uint32_t)rssi,WD_NOW_SEQUENCE);
  wifi_diag_set(WD_WIFI_PHY_MODE,esp_wifi_sta_get_negotiated_phymode(&phy)==ESP_OK?(uint32_t)phy:WD_UNKNOWN,WD_NOW_SEQUENCE);
+ motor_guard_timing_t guard;ble_bridge_guard_timing(&guard);
+ const uint32_t guard_values[]={guard.arm_ms,guard.first_renew_ms,guard.last_renew_ms,guard.renews,
+  guard.max_gap_ms,guard.trip_ms,guard.trip_reason,guard.late_renew_ms};
+ for(unsigned i=0;i<sizeof(guard_values)/sizeof(*guard_values);i++)wifi_diag_set(WD_GUARD_ARM_MS+i,guard_values[i],WD_NOW_SEQUENCE);
  wifi_diag_snapshot_t snapshot;wifi_diag_snapshot(&snapshot);
  uint8_t frames[(WD_FIELDS+1)*20];
  size_t n=wifi_diag_frames(&snapshot,token,frames,sizeof(frames));

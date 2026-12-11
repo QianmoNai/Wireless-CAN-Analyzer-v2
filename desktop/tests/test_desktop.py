@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch, AsyncMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from can_scope.protocol import can_command, packet, u32, setting_command, wifi_commands, ipv4, device_settings_command, device_settings_status, decode_can_fd_fragment
+from can_scope.protocol import WriteRefused, can_command, packet, u32, setting_command, wifi_commands, ipv4, device_settings_command, device_settings_status, decode_can_fd_fragment
 from can_scope.engine import Channel
 from can_scope.transports import LanTransport, BleTransport
 from can_scope.usb_transport import UsbTransport
@@ -98,7 +98,9 @@ class FakeTransport:
         self.channel, self.writes = channel, []
         self.closed = False
         self.confirm = True
-    async def write(self, p):
+    async def write(self, p, gate=None):
+        if gate is not None and not gate():
+            raise WriteRefused()
         self.writes.append(p)
         if not self.confirm:
             return

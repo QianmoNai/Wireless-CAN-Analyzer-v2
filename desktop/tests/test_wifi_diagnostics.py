@@ -62,6 +62,13 @@ class WifiDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
             short.receive(frame(i,4,token=132,count=56))
         short.receive(frame(56,4,token=132,count=56))
         self.assertEqual(len((await short.future)['fields']),56)
+        heap_only=Snapshot(134)
+        heap_only.receive(frame(255,1,444,8,token=134,count=72))
+        for i in range(72):
+            heap_only.receive(frame(i,4,token=134,count=72))
+        result=await heap_only.future
+        self.assertIn('handshake_alloc_failures',result['fields'])
+        self.assertNotIn('guard_arm_ms',result['fields'])
         unknown=Snapshot(133)
         unknown.receive(frame(255,1,444,8,token=133,count=60))
         with self.assertRaises(ValueError):await unknown.future

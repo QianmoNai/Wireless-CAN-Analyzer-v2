@@ -108,6 +108,7 @@ python3 scripts/dual-uart-measure.py --self-test
 python3 tests/test_build_scripts.py
 python3 tests/test_asset_routes.py
 python3 tests/test_request_codes.py
+python3 tests/test_android_motor_clock.py
 python3 tests/test_panel_font.py
 python3 tests/test_panel_dma.py
 python3 tests/test_serial_hardware.py

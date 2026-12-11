@@ -32,6 +32,8 @@ void ble_bridge_set_motor_busy(bool busy);
 void ble_bridge_guard_poll(int64_t now_ms, bool connected, bool *flush);
 bool ble_bridge_guard_take(unsigned ready_mask, motor_guard_frame_t *frame);
 void ble_bridge_guard_result(const motor_guard_frame_t *frame, bool success);
+/* Heartbeat timing of the latest motor-guard lease (see motor_guard_timing_t). */
+void ble_bridge_guard_timing(motor_guard_timing_t *out);
 void ble_bridge_guard_trip(uint8_t reason);
 bool ble_bridge_guard_pending_ready(unsigned ready_mask);
 static inline uint32_t wire_u32(const uint8_t *p) {

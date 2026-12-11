@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 from .usb_protocol import Decoder, encode, HELLO, PING, BYE
-from .protocol import device_settings_command, device_settings_status
+from .protocol import WriteRefused, device_settings_command, device_settings_status
 
 HANDSHAKE_TIMEOUT = 4.0
 HANDSHAKE_INTERVAL = 0.5
@@ -48,8 +48,17 @@ def open_port(device):
     return open_native_port(device)
 
 
-async def _write_serial_once(port, frame):
-    pending = asyncio.create_task(asyncio.to_thread(port.write, frame))
+async def _write_serial_once(port, frame, gate=None):
+    """Writes in a worker thread. A gate is checked in that thread right before
+    port.write: the worker pool can queue the call long after the event loop
+    let it through. Returns None when the gate refused (nothing written)."""
+    def work():
+        # gate() only reads plain attributes and a monotonic clock, which the
+        # GIL makes atomic; the event loop is the only writer of that state.
+        if gate is not None and not gate():
+            return None
+        return port.write(frame)
+    pending = asyncio.create_task(asyncio.to_thread(work))
     try:
         return await asyncio.shield(pending)
     except asyncio.CancelledError:
@@ -227,16 +236,22 @@ class UsbTransport:
         except Exception as e:
             self.lost(str(e))
 
-    async def write(self, payload):
+    async def write(self, payload, gate=None):
         async with self.lock:
             if self.closed or self.failed or not self.port or not self.port.is_open:
                 raise ConnectionError('USB 未连接')
+            if gate is not None and not gate():
+                raise WriteRefused()
             frame = encode(self.session, payload)
             try:
                 # Bound blocking serial writes away from the control event loop.
-                count = await _write_serial_once(self.port, frame)
+                count = await _write_serial_once(self.port, frame, gate)
+                if count is None:
+                    raise WriteRefused()  # refused in the worker: nothing written, link intact
                 if count != len(frame):
                     raise ConnectionError('USB 写入不完整，结果未知；请重新连接')
+            except WriteRefused:
+                raise
             except Exception:
                 self.lost('USB 写入失败，结果未知；请重新连接')
                 raise
