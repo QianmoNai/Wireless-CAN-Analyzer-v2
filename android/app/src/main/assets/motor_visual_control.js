@@ -107,7 +107,16 @@ function step(s,c,st,m,dt){
  if(s.driveMode==='posvel')return{p:clamp(st.start+st.ref,-s.pMax,s.pMax),v:clamp(speedLimit,0,s.speedMax)};
  return{p:0,v:0,kp:0,kd:0,t:clamp(output,-outLimit,outLimit)};
 }
-const api={spec,pidStep,ramp,unwrap,step,DM_MODES,KIND_NAMES};
+// +/- step: a power of ten near 1 % of the target span (fine / medium / coarse
+// = ×0.1 / ×1 / ×10), so each press moves the target by a round, small amount.
+const NUDGE_SCALES=[.1,1,10];
+function nudgeStep(lo,hi,scale){
+ const span=hi-lo;if(!(span>0))return 0;
+ return Number((10**Math.floor(Math.log10(span/100))*(scale||1)).toPrecision(1));
+}
+// Exactly one step from the current value, without float noise (0.3 − 0.1 = 0.2).
+function nudgeTarget(value,step,dir){return Number((value+dir*step).toPrecision(12))}
+const api={spec,pidStep,ramp,unwrap,step,nudgeStep,nudgeTarget,NUDGE_SCALES,DM_MODES,KIND_NAMES};
 root.MotorVisual=api;
 if(typeof module!=='undefined')module.exports=api;
 if(typeof document==='undefined'||!document.getElementById('view-detail'))return;
@@ -116,6 +125,7 @@ if(typeof document==='undefined'||!document.getElementById('view-detail'))return
 // Position unwrapping and the stale-feedback check need dense feedback.
 const PID_MAX=1e6,MIN_SAMPLE_HZ=50,STALE_MS=300,FIRST_FEEDBACK_MS=800,KEEPALIVE_MS=250,TTL_MS=300,MODE_READ_MS=1200,HISTORY_MS=10000;
 let developer=false,motor=null,key='',driveMode=null,modeSource='',modeTimer=0,modeTries=0,modeWaitSince=0;
+let nudgeScale=1,nudgeRepeat=0,nudgeRepeated=false;
 let faultSamples=0,faultStamp=0,phase='idle',settings=null,sp=null,loop=0,keepalive=0,housekeeping=0,st=null,armedAt=0,lastTick=0,lastSample=0,history=[];
 const send=request=>{if(typeof root.motorControlSend==='function')root.motorControlSend(request)};
 const el=id=>document.getElementById(id);
@@ -131,7 +141,8 @@ panel.innerHTML='<div class="section-row"><h3>可视化控制 · 开发者模式
  '<svg class="mvc-trend" id="mvcTrend" viewBox="0 0 400 90" preserveAspectRatio="none" aria-label="目标与实际曲线（10 秒）"><path class="mvc-zero" id="mvcTrendZero"/><path class="mvc-target" id="mvcTrendTarget"/><path class="mvc-actual" id="mvcTrendActual"/></svg>'+
  '<div class="mvc-legend"><span class="mvc-target-key">目标</span><span class="mvc-actual-key">实际</span><span id="mvcTrendScale"></span></div>'+
  '<label class="mvc-target-row" for="mvcTarget"><span id="mvcTargetLabel">目标</span><input id="mvcTarget" type="range" step="any"><input id="mvcTargetNumber" class="query-hz" type="number" step="any" inputmode="decimal" aria-label="目标数值"></label>'+
- '<div class="quick-grid mvc-nudges"><button type="button" class="secondary" data-nudge="-1">−</button><button type="button" class="secondary" id="mvcZero">归零</button><button type="button" class="secondary" data-nudge="1">＋</button></div>'+
+ '<div class="quick-grid mvc-nudges"><button type="button" class="secondary" data-nudge="-1" id="mvcMinus">−</button><button type="button" class="secondary" id="mvcZero">归零</button><button type="button" class="secondary" data-nudge="1" id="mvcPlus">＋</button></div>'+
+ '<div class="mvc-step-row"><span>步进</span><div class="ios-segmented mvc-steps" id="mvcSteps" role="group" aria-label="加减步进">'+NUDGE_SCALES.map(s=>'<button type="button" data-scale="'+s+'"></button>').join('')+'</div></div>'+
  '<details class="motor-limits mvc-settings"><summary>限幅与安全</summary><div class="form-grid" id="mvcLimits"></div><div class="field"><label for="mvcRate">控制频率</label><select id="mvcRate"><option value="50" selected>50 Hz</option><option value="100">100 Hz</option></select></div><p class="hint">超出转速限幅 1.5 倍、偏离接管位置超过行程 1.1 倍、反馈超过 '+STALE_MS+' ms 未更新、控制循环停止 '+TTL_MS+' ms，都会立即停机。</p></details>'+
  '<details class="motor-limits mvc-settings" id="mvcPidBox"><summary>PID 参数（上位机）</summary><div class="form-grid" id="mvcPid"></div><p class="hint">位置环输出目标转速，转速环输出电流 / 电压 / 扭矩；积分带抗饱和，微分作用于测量值。修改即时生效，并按电机和驱动器模式自动保存（连同限幅、控制方式、控制频率），随「导出配置」一起备份、导入后恢复。</p></details>'+
  '<div class="quick-grid mvc-actions"><button type="button" class="primary" id="mvcArm">接管并开始控制</button><button type="button" class="secondary" id="mvcClear" hidden>清除错误</button></div>'+
@@ -296,11 +307,21 @@ function blocker(){
 function configureTarget(){
  const [lo,hi,unit,label]=targetRange(),t=el('mvcTarget'),n=el('mvcTargetNumber');
  settings.target=clamp(settings.target,lo,hi);
- t.min=n.min=lo;t.max=n.max=hi;t.step=n.step=(hi-lo)/400||'any';t.value=n.value=Number(settings.target.toFixed(4));
+ t.min=n.min=lo;t.max=n.max=hi;t.step=(hi-lo)/400||'any';n.step='any';t.value=n.value=Number(settings.target.toFixed(4));
+ configureNudges();
  el('mvcTargetLabel').textContent=label+' · '+unit;
  for(const b of el('mvcKinds').children)b.setAttribute('aria-pressed',String(b.dataset.kind===settings.kind));
  el('mvcOutputLabel').textContent=sp&&sp.host?'输出 · '+sp.outUnit:'发送';
 }
+function currentNudge(scale){const [lo,hi]=targetRange();return nudgeStep(lo,hi,scale===undefined?nudgeScale:scale)}
+function configureNudges(){
+ const unit=targetRange()[2],stepNow=currentNudge();
+ el('mvcMinus').textContent='− '+number(stepNow,6);el('mvcPlus').textContent='＋ '+number(stepNow,6);
+ el('mvcMinus').setAttribute('aria-label','减少 '+number(stepNow,6)+' '+unit);el('mvcPlus').setAttribute('aria-label','增加 '+number(stepNow,6)+' '+unit);
+ for(const b of el('mvcSteps').children){const s=Number(b.dataset.scale);b.textContent=number(currentNudge(s),6)+' '+unit;b.setAttribute('aria-pressed',String(s===nudgeScale))}
+}
+function nudge(dir){const s=currentNudge();if(s>0)setTarget(nudgeTarget(settings.target,s,dir))}
+function stopNudgeRepeat(){clearTimeout(nudgeRepeat);clearInterval(nudgeRepeat);nudgeRepeat=0}
 function setTarget(value){
  const [lo,hi]=targetRange();if(!Number.isFinite(value))return;
  settings.target=clamp(value,lo,hi);el('mvcTarget').value=el('mvcTargetNumber').value=Number(settings.target.toFixed(4));
@@ -326,7 +347,8 @@ function sync(){
  el('mvcReadMode').disabled=!connected||active()||!!modeWaitSince;
  for(const b of el('mvcKinds').children)b.disabled=!ready;
  el('mvcTarget').disabled=el('mvcTargetNumber').disabled=!ready;
- for(const b of panel.querySelectorAll('.mvc-nudges button'))b.disabled=!ready;
+ for(const b of panel.querySelectorAll('.mvc-nudges button,#mvcSteps button'))b.disabled=!ready;
+ if(!ready)stopNudgeRepeat();
  el('mvcRate').disabled=active();
  // The stop button stays on screen while anything could move.
  estop.hidden=!(visible&&active());
@@ -438,7 +460,16 @@ function paint(){
 
 el('mvcTarget').oninput=e=>setTarget(Number(e.target.value));
 el('mvcTargetNumber').onchange=e=>setTarget(Number(e.target.value));
-for(const b of panel.querySelectorAll('[data-nudge]'))b.onclick=()=>{const [lo,hi]=targetRange();setTarget(settings.target+Number(b.dataset.nudge)*(hi-lo)/20)};
+// Tap = one step; hold = repeat (after 400 ms, every 80 ms) until released.
+for(const b of panel.querySelectorAll('[data-nudge]')){
+ const dir=Number(b.dataset.nudge);
+ b.onclick=()=>{if(nudgeRepeated){nudgeRepeated=false;return}nudge(dir)};
+ b.onpointerdown=e=>{if(e.button!==0||b.disabled)return;stopNudgeRepeat();nudgeRepeated=false;
+  nudgeRepeat=setTimeout(()=>{nudgeRepeated=true;nudge(dir);nudgeRepeat=setInterval(()=>{if(b.disabled)return stopNudgeRepeat();nudge(dir)},80)},400)};
+ for(const type of ['pointerup','pointerleave','pointercancel'])b.addEventListener(type,stopNudgeRepeat);
+ b.oncontextmenu=e=>e.preventDefault();
+}
+for(const b of el('mvcSteps').children)b.onclick=()=>{nudgeScale=Number(b.dataset.scale);if(settings)configureNudges()};
 el('mvcZero').onclick=()=>setTarget(0);
 el('mvcRate').onchange=saveTuning;
 el('mvcArm').onclick=arm;

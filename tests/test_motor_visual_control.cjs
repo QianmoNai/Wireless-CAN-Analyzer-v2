@@ -39,6 +39,15 @@ const V=require('../android/app/src/main/assets/motor_visual_control.js');
  const pv=V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},'posvel'),pvState={start:12,ref:0};
  const frame=V.step(pv,{kind:'position',target:3,outLimit:10,speedLimit:2,travel:3.14,speed:{},position:{}},pvState,{pos:0,speed:0},10);
  assert.deepEqual(frame,{p:12.5,v:2},'position-speed target stays inside ±P_MAX');
+ // +/- step: a power of ten near 1 % of the span, ×0.1 / ×1 / ×10.
+ assert.equal(V.nudgeStep(-3000,3000,1),10,'C620 current ±3000: 10 raw (was 300)');
+ assert.deepEqual(V.NUDGE_SCALES.map(s=>V.nudgeStep(-3000,3000,s)),[1,10,100]);
+ assert.equal(V.nudgeStep(-1500,1500,1),10,'speed ±1500 rpm: 10 rpm (was 150)');
+ assert.equal(V.nudgeStep(-36000,36000,1),100,'position ±36000°: 100° (was 3600°)');
+ assert.equal(V.nudgeStep(-5,5,1),.1,'DM speed ±5 rad/s: 0.1 (was 0.5)');
+ assert.equal(V.nudgeStep(-2,2,.1),.001);assert.equal(V.nudgeStep(-3.14,3.14,1),.01,'DM position ±3.14 rad: 0.01 (was 0.314)');
+ assert.equal(V.nudgeStep(0,0,1),0);
+ assert.equal(V.nudgeTarget(.1,.1,1),.2,'no float noise');assert.equal(V.nudgeTarget(.3,.1,-1),.2);assert.equal(V.nudgeTarget(1.234,.01,1),1.244);
 }
 
 const hex=bytes=>bytes.map(b=>b.toString(16).padStart(2,'0')).join('');
@@ -126,6 +135,19 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='9';t.dispatchEvent(new Event('change'))});
   await page.waitForTimeout(300);
   assert((await motorCalls()).filter(c=>c.op==='setpoint').at(-1).values.t<=2,'output limit 2 N·m');
+  // +/- buttons: fine steps (±2 N·m → 0.01), selectable ×0.1 / ×1 / ×10, hold to repeat.
+  const targetNow=()=>page.evaluate(()=>Number(document.getElementById('mvcTargetNumber').value));
+  assert.equal(await targetNow(),2);
+  assert.equal((await page.locator('#mvcPlus').textContent()).trim(),'＋ 0.01');
+  assert.deepEqual(await page.locator('#mvcSteps button').allTextContents(),['0.001 N·m','0.01 N·m','0.1 N·m']);
+  await page.click('#mvcMinus');assert.equal(await targetNow(),1.99);
+  await page.click('#mvcSteps button:nth-child(3)');assert.equal((await page.locator('#mvcMinus').textContent()).trim(),'− 0.1');
+  await page.click('#mvcMinus');assert.equal(await targetNow(),1.89);
+  await page.click('#mvcSteps button:nth-child(1)');await page.click('#mvcPlus');assert.equal(await targetNow(),1.891);
+  await page.click('#mvcSteps button:nth-child(2)');
+  await page.locator('#mvcMinus').hover();await page.mouse.down();await page.waitForTimeout(800);await page.mouse.up();
+  const held=await targetNow();assert(held<1.85&&held>1.5,'holding repeats the step: '+held);
+  await page.waitForTimeout(200);assert.equal(await targetNow(),held,'repeat stops on release');
   // Speed control through the host PID: below target → positive torque.
   await page.click('#mvcKinds button:nth-child(2)');
   await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='2';t.dispatchEvent(new Event('change'))});
