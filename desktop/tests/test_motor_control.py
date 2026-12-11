@@ -2,6 +2,7 @@ import asyncio
 import struct
 import sys
 import unittest
+import unittest.mock
 import time
 from pathlib import Path
 
@@ -450,6 +451,92 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(0xFD, frames)  # so the direct disable follows
         self.assertIn('结果未知', self.errors()[-1])
         self.assertNotIn('未发送使能', self.errors()[-1])
+        release = [e for e in self.control_events() if 'stopSent' in e][-1]
+        self.assertTrue(release['stopSent'])  # the release says what it sent
+        self.assertIsNone(self.channel.control)
+
+    def use_usb(self, queue_delay):
+        """The real UsbTransport over a fake open port; every worker-thread write
+        first waits queue_delay, like a busy default thread pool."""
+        from can_scope import usb_transport
+        usb = usb_transport.UsbTransport(self.channel.receive, lambda message: None)
+        class Port:
+            is_open = True
+            def __init__(self):
+                self.frames = []
+            def write(self, frame):
+                self.frames.append(bytes(frame))
+                return len(frame)
+            def close(self):
+                self.is_open = False
+        usb.port = Port()
+        real = usb_transport.asyncio.to_thread
+        async def queued(func, *args):
+            await asyncio.sleep(queue_delay)
+            return await real(func, *args)
+        patcher = unittest.mock.patch.object(usb_transport.asyncio, 'to_thread', queued)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.channel.transport = usb
+        return usb
+
+    @staticmethod
+    def usb_sent(usb, last_byte):
+        return any(b'\xff' * 7 + bytes([last_byte]) in f for f in usb.port.frames)
+
+    async def test_usb_enable_queued_in_the_worker_past_the_window(self):
+        await self.command('developerMode', True)
+        held = self.transport.held_renew = []
+        task = asyncio.create_task(self.command('motorControl', dict(op='arm', key='k', target=DM)))
+        while not held:
+            await asyncio.sleep(.005)
+        usb = self.use_usb(.32)
+        held[0]()  # timely OK; the enable passes the event-loop checks, then waits for a worker
+        await task
+        self.assertFalse(self.usb_sent(usb, 0xFC))
+        self.assertFalse(usb.failed)  # refused before writing: the link stays up
+        self.assertIsNone(self.channel.control)
+        self.assertIn('租约确认已过期', self.errors()[-1])
+        self.assertFalse(any(e.get('armed') for e in self.control_events()))
+
+    async def test_usb_stop_while_the_enable_waits_for_a_worker(self):
+        await self.command('developerMode', True)
+        held = self.transport.held_renew = []
+        self.channel.submit('motorControl', [dict(op='arm', key='k', target=DM)])
+        while not held:
+            await asyncio.sleep(.005)
+        usb = self.use_usb(.1)
+        held[0]()
+        await asyncio.sleep(.02)
+        self.channel.submit('motorControl', [dict(op='stop')])
+        await asyncio.sleep(.5)
+        self.assertFalse(self.usb_sent(usb, 0xFC))
+        self.assertTrue(self.usb_sent(usb, 0xFD))  # the release's direct disable
+        self.assertFalse(usb.failed)
+        self.assertIsNone(self.channel.control)
+        self.assertFalse(any(e.get('armed') for e in self.control_events()))
+
+    async def test_unknown_enable_with_a_failed_release_claims_no_stop(self):
+        await self.command('developerMode', True)
+        lan = self.use_lan()
+        real = lan.writer.write
+        broken = []
+        def write(p):
+            if broken:
+                raise ConnectionError('link lost')  # the stop writes that follow fail too
+            real(p)
+            if p[1] == 0x10 and p[-5] == 0xFC:
+                lan.writer.fail_drain_after = .01
+                broken.append(True)
+        lan.writer.write = write
+        await self.command('motorControl', dict(op='arm', key='k', target=DM))
+        await asyncio.sleep(.05)
+        self.assertEqual([f[1][-1] for f in self.transport.frames()], [0xFC])
+        self.assertIn('结果未知', self.errors()[-1])
+        self.assertNotIn('发出停止', self.errors()[-1])
+        release = [e for e in self.control_events() if 'stopSent' in e][-1]
+        self.assertFalse(release['stopSent'])
+        self.assertIn('未能发出停止指令', release['message'])
         self.assertIsNone(self.channel.control)
 
     async def test_first_renewal_is_confirmed_before_enable(self):

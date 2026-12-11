@@ -48,8 +48,17 @@ def open_port(device):
     return open_native_port(device)
 
 
-async def _write_serial_once(port, frame):
-    pending = asyncio.create_task(asyncio.to_thread(port.write, frame))
+async def _write_serial_once(port, frame, gate=None):
+    """Writes in a worker thread. A gate is checked in that thread right before
+    port.write: the worker pool can queue the call long after the event loop
+    let it through. Returns None when the gate refused (nothing written)."""
+    def work():
+        # gate() only reads plain attributes and a monotonic clock, which the
+        # GIL makes atomic; the event loop is the only writer of that state.
+        if gate is not None and not gate():
+            return None
+        return port.write(frame)
+    pending = asyncio.create_task(asyncio.to_thread(work))
     try:
         return await asyncio.shield(pending)
     except asyncio.CancelledError:
@@ -236,9 +245,13 @@ class UsbTransport:
             frame = encode(self.session, payload)
             try:
                 # Bound blocking serial writes away from the control event loop.
-                count = await _write_serial_once(self.port, frame)
+                count = await _write_serial_once(self.port, frame, gate)
+                if count is None:
+                    raise WriteRefused()  # refused in the worker: nothing written, link intact
                 if count != len(frame):
                     raise ConnectionError('USB 写入不完整，结果未知；请重新连接')
+            except WriteRefused:
+                raise
             except Exception:
                 self.lost('USB 写入失败，结果未知；请重新连接')
                 raise

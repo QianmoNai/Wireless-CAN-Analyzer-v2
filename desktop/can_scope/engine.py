@@ -1360,8 +1360,9 @@ class Channel:
                 # failed control write, including the direct disable frame.
                 if self.control is not control:
                     return  # tripped or released meanwhile; that path already reported it
+                # control_release reports whether its stop writes went out.
                 await self.control_release('使能指令发送结果未知（' + (str(exc) or type(exc).__name__) + '）')
-                raise ValueError('使能指令发送结果未知，已停止接管并发出停止指令') from None
+                raise ValueError('使能指令发送结果未知，接管已结束') from None
             if not sent:
                 # Refused before any byte reached the link: definitely not sent.
                 if self.control is not control:
