@@ -2,6 +2,7 @@ import asyncio
 import struct
 import sys
 import unittest
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -132,6 +133,14 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(mc.guard_renew(), packet(0x24, 2))
         self.assertEqual(mc.guard_stop(5), packet(0x24, 3, token=5))
 
+    def test_guard_trip_heartbeat_summary(self):
+        trip = bytearray(packet(mc.GUARD_EVENT, mc.GUARD_TRIPPED, 0, x=1))
+        self.assertEqual(mc.guard_heartbeats(trip), '')  # older firmware: no summary
+        trip[12:16] = b'\xff\xff\x00\x00'
+        self.assertIn('未处理到任何心跳', mc.guard_heartbeats(trip))
+        trip[12:16] = (210).to_bytes(2, 'little') + (37).to_bytes(2, 'little')
+        self.assertIn('210 ms 处理首条心跳，共处理 37 条', mc.guard_heartbeats(trip))
+
 
 class ControlTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -168,6 +177,14 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.channel.control)
         # Old firmware: the guard command was the only write; no motor frame.
         self.assertEqual(self.transport.frames(), [])
+
+    async def test_first_renewal_follows_the_arm_reply_before_enable(self):
+        await self.arm()
+        kinds = [(p[1], p[2]) for p in self.transport.writes]
+        # Arm, then the first renewal at once, then the DM enable frame.
+        self.assertEqual(kinds[:2], [(mc.GUARD_COMMAND, mc.GUARD_ARM), (mc.GUARD_COMMAND, mc.GUARD_RENEW)])
+        self.assertEqual(kinds[2][0], 0x10)
+        self.assertGreater(self.channel.control['renew_at'], time.monotonic())
 
     async def test_arm_enables_and_streams_with_renewals(self):
         await self.arm()
@@ -258,6 +275,12 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(trip['tripped'])
         self.assertIn('等待发送结果', trip['message'])
         self.assertNotIn('已自动发送', trip['message'])
+        self.assertNotIn('设备记录', trip['message'])  # older firmware sends no summary
+        await self.arm()
+        summary = bytearray(packet(mc.GUARD_EVENT, 1, 0, x=1))
+        summary[12:16] = b'\xff\xff\x00\x00'
+        self.channel.receive(bytes(summary))
+        self.assertIn('接管后未处理到任何心跳', self.control_events()[-1]['message'])
         done = bytearray(packet(mc.GUARD_EVENT, mc.GUARD_DONE, 0, x=1))
         done[6], done[7] = 1, 0
         self.channel.receive(bytes(done))

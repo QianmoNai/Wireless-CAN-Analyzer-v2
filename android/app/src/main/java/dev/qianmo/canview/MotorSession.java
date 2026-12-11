@@ -329,7 +329,10 @@ final class MotorSession {
                 return;
             }
             state = State.ARMED; armAccepted = false;
-            seen = now; renewAt = now + RENEW_MS;
+            // The device started its 300 ms lease when it accepted the arm and the
+            // reply already spent part of it on the link: the first renewal is due
+            // now, and next() puts it on the lane ahead of the enable frame.
+            seen = now; renewAt = now;
             MotorControl.Frame enable = target.enableFrame();
             if (enable != null) commands.addFirst(new Entry(Kind.ENABLE, MotorControl.canCommand(enable.id, enable.data, target.channel, 0), 0));
             else armedReport("已接管");
@@ -343,7 +346,7 @@ final class MotorSession {
             awaitingDone = true;
             Report r = new Report();
             r.tripped = true; r.toast = true; r.attempt = takeAttempt();
-            r.message = why + "；保护已触发，设备正在发送" + (dji ? "零给定" : "失能") + "帧，等待发送结果";
+            r.message = why + MotorControl.guardHeartbeats(p) + "；保护已触发，设备正在发送" + (dji ? "零给定" : "失能") + "帧，等待发送结果";
             listener.report(r);
         } else if (status == MotorControl.GUARD_DONE) {
             int sent = p[6] & 255, failed = p[7] & 255;

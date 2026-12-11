@@ -36,6 +36,11 @@ enum {
     WD_HEAP_MIN_EVER_FREE, WD_HEAP_HANDSHAKE_MIN_FREE,
     WD_HEAP_FAIL_FREE, WD_HEAP_FAIL_LARGEST,
     WD_ALLOC_FAILURES, WD_ALLOC_FAIL_SIZE, WD_ALLOC_FAIL_CAPS, WD_HANDSHAKE_ALLOC_FAILURES,
+    /* Motor-guard heartbeat timing of the latest lease, copied from
+     * motor_guard_timing_t when the snapshot is taken. Values are device
+     * uptime ms (0 = not yet), comparable with each other and SAMPLE_MS. */
+    WD_GUARD_ARM_MS, WD_GUARD_FIRST_RENEW_MS, WD_GUARD_LAST_RENEW_MS, WD_GUARD_RENEWS,
+    WD_GUARD_MAX_GAP_MS, WD_GUARD_TRIP_MS, WD_GUARD_TRIP_REASON, WD_GUARD_LATE_RENEW_MS,
     WD_FIELDS
 };
 enum { WD_CLOSE_NONE, WD_CLOSE_MODE, WD_CLOSE_WRITE, WD_CLOSE_EOF,

@@ -26,12 +26,15 @@ FIELDS = (
     'tls_handshake_attempts heap_first_pre_free heap_pre_free heap_pre_largest '
     'heap_pre_dma_free heap_pre_dma_largest heap_pre_psram_free heap_pre_psram_largest '
     'heap_min_ever_free heap_handshake_min_free heap_fail_free heap_fail_largest '
-    'alloc_failures alloc_fail_size alloc_fail_caps handshake_alloc_failures'
+    'alloc_failures alloc_fail_size alloc_fail_caps handshake_alloc_failures '
+    'guard_arm_ms guard_first_renew_ms guard_last_renew_ms guard_renews '
+    'guard_max_gap_ms guard_trip_ms guard_trip_reason guard_late_renew_ms'
 ).split()
 UNAVAILABLE = {'ring_lost_bytes', 'tcp_kernel_send_high_bytes', 'wifi_rate_kbps',
                'wifi_retries', 'wifi_phy_mode', 'heap_handshake_min_free'}
-# Firmware before the TLS heap fields sends the first 56 fields of the same order.
-SCHEMA_SIZES = (56, len(FIELDS))
+# Older firmware sends a prefix of the same order: 56 fields before the TLS
+# heap fields, 72 before the motor-guard heartbeat timing.
+SCHEMA_SIZES = (56, 72, len(FIELDS))
 SIGNED = {'wifi_rssi', 'tls_last_error'}
 EVENT = 26
 

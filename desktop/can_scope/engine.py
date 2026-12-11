@@ -1183,7 +1183,7 @@ class Channel:
             dji = self.control['target'].family == 'dji'
             self.control = None
             self.emit('motorControl', dict(armed=False, tripped=True,
-                message=reason + '；保护已触发，设备正在发送' + ('零给定' if dji else '失能') + '帧，等待发送结果'))
+                message=reason + mc.guard_heartbeats(p) + '；保护已触发，设备正在发送' + ('零给定' if dji else '失能') + '帧，等待发送结果'))
         elif p[2] == mc.GUARD_DONE:
             sent, failed = p[6], p[7]
             message = (f'设备端停止帧：{sent} 帧收到 CAN ACK' if sent else '设备端停止帧未收到 CAN ACK') + \
@@ -1234,8 +1234,16 @@ class Channel:
         if self.closed or generation != self.epoch or not self.ready:
             raise ConnectionError('连接已变化，未接管')  # disconnect tripped the guard
         now = time.monotonic()
-        self.control = dict(target=target, key=key if isinstance(key, str) else '', frame=None, hz=0,
-                            next_at=now, renew_at=now + GUARD_RENEW_SECONDS, seen=now)
+        control = self.control = dict(target=target, key=key if isinstance(key, str) else '', frame=None, hz=0,
+                                      next_at=now, renew_at=now + GUARD_RENEW_SECONDS, seen=now)
+        # The device started its 300 ms lease when it accepted the arm, and
+        # the reply already spent part of it on the link: renew right away,
+        # ahead of the enable frame, instead of one renewal period later.
+        try:
+            await self.write(mc.guard_renew(), control)
+        except Exception:
+            pass  # Link loss is reported by the transport; the device guard stops the motor.
+        control['renew_at'] = time.monotonic() + GUARD_RENEW_SECONDS
         enable = target.enable_frame()
         if enable:
             try:
@@ -1243,7 +1251,9 @@ class Channel:
             except Exception as exc:
                 await self.control_release('使能指令发送失败（' + (str(exc) or type(exc).__name__) + '）')
                 raise ValueError('使能指令发送失败，已停止接管') from None
-        self.emit('motorControl', dict(armed=True, key=self.control['key'], streaming=False,
+        if self.control is not control:
+            return  # tripped or released meanwhile; that path already reported it
+        self.emit('motorControl', dict(armed=True, key=control['key'], streaming=False,
             message=('已接管并发送使能指令' if enable else '已接管')+f'；断线或 {mc.GUARD_TIMEOUT_MS} ms 无心跳时设备会自动发送停止帧'))
 
     async def control_read_mode(self, raw):

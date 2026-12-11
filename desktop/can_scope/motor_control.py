@@ -78,6 +78,18 @@ def guard_stop(token):
     return packet(GUARD_COMMAND, GUARD_STOP, token=token)
 
 
+def guard_heartbeats(p):
+    """Heartbeat summary of a trip event (status 1): u16@12 ms from the arm to
+    the first renewal (0xFFFF none), u16@14 renewals. Older firmware leaves
+    both zero, which no lease produces, and gets no summary."""
+    first, renews = int.from_bytes(p[12:14], 'little'), int.from_bytes(p[14:16], 'little')
+    if first == 0xFFFF:
+        return '（设备记录：接管后未处理到任何心跳）'
+    if not first and not renews:
+        return ''
+    return f'（设备记录：接管后 {first}{"+" if first == 0xFFFE else ""} ms 处理首条心跳，共处理 {renews} 条）'
+
+
 def _number(values, key, low, high, label):
     value = values.get(key) if isinstance(values, dict) else None
     if type(value) not in (int, float) or isinstance(value, bool) or not math.isfinite(value):

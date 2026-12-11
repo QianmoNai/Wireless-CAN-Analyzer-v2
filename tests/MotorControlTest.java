@@ -75,6 +75,10 @@ public final class MotorControlTest {
 
         check(hex(MotorControl.guardArm(0, 2, 0x1FF, new byte[8], 0x1234)).equals("01240110ff010000000000000000000034120000"), "arm packet");
         check(hex(MotorControl.guardRenew(0)).equals("0124020000000000000000000000000000000000"), "renew packet");
+        byte[] summary = event(MotorControl.GUARD_TRIPPED, 1, 0);
+        check(MotorControl.guardHeartbeats(summary).isEmpty(), "older firmware: no heartbeat summary");
+        summary[12] = (byte) 210; summary[14] = 37;
+        check(MotorControl.guardHeartbeats(summary).contains("210 ms 处理首条心跳，共处理 37 条"), "heartbeat summary");
         check(hex(MotorControl.guardStop(7)).equals("0124030000000000000000000000000007000000"), "stop packet");
         byte[] enable = MotorControl.canCommand(0x101, mit.enableFrame().data, 2, 0);
         check(hex(enable).equals("0110200801010000fffffffffffffffc00000000"), "CAN2 standard frame");
@@ -127,6 +131,9 @@ public final class MotorControlTest {
         check(!s.armed(), "foreign token ignored");
         s.event(event(MotorControl.GUARD_OK, 0, token), 5);
         check(s.armed(), "armed after confirmation");
+        byte[] firstRenew = s.nextPacket(5, false);
+        check(firstRenew[1] == 0x24 && firstRenew[2] == 2 && MotorControl.token(firstRenew) == 0, "first renewal right after the arm reply, before enable");
+        s.written(0, 5);
         byte[] enable = s.nextPacket(6, false);
         check(enable[1] == 0x10 && (enable[15] & 255) == 0xFC, "enable first");
         s.written(0, 7);
@@ -191,12 +198,16 @@ public final class MotorControlTest {
         s.written(0, 2061);
         s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(retry)), 2062);
         check(s.armed(), "armed after retry");
+        s.nextPacket(2062, false); s.written(0, 2062); // first renewal
         s.nextPacket(2063, false); s.written(0, 2064);
 
         // Device trip (token 0) ends control without host stop frames.
-        s.event(event(MotorControl.GUARD_TRIPPED, 1, 0), 2100);
+        byte[] tripEvent = event(MotorControl.GUARD_TRIPPED, 1, 0);
+        tripEvent[12] = (byte) 0xFF; tripEvent[13] = (byte) 0xFF;
+        s.event(tripEvent, 2100);
         MotorSession.Report trip = reports.get(reports.size() - 1);
         check(!s.active() && trip.tripped && trip.toast && !s.stopping(), "trip");
+        check(trip.message.contains("接管后未处理到任何心跳"), "trip carries the device heartbeat summary");
         byte[] done = event(MotorControl.GUARD_DONE, 1, 0); done[6] = 1;
         s.event(done, 2200);
         check(reports.get(reports.size() - 1).info && !reports.get(reports.size() - 1).stopFailed, "done with ACK");
@@ -205,6 +216,7 @@ public final class MotorControlTest {
         s.arm(dm, "k5", 3000);
         byte[] a5 = s.nextPacket(3000, false); s.written(0, 3001);
         s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(a5)), 3002);
+        s.nextPacket(3002, false); s.written(0, 3002); // first renewal
         s.nextPacket(3003, false); s.written(0, 3004);
         s.keepalive(5000);
         s.tick(7900);
@@ -259,9 +271,12 @@ public final class MotorControlTest {
         s.arm(dm, "u1", 9300 - 100);
         byte[] u1 = s.nextPacket(9200, false); s.written(0, 9201);
         s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(u1)), 9202);
-        check(!s.urgent(9203), "renewal not yet due");
+        check(s.urgent(9202), "first renewal is urgent right after the arm reply");
+        byte[] r1 = s.nextPacket(9202, true); s.written(0, 9203);
+        check(r1[1] == 0x24 && r1[2] == 2, "first renewal");
+        check(!s.urgent(9204), "renewal not yet due");
         check(s.urgent(9302), "due renewal is urgent");
-        s.nextPacket(9203, true); s.written(0, 9204); // enable
+        s.nextPacket(9204, true); s.written(0, 9205); // enable
         s.nextPacket(9302, true); s.written(0, 9303); // renewal
         check(!s.urgent(9304), "renewed");
         s.release("已停止", 9305);
@@ -275,6 +290,7 @@ public final class MotorControlTest {
         s.arm(dm, "e1", 9500);
         byte[] e1 = s.nextPacket(9500, false); s.written(0, 9501);
         s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(e1)), 9502);
+        s.nextPacket(9502, false); s.written(0, 9502); // first renewal
         byte[] en = s.nextPacket(9503, false);
         check((en[15] & 255) == 0xFC && s.armed(), "enable in flight");
         before = reports.size();
@@ -296,6 +312,7 @@ public final class MotorControlTest {
         s.arm(dm, "e2", 9600);
         byte[] e2 = s.nextPacket(9600, false); s.written(0, 9601);
         s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(e2)), 9602);
+        s.nextPacket(9602, false); s.written(0, 9602); // first renewal
         s.nextPacket(9603, false); s.written(0, 9604);
         s.release("已停止", 9605);
         s.nextPacket(9605, false); s.written(0, 9606); // guard stop accepted
@@ -306,6 +323,7 @@ public final class MotorControlTest {
         s.arm(dm, "e3", 9700);
         byte[] e3 = s.nextPacket(9700, false); s.written(0, 9701);
         s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(e3)), 9702);
+        s.nextPacket(9702, false); s.written(0, 9702); // first renewal
         s.nextPacket(9703, false); s.written(0, 9704);
         s.release("已停止", 9705);
         s.nextPacket(9705, false); s.written(0, 9706);
@@ -321,7 +339,8 @@ public final class MotorControlTest {
         s.arm(dm, "k8", 9300);
         byte[] a8 = s.nextPacket(9300, false); s.written(0, 9301);
         s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(a8)), 9302);
-        s.nextPacket(9303, false); s.written(0, 9304);
+        s.nextPacket(9302, false); s.written(0, 9302); // first renewal
+        s.nextPacket(9303, false); s.written(0, 9304); // enable
         MotorControl.Target dji = new MotorControl.Target("c610", 2, 1, null, Double.NaN, Double.NaN, Double.NaN);
         s.arm(dji, "k9", 9400);
         byte[] s1 = s.nextPacket(9400, false); s.written(0, 9401);
@@ -332,7 +351,9 @@ public final class MotorControlTest {
         s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(a9)), 9404);
         check(s.armed() && reports.get(reports.size() - 1).armed, "DJI armed without enable");
         byte[] r9 = s.nextPacket(9405, false);
-        check(r9 == null, "DJI sends no enable");
+        check(r9 != null && r9[1] == 0x24 && r9[2] == 2, "DJI renews right after the arm reply");
+        s.written(0, 9406);
+        check(s.nextPacket(9407, false) == null, "DJI sends no enable");
     }
 
     /** Visual control: CTRL_MODE read probe and quiet setpoints with a TTL. */
@@ -358,6 +379,7 @@ public final class MotorControlTest {
         s.arm(dm, "k", 10);
         byte[] arm = s.nextPacket(10, false); s.written(0, 11);
         s.event(event(MotorControl.GUARD_OK, 0, MotorControl.token(arm)), 12);
+        s.nextPacket(12, false); s.written(0, 12); // first renewal
         s.nextPacket(13, false); s.written(0, 14); // enable
         int count = reports.size();
         Map<String, Double> torque = values("p", 0, "v", 0, "kp", 0, "kd", 0, "t", 0.5);
