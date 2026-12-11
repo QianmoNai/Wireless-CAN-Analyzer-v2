@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import threading
 
-from PySide6.QtCore import QObject, Signal, Slot, QUrl
+from PySide6.QtCore import QObject, Signal, Slot, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QProgressDialog
 
@@ -28,6 +28,19 @@ class AppUpdater(QObject):
         self.download_dir = None
         self.finished.connect(self.on_finished)
         self.progress_changed.connect(self.on_progress)
+        self.result_file = Path(window.folder)/app_update.RESULT_FILE
+        QTimer.singleShot(0, self.report_last_result)
+
+    def report_last_result(self):
+        """Tell the user once how the previous folder swap ended."""
+        outcome = app_update.take_result(self.result_file)
+        if outcome is None or self.window.closing:
+            return
+        code, message = outcome
+        if message is None:
+            self.window.statusBar().showMessage(f'已更新到 {__version__}', 10000)
+        else:
+            QMessageBox.warning(self.window, TITLE, message)
 
     # ---- entry points -------------------------------------------------
     def check(self):
@@ -162,6 +175,16 @@ class AppUpdater(QObject):
             self.window.statusBar().showMessage(f'已是最新版本 {__version__}', 8000)
             QMessageBox.information(self.window, TITLE, f'当前版本 {__version__} 已是最新。\n最新发布：{update["tag"] or update["version"]}')
             return
+        if app_update.installed_folder() is None:
+            box = QMessageBox(QMessageBox.Icon.Information, TITLE,
+                f'发现新版本 {update["version"]}（当前 {__version__}）。\n'
+                '当前是从源码运行，无法自动替换程序文件。请用 git 更新源码，或在发布页下载打包版本。', parent=self.window)
+            page = box.addButton('打开发布页', QMessageBox.ButtonRole.ActionRole)
+            box.addButton('关闭', QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is page:
+                QDesktopServices.openUrl(QUrl(update['page']))
+            return
         size = f'{update["size"] / 1048576:.1f} MB' if update['size'] else '未知大小'
         notes = update['notes'].strip()
         if len(notes) > 600:
@@ -232,8 +255,8 @@ class AppUpdater(QObject):
     def restart(self, value):
         folder, staged = value
         try:
-            argv = app_update.helper_command(self.platform, folder, staged)
-            app_update.start_helper(argv)
+            argv = app_update.helper_command(self.platform, folder, staged, self.result_file)
+            app_update.start_helper(argv, folder.parent)
         except OSError as exc:
             QMessageBox.warning(self.window, TITLE, f'无法启动更新程序：{exc}')
             return

@@ -17,6 +17,7 @@ class FakeWindow(QMainWindow):
     def __init__(self, accept=True):
         super().__init__()
         self.closing = False
+        self.folder = tempfile.mkdtemp()
         self.accept = accept
         self.confirmations = []
 
@@ -60,6 +61,26 @@ class UpdaterFlow(unittest.TestCase):
             self.wait(updater)
         self.assertIn('已是最新', info.call_args[0][2])
 
+    def test_source_run_check_offers_page_only(self):
+        window = FakeWindow()
+        updater = app_update_ui.AppUpdater(window)
+        update = {'newer': True, 'version': '9.0.0', 'page': 'https://github.com/x', 'size': 1, 'name': 'n', 'notes': ''}
+        with mock.patch.object(app_update_ui.QMessageBox, 'exec') as shown, \
+                mock.patch.object(updater, 'start_download') as download:
+            updater.checked(update)
+        shown.assert_called_once()
+        download.assert_not_called()
+
+    def test_reports_failed_update_once(self):
+        window = FakeWindow()
+        (Path(window.folder)/app_update.RESULT_FILE).write_text('busy')
+        updater = app_update_ui.AppUpdater(window)
+        with mock.patch.object(app_update_ui.QMessageBox, 'warning') as warning:
+            self.app.processEvents()
+            updater.report_last_result()
+        self.assertIn('被占用', warning.call_args[0][2])
+        self.assertFalse((Path(window.folder)/app_update.RESULT_FILE).exists())
+
     def test_source_run_does_not_install(self):
         window = FakeWindow()
         updater = app_update_ui.AppUpdater(window)
@@ -88,7 +109,8 @@ class UpdaterFlow(unittest.TestCase):
             self.assertTrue(window.confirmations[0][1], 'downgrade is flagged')
             staged = helper.call_args[0][2]
             self.assertTrue((staged/'CAN-Scope').is_file())
-            start.assert_called_once_with(['helper'])
+            start.assert_called_once_with(['helper'], install.parent)
+            self.assertEqual(helper.call_args[0][3], Path(window.folder)/app_update.RESULT_FILE)
             close.assert_called_once()
 
 

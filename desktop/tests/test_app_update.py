@@ -221,9 +221,10 @@ class Packages(unittest.TestCase):
         staged = app_update.extract(package, 'Linux', install)
         finished = subprocess.Popen(['true'])
         finished.wait()
-        argv = app_update.helper_command('Linux', install, staged, pid=finished.pid)
+        result = self.root/'result.txt'
+        argv = app_update.helper_command('Linux', install, staged, result, pid=finished.pid)
         script = Path(argv[1])
-        subprocess.run(argv, check=True, timeout=30)
+        subprocess.run(argv, check=True, timeout=30, cwd=install)
         deadline = time.time() + 10
         while not marker.exists() and time.time() < deadline:
             time.sleep(0.05)
@@ -232,16 +233,43 @@ class Packages(unittest.TestCase):
         self.assertEqual(marker.read_text().strip(), str(install))
         self.assertEqual([p.name for p in apps.iterdir()], ['CAN-Scope'])
         self.assertFalse(script.exists())
+        self.assertEqual(app_update.take_result(result), ('ok', None))
+        self.assertIsNone(app_update.take_result(result))
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux helper script')
+    def test_linux_helper_restores_and_reports_failed_swap(self):
+        apps = self.root/'apps'
+        install = apps/'CAN-Scope'
+        install.mkdir(parents=True)
+        (install/'CAN-Scope').write_text('#!/bin/sh\n')
+        (install/'CAN-Scope').chmod(0o755)
+        staged = apps/(app_update.STAGING_PREFIX + 'x')/'CAN-Scope'  # never created
+        finished = subprocess.Popen(['true'])
+        finished.wait()
+        result = self.root/'result.txt'
+        subprocess.run(app_update.helper_command('Linux', install, staged, result, pid=finished.pid), timeout=30)
+        self.assertTrue((install/'CAN-Scope').exists())
+        code, message = app_update.take_result(result)
+        self.assertEqual(code, 'swap')
+        self.assertIn('恢复原版本', message)
+
+    def test_unknown_result_code(self):
+        result = self.root/'result.txt'
+        result.write_text('garbage')
+        self.assertIn('未知', app_update.take_result(result)[1])
 
     def test_windows_helper_command(self):
         install = self.root/'CAN-Scope'
         staged = self.root/(app_update.STAGING_PREFIX + 'abc')/'CAN-Scope'
-        argv = app_update.helper_command('Windows', install, staged, pid=42)
+        argv = app_update.helper_command('Windows', install, staged, self.root/'r.txt', pid=42)
         try:
             self.assertEqual(argv[0], 'powershell.exe')
             self.assertIn('-ProcessId', argv)
             self.assertEqual(argv[argv.index('-Backup') + 1], str(self.root/(app_update.BACKUP_PREFIX + 'abc')))
-            self.assertIn('Move-Item', Path(argv[argv.index('-File') + 1]).read_text(encoding='utf-8-sig'))
+            self.assertEqual(argv[argv.index('-Result') + 1], str(self.root/'r.txt'))
+            script = Path(argv[argv.index('-File') + 1]).read_text(encoding='utf-8-sig')
+            self.assertIn('Set-Location', script)
+            self.assertEqual(script.count('Retry {'), 3)
         finally:
             Path(argv[argv.index('-File') + 1]).unlink()
 

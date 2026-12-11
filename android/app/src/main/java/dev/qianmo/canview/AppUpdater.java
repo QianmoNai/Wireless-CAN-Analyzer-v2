@@ -145,13 +145,18 @@ final class AppUpdater {
     }
 
     // ---- verify and install --------------------------------------------
-    private static int signatureFlags(){return Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;}
+    @SuppressWarnings("deprecation")
+    private static int signatureFlags(){
+        // Android 9's getPackageArchiveInfo reads an APK's certificates only
+        // when GET_SIGNATURES is set; ask for both on every newer version.
+        return Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES|PackageManager.GET_SIGNATURES:PackageManager.GET_SIGNATURES;
+    }
     @SuppressWarnings("deprecation")
     private static Set<String> signers(PackageInfo info){
         Set<String> out=new HashSet<>();Signature[] list=null;
-        if(Build.VERSION.SDK_INT>=28){if(info.signingInfo!=null)list=info.signingInfo.hasMultipleSigners()?info.signingInfo.getApkContentsSigners():info.signingInfo.getSigningCertificateHistory();}
-        else list=info.signatures;
+        if(Build.VERSION.SDK_INT>=28&&info.signingInfo!=null)list=info.signingInfo.hasMultipleSigners()?info.signingInfo.getApkContentsSigners():info.signingInfo.getSigningCertificateHistory();
         if(list!=null)for(Signature s:list)out.add(s.toCharsString());
+        if(info.signatures!=null)for(Signature s:info.signatures)out.add(s.toCharsString());
         return out;
     }
     @SuppressWarnings("deprecation")
@@ -167,8 +172,9 @@ final class AppUpdater {
         if(expectedVersion!=null&&!expectedVersion.equals(archive.versionName)){reject("安装包内的版本 "+archive.versionName+" 与发布版本 "+expectedVersion+" 不一致");return;}
         if(code(archive)<code(installed)){reject("安装包版本 "+archive.versionName+" 低于当前 "+installed.versionName+"，Android 不允许直接降级");return;}
         Set<String> mine=signers(installed),theirs=signers(archive);
+        if(theirs.isEmpty()){reject("无法读取安装包的签名，可能文件不完整或未签名");return;}
         // Rotated signing keys keep the old certificate in the new APK's history.
-        if(!mine.isEmpty()&&!theirs.isEmpty()&&Collections.disjoint(mine,theirs)){reject("安装包的签名与当前 App 不同（例如调试版与正式版），系统不允许覆盖安装");return;}
+        if(!mine.isEmpty()&&Collections.disjoint(mine,theirs)){reject("安装包的签名与当前 App 不同（例如调试版与正式版），系统不允许覆盖安装");return;}
         staged=archive;
         String relation=code(archive)==code(installed)?"与当前版本相同，将重新安装":"从 "+installed.versionName+" 升级到 "+archive.versionName;
         notice("安装包检查通过："+archive.versionName,false);

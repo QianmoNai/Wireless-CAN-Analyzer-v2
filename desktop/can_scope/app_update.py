@@ -338,69 +338,107 @@ def extract(path, platform, folder):
     return staging/TOP
 
 
+RESULT_FILE = 'app-update-result.txt'
+# Codes the helper writes for the next start of the program.
+RESULTS = {
+    'ok': None,
+    'timeout': '上次软件更新没有完成：旧程序 2 分钟内没有退出，已保留原版本。',
+    'busy': '上次软件更新没有完成：程序文件夹被占用（可能是杀毒软件或打开的资源管理器窗口），已保留原版本。',
+    'swap': '上次软件更新没有完成：新版本无法放入程序文件夹，已恢复原版本。',
+}
+
 LINUX_HELPER = '''#!/bin/sh
 # CAN Scope update helper: wait for the old program, swap folders, restart.
-pid="$1"; target="$2"; staged="$3"; backup="$4"
+pid="$1"; target="$2"; staged="$3"; backup="$4"; result="$5"
+cd "$(dirname -- "$target")" || cd /
 waited=0
 while kill -0 "$pid" 2>/dev/null; do
   sleep 0.2; waited=$((waited + 1))
-  if [ "$waited" -gt 600 ]; then exit 1; fi
+  if [ "$waited" -gt 600 ]; then printf timeout > "$result"; exit 1; fi
 done
+status=busy
 if mv -- "$target" "$backup"; then
   if mv -- "$staged" "$target"; then
-    rm -rf -- "$backup"
+    rm -rf -- "$backup"; status=ok
   else
-    mv -- "$backup" "$target"
+    mv -- "$backup" "$target"; status=swap
   fi
 fi
+printf '%s' "$status" > "$result"
 rm -rf -- "$(dirname -- "$staged")"
 cd "$target" 2>/dev/null || exit 1
 nohup "$target/CAN-Scope" >/dev/null 2>&1 &
 rm -f -- "$0"
 '''
 
-WINDOWS_HELPER = r'''param([int]$ProcessId, [string]$Target, [string]$Staged, [string]$Backup)
+WINDOWS_HELPER = r'''param([int]$ProcessId, [string]$Target, [string]$Staged, [string]$Backup, [string]$Result)
 # CAN Scope update helper: wait for the old program, swap folders, restart.
-try { Wait-Process -Id $ProcessId -Timeout 120 -ErrorAction SilentlyContinue } catch {}
-if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) { exit 1 }
-$moved = $false
-for ($i = 0; $i -lt 100 -and -not $moved; $i++) {
-  try { Move-Item -LiteralPath $Target -Destination $Backup -ErrorAction Stop; $moved = $true }
-  catch { Start-Sleep -Milliseconds 300 }
+# A folder that is any process's current directory cannot be renamed, so
+# never stand inside the install folder.
+Set-Location -LiteralPath (Split-Path -Parent $Target)
+function Retry([scriptblock]$Action) {
+  for ($i = 0; $i -lt 100; $i++) {
+    try { & $Action; return $true } catch { Start-Sleep -Milliseconds 300 }
+  }
+  return $false
 }
-if ($moved) {
-  try {
-    Move-Item -LiteralPath $Staged -Destination $Target -ErrorAction Stop
+try { Wait-Process -Id $ProcessId -Timeout 120 -ErrorAction SilentlyContinue } catch {}
+if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) {
+  Set-Content -LiteralPath $Result -Value 'timeout' -NoNewline -ErrorAction SilentlyContinue
+  exit 1
+}
+$status = 'busy'
+if (Retry { Move-Item -LiteralPath $Target -Destination $Backup -ErrorAction Stop }) {
+  # Freshly unpacked files are often held briefly by antivirus scans.
+  if (Retry { Move-Item -LiteralPath $Staged -Destination $Target -ErrorAction Stop }) {
     Remove-Item -LiteralPath $Backup -Recurse -Force -ErrorAction SilentlyContinue
-  } catch {
-    Move-Item -LiteralPath $Backup -Destination $Target -ErrorAction SilentlyContinue
+    $status = 'ok'
+  } else {
+    [void](Retry { Move-Item -LiteralPath $Backup -Destination $Target -ErrorAction Stop })
+    $status = 'swap'
   }
 }
+Set-Content -LiteralPath $Result -Value $status -NoNewline -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath (Split-Path -Parent $Staged) -Recurse -Force -ErrorAction SilentlyContinue
 Start-Process -FilePath (Join-Path $Target 'CAN-Scope.exe') -WorkingDirectory $Target
 Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
 '''
 
 
-def helper_command(platform, folder, staged, pid=None):
-    """Write the helper script and return the argv that runs it."""
+def helper_command(platform, folder, staged, result, pid=None):
+    """Write the helper script and return the argv that runs it.
+
+    result is the file the helper writes its outcome code to (see RESULTS).
+    """
     pid = os.getpid() if pid is None else pid
     backup = folder.parent/(BACKUP_PREFIX + staged.parent.name[len(STAGING_PREFIX):])
+    Path(result).unlink(missing_ok=True)
     if platform == 'Windows':
         handle, script = tempfile.mkstemp(prefix='can-scope-update-', suffix='.ps1')
         with os.fdopen(handle, 'w', encoding='utf-8-sig') as out:
             out.write(WINDOWS_HELPER)
         return ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
                 '-File', script, '-ProcessId', str(pid), '-Target', str(folder),
-                '-Staged', str(staged), '-Backup', str(backup)]
+                '-Staged', str(staged), '-Backup', str(backup), '-Result', str(result)]
     handle, script = tempfile.mkstemp(prefix='can-scope-update-', suffix='.sh')
     with os.fdopen(handle, 'w', encoding='utf-8') as out:
         out.write(LINUX_HELPER)
     os.chmod(script, 0o700)
-    return ['/bin/sh', script, str(pid), str(folder), str(staged), str(backup)]
+    return ['/bin/sh', script, str(pid), str(folder), str(staged), str(backup), str(result)]
 
 
-def start_helper(argv):
+def take_result(result):
+    """(code, message) left by the last helper run, removing it; None when absent."""
+    path = Path(result)
+    try:
+        code = path.read_text(encoding='utf-8-sig').strip()
+    except (OSError, UnicodeError):
+        return None
+    path.unlink(missing_ok=True)
+    return code, RESULTS.get(code, '上次软件更新结果未知，请在「更多」菜单重新检查。')
+
+
+def start_helper(argv, cwd):
     options = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL, 'close_fds': True}
     if os.name == 'nt':
         options['creationflags'] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW
@@ -415,4 +453,6 @@ def start_helper(argv):
             env.pop('LD_LIBRARY_PATH', None)
         else:
             env['LD_LIBRARY_PATH'] = original
-    subprocess.Popen(argv, env=env, **options)
+    # Never inherit the install folder as the working directory (Windows
+    # cannot rename a folder that is a process's current directory).
+    subprocess.Popen(argv, env=env, cwd=str(cwd), **options)
