@@ -1,0 +1,64 @@
+name: Launch site
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'docs/assets/device/**'
+      - 'docs/assets/desktop/**'
+      - 'docs/assets/android/**'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    paths:
+      - 'site/**'
+      - '.github/workflows/pages.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble site
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site/img
+          cp -r site/. _site/
+          rm -f _site/README.md
+          cp docs/assets/device/*.jpg docs/assets/desktop/*.png docs/assets/android/*.png _site/img/
+          touch _site/.nojekyll
+      - name: Check image references
+        run: |
+          set -euo pipefail
+          missing=0
+          for f in $(grep -o 'src="img/[^"]*"' _site/index.html | sed 's/src="//;s/"$//' | sort -u); do
+            if [ ! -f "_site/$f" ]; then echo "missing: $f"; missing=1; fi
+          done
+          exit $missing
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
