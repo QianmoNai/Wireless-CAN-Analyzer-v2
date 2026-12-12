@@ -31,11 +31,17 @@ function load(dict){
   if(/\{s\d+\}/.test(key)){
    const literal=key.split(/\{s\d+\}/);
    const hint=literal.join(' ').split(/[^㐀-鿿豈-﫿]+/).sort((a,b)=>b.length-a.length)[0]||'';
-   // A value never spans a clause or line break; longer text falls back to splitting.
-   const source='^'+literal.map(escapeRegExp).join('([^；\\n]+?)')+'$';
+   // A value never spans a clause or line break; longer text falls back to
+   // splitting. A value at either end may be empty ('' + '位置为…').
+   const holes=strict=>literal.map(escapeRegExp).reduce((re,part,i)=>{
+    if(!i)return part;
+    const edge=(i===1&&literal[0]==='')||(i===literal.length-1&&part==='');
+    return re+(strict?'([^；\\n]'+(edge?'*?':'+?')+')':'([\\s\\S]'+(edge?'*?':'+?')+')')+part;
+   },'');
+   const source='^'+holes(true)+'$';
    const order=(key.match(/\{s(\d+)\}/g)||[]).map(m=>+m.slice(2,-1));
-   const any='^'+literal.map(escapeRegExp).join('([\\s\\S]+?)')+'$';
-   patterns.push({re:new RegExp(source),any:new RegExp(any),hint,order,out:value,weight:literal.join('').length});
+   const any='^'+holes(false)+'$';
+   patterns.push({re:new RegExp(source),any:new RegExp(any),hint,order,out:value,weight:literal.join('').length,lead:literal[0]===''});
    continue;
   }
   exact.set(key,value);
@@ -63,7 +69,9 @@ function translateCore(core){
   for(const p of patterns){
    if(p.hint&&core.indexOf(p.hint)<0)continue;
    const m=(strict?p.re:p.any).exec(core);
-   if(m)return p.out.replace(/\{s(\d+)\}/g,(whole,i)=>{const at=p.order.indexOf(+i);return at<0?whole:fillValue(m[at+1])});
+   if(!m)continue;
+   const out=p.out.replace(/\{s(\d+)\}/g,(whole,i)=>{const at=p.order.indexOf(+i);return at<0?whole:fillValue(m[at+1])});
+   return m.slice(1).some(v=>v==='')?tidyEmpty(out,p.lead&&m[1]===''):out;
   }
   return null;
  };
@@ -75,8 +83,20 @@ function translateCore(core){
  found=viaPattern(false);
  return found!==null&&!CJK.test(found)?found:split;
 }
-// A spliced-in value such as "1、2" reads as "1, 2" once it holds no Chinese.
-function fillValue(value){const out=translate(value);return CJK.test(out)?out:out.replace(/\s*[、，]\s*/g,', ')}
+// An empty value at an end leaves its spacing behind: " position is…" -> "Position is…".
+function tidyEmpty(text,lead){
+ const out=text.replace(/[ \t]{2,}/g,' ').replace(/^[\s·]+|[\s·]+$/g,'');
+ return lead?out.charAt(0).toUpperCase()+out.slice(1):out;
+}
+// A spliced-in value keeps its own spelling (a file name such as "fw、a.bin"
+// stays as it is); only a translated value, or a plain list such as "1、2",
+// gets English list commas.
+const LIST_ONLY=/^[A-Za-z0-9#+\-]+(?:\s*[、，]\s*[A-Za-z0-9#+\-]+)+$/;
+function fillValue(value){
+ const out=translate(value);
+ if(CJK.test(out))return out;
+ return out!==value||LIST_ONLY.test(value)?out.replace(/\s*[、，]\s*/g,', '):out;
+}
 function splitTranslate(core){
  let parts=core.split(SPLIT_COARSE);
  if(parts.length===1)parts=core.split(SPLIT);
@@ -93,8 +113,23 @@ function splitTranslate(core){
  }
  return core;
 }
+// User data (device and Wi-Fi names, received text, file names) is wrapped in
+// Unicode isolates U+2068…U+2069 by raw(); it is never translated and stays
+// where it was in the sentence.
+const RAW=/\u2068[^\u2068\u2069]*\u2069/g,RAW_BASE=0xE100,RAW_MAX=0x1700;
+function raw(value){return '\u2068'+String(value==null?'':value).replace(/[\u2068\u2069]/g,'')+'\u2069'}
 function translate(text){
  if(typeof text!=='string'||!CJK.test(text))return text;
+ if(text.indexOf('\u2068')>=0){
+  const kept=[];
+  const masked=text.replace(RAW,m=>kept.length<RAW_MAX?(kept.push(m),String.fromCharCode(RAW_BASE+kept.length-1)):m);
+  if(!kept.length)return translatePlain(text);
+  if(!CJK.test(masked))return text;
+  return translatePlain(masked).replace(/[\uE100-\uF7FF]/g,c=>{const i=c.charCodeAt(0)-RAW_BASE;return i<kept.length?kept[i]:c});
+ }
+ return translatePlain(text);
+}
+function translatePlain(text){
  const m=/^(\s*)([\s\S]*?)(\s*)$/.exec(text);
  return m[1]+translateCore(m[2])+m[3];
 }
@@ -116,11 +151,45 @@ const ATTRS=['title','placeholder','aria-label','alt','label','data-swipe-label'
 const textSource=new WeakMap(); // Text -> {src,out}
 const attrSource=new WeakMap(); // Element -> {name:{src,out}}
 // Text typed or pasted by the user (and code) is never translated; a
-// textarea's placeholder and labels still are.
+// textarea's placeholder and labels still are. Text inside [data-i18n-raw]
+// (received data, names) is user data too, while that element's own labels
+// such as aria-label are still translated.
 function skipped(node){
  const el=node.nodeType===1?node:node.parentElement;
  if(!el)return true;
- return !!el.closest(node.nodeType===1?'[translate="no"],[data-i18n-skip]':'script,style,textarea,[translate="no"],[data-i18n-skip],[contenteditable="true"]');
+ return !!el.closest(node.nodeType===1?'[translate="no"],[data-i18n-skip]':'script,style,textarea,[translate="no"],[data-i18n-skip],[data-i18n-raw],[contenteditable="true"]');
+}
+// User data shown inside a text node (a device or motor name, a Wi-Fi name)
+// is registered with keep(); those parts stay as they are in either language.
+const keptValues=new WeakMap(); // Text -> [value]
+function textNodes(root){
+ if(!root)return [];
+ if(root.nodeType===3)return [root];
+ const list=[],walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+ for(let node=walker.nextNode();node;node=walker.nextNode())list.push(node);
+ return list;
+}
+function sameValues(a,b){return (a||[]).join('\0')===(b||[]).join('\0')}
+function keep(root,...values){
+ const kept=[...new Set(values.map(v=>v==null?'':String(v)).filter(v=>CJK.test(v)))].sort((a,b)=>b.length-a.length);
+ if(root&&root.nodeType===1&&!sameValues(keptValues.get(root),kept)){
+  if(kept.length)keptValues.set(root,kept);else keptValues.delete(root);
+  const recs=attrSource.get(root);
+  for(const name of ATTRS){if(recs&&recs[name]&&root.getAttribute(name)===recs[name].out){root.setAttribute(name,recs[name].src);delete recs[name]}syncAttr(root,name)}
+ }
+ for(const node of textNodes(root)){
+  if(sameValues(keptValues.get(node),kept))continue;
+  if(kept.length)keptValues.set(node,kept);else keptValues.delete(node);
+  if(language==='en'&&kept.length){const rec=textSource.get(node);if(rec&&node.data===rec.out){textSource.delete(node);node.data=rec.src}syncText(node)}
+ }
+}
+function translateKeeping(text,kept){
+ const marked=text.replace(new RegExp(kept.map(escapeRegExp).join('|'),'g'),raw);
+ return marked===text?t(text):translate(marked).replace(/[\u2068\u2069]/g,'');
+}
+// The Chinese source text of an element as the page wrote it, in either language.
+function source(root){
+ return textNodes(root).map(node=>{const rec=textSource.get(node);return rec&&node.data===rec.out?rec.src:node.data}).join('');
 }
 function syncText(node){
  const rec=textSource.get(node),data=node.data;
@@ -130,7 +199,8 @@ function syncText(node){
  }
  if(rec)textSource.delete(node);
  if(language!=='en'||!CJK.test(data)||skipped(node))return;
- const out=t(data);
+ const kept=keptValues.get(node);
+ const out=kept?translateKeeping(data,kept):t(data);
  if(out===data)return;
  textSource.set(node,{src:data,out});
  node.data=out;
@@ -145,7 +215,8 @@ function syncAttr(el,name){
  }
  if(rec)delete recs[name];
  if(language!=='en'||!CJK.test(value)||skipped(el))return;
- const out=t(value);
+ const kept=keptValues.get(el);
+ const out=kept?translateKeeping(value,kept):t(value);
  if(out===value)return;
  if(!recs)attrSource.set(el,recs={});
  recs[name]={src:value,out};
@@ -221,7 +292,7 @@ window.setAppLanguage=function(pref){
  }catch(e){}
  return next;
 };
-window.canI18n=Object.freeze({t,translate,language:()=>language,preference:()=>preference});
+window.canI18n=Object.freeze({t,translate,raw,keep,source,language:()=>language,preference:()=>preference});
 // Native-looking dialogs raised from the page show the same language.
 for(const name of ['alert','confirm','prompt']){
  const original=window[name];

@@ -29,6 +29,9 @@ final class I18n {
     private static final Pattern SPLIT_COARSE = Pattern.compile("\\s*[\uff1b\\n]\\s*", U);
     private static final Pattern SPLIT = Pattern.compile("\\s*[\uff1a\uff0c\u3002\u3001\uff01\uff1f]\\s*|\\s+\u00b7\\s+|\\s*[\uff08\uff09\u300c\u300d]\\s*", U);
     private static final Pattern LIST_MARK = Pattern.compile("\\s*[\u3001\uff0c]\\s*", U);
+    private static final Pattern LIST_ONLY = Pattern.compile("[A-Za-z0-9#+\\-]+(?:\\s*[\u3001\uff0c]\\s*[A-Za-z0-9#+\\-]+)+");
+    private static final Pattern RAW = Pattern.compile("\u2068[^\u2068\u2069]*\u2069");
+    private static final int RAW_BASE = 0xE100, RAW_MAX = 0x1700;
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{s(\\d+)\\}");
     private static final Pattern INDEX = Pattern.compile("\\{(\\d+)\\}");
     private static final Pattern EDGES = Pattern.compile("^(\\s*)(.*?)(\\s*)$", U | Pattern.DOTALL);
@@ -41,10 +44,10 @@ final class I18n {
     }
 
     private static final class Rule {
-        final int literalLength; final Pattern strict, loose; final String hint, value; final List<Integer> order;
-        Rule(int literalLength, Pattern strict, Pattern loose, String hint, List<Integer> order, String value) {
+        final int literalLength; final Pattern strict, loose; final String hint, value; final List<Integer> order; final boolean lead;
+        Rule(int literalLength, Pattern strict, Pattern loose, String hint, List<Integer> order, String value, boolean lead) {
             this.literalLength = literalLength; this.strict = strict; this.loose = loose;
-            this.hint = hint; this.order = order; this.value = value;
+            this.hint = hint; this.order = order; this.value = value; this.lead = lead;
         }
     }
 
@@ -87,7 +90,12 @@ final class I18n {
                 for (int i = 0; i < literal.size(); i++) {
                     String part = literal.get(i);
                     length += part.codePointCount(0, part.length());
-                    if (i > 0) { joined.append(' '); strict.append("([^\uff1b\\n]+?)"); loose.append("(.+?)"); }
+                    if (i > 0) {
+                        // A value at either end may be empty ("" + "位置为…"); one inside may not.
+                        boolean edge = (i == 1 && literal.get(0).isEmpty()) || (i == literal.size() - 1 && part.isEmpty());
+                        String lazy = edge ? "*?)" : "+?)";
+                        joined.append(' '); strict.append("([^\uff1b\\n]").append(lazy); loose.append("(.").append(lazy);
+                    }
                     joined.append(part);
                     if (!part.isEmpty()) { strict.append(Pattern.quote(part)); loose.append(Pattern.quote(part)); }
                 }
@@ -96,7 +104,7 @@ final class I18n {
                 Matcher run = CJK_RUN.matcher(joined);
                 while (run.find()) if (run.group().length() > hint.length()) hint = run.group();
                 patterns.add(new Rule(length, Pattern.compile(strict.toString(), Pattern.DOTALL),
-                    Pattern.compile(loose.toString(), Pattern.DOTALL), hint, order, value));
+                    Pattern.compile(loose.toString(), Pattern.DOTALL), hint, order, value, literal.get(0).isEmpty()));
                 continue;
             }
             exact.put(key, value);
@@ -131,8 +139,50 @@ final class I18n {
         return out;
     }
 
+    /** Marks user data (a file or device name) so that t() leaves it as it is. */
+    static String raw(Object value) {
+        return "\u2068" + String.valueOf(value).replace("\u2068", "").replace("\u2069", "") + "\u2069";
+    }
+
+    /** Removes the raw() marks before text is shown. */
+    static String stripRaw(String text) {
+        return text == null ? null : text.replace("\u2068", "").replace("\u2069", "");
+    }
+
     private String translate(String text) {
         if (text == null || !CJK.matcher(text).find()) return text;
+        if (text.indexOf('\u2068') >= 0) {
+            List<String> kept = new ArrayList<>();
+            Matcher m = RAW.matcher(text);
+            StringBuilder masked = new StringBuilder();
+            int at = 0;
+            while (m.find()) {
+                masked.append(text, at, m.start());
+                if (kept.size() < RAW_MAX) {
+                    kept.add(m.group());
+                    masked.append((char) (RAW_BASE + kept.size() - 1));
+                } else {
+                    masked.append(m.group());
+                }
+                at = m.end();
+            }
+            masked.append(text.substring(at));
+            if (!kept.isEmpty()) {
+                if (!CJK.matcher(masked).find()) return text;
+                String plain = plain(masked.toString());
+                StringBuilder out = new StringBuilder(plain.length());
+                for (int i = 0; i < plain.length(); i++) {
+                    char c = plain.charAt(i);
+                    int index = c - RAW_BASE;
+                    out.append(index >= 0 && index < kept.size() ? kept.get(index) : String.valueOf(c));
+                }
+                return out.toString();
+            }
+        }
+        return plain(text);
+    }
+
+    private String plain(String text) {
         Matcher edges = EDGES.matcher(text);
         if (!edges.matches()) return text;
         return edges.group(1) + core(edges.group(2)) + edges.group(3);
@@ -164,15 +214,29 @@ final class I18n {
                 out.append(index >= 0 ? fill(m.group(index + 1)) : p.group());
                 at = p.end();
             }
-            return out.append(rule.value.substring(at)).toString();
+            out.append(rule.value.substring(at));
+            boolean empty = false;
+            for (int g = 1; g <= m.groupCount(); g++) empty |= m.group(g).isEmpty();
+            return empty ? tidyEmpty(out.toString(), rule.lead && m.group(1).isEmpty()) : out.toString();
         }
         return null;
     }
 
-    /** A spliced-in value such as "1、2" reads as "1, 2" once it holds no Chinese. */
+    /** An empty value at an end leaves its spacing behind: " position is…" becomes "Position is…". */
+    private static String tidyEmpty(String text, boolean lead) {
+        String out = text.replaceAll("[ \\t]{2,}", " ").replaceAll("^[\\s\u00b7]+|[\\s\u00b7]+$", "");
+        return lead && !out.isEmpty() ? out.substring(0, 1).toUpperCase(Locale.ROOT) + out.substring(1) : out;
+    }
+
+    /**
+     * A spliced-in value keeps its own spelling (a file name such as "fw、a.bin"
+     * stays as it is); only a translated value, or a plain list such as "1、2",
+     * gets English list commas.
+     */
     private String fill(String value) {
         String out = translate(value);
-        return CJK.matcher(out).find() ? out : LIST_MARK.matcher(out).replaceAll(", ");
+        if (CJK.matcher(out).find()) return out;
+        return !out.equals(value) || LIST_ONLY.matcher(value).matches() ? LIST_MARK.matcher(out).replaceAll(", ") : out;
     }
 
     private String core(String core) {

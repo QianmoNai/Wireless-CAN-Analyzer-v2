@@ -26,6 +26,13 @@ PLACEHOLDER = re.compile(r'\{s(\d+)\}')
 EDGES = re.compile(r'^(\s*)(.*?)(\s*)$', re.S)
 CJK_RUN = re.compile(r'[㐀-鿿豈-﫿]+')
 LIST_MARK = re.compile(r'\s*[、，]\s*')
+LIST_ONLY = re.compile(r'^[A-Za-z0-9#+\-]+(?:\s*[、，]\s*[A-Za-z0-9#+\-]+)+$')
+# User data (file names, paths, device names) is wrapped in the Unicode
+# isolates U+2068…U+2069 by raw(); it is never translated, and tr() removes
+# the isolates before the text is shown.
+RAW = re.compile('\u2068[^\u2068\u2069]*\u2069')
+RAW_BASE, RAW_MAX = 0xE100, 0x1700
+RAW_SENTINEL = re.compile('[\ue100-\uf7ff]')
 
 
 def load_dictionary(path=None):
@@ -33,6 +40,21 @@ def load_dictionary(path=None):
     text = Path(path or ASSETS/'i18n_en.js').read_text(encoding='utf-8')
     start = text.index('{', text.index('CAN_I18N_EN='))
     return json.loads(text[start:text.rindex('}') + 1])
+
+
+def _holes(literal, char):
+    # A value at either end may be empty ('' + '位置为…'); one inside may not.
+    out = re.escape(literal[0])
+    for i, part in enumerate(literal[1:], 1):
+        edge = (i == 1 and literal[0] == '') or (i == len(literal) - 1 and part == '')
+        out += '(' + char + ('*?' if edge else '+?') + ')' + re.escape(part)
+    return out
+
+
+def _tidy_empty(text, lead):
+    # An empty value at an end leaves its spacing behind: " position is…" -> "Position is…".
+    out = re.sub(r'^[\s·]+|[\s·]+$', '', re.sub(r'[ \t]{2,}', ' ', text))
+    return out[:1].upper() + out[1:] if lead else out
 
 
 def _digit_template(text):
@@ -55,9 +77,9 @@ class Translator:
                 order = [int(n) for n in PLACEHOLDER.findall(key)]
                 runs = CJK_RUN.findall(' '.join(literal))
                 hint = max(runs, key=len) if runs else ''
-                strict = re.compile('^' + '([^；\n]+?)'.join(map(re.escape, literal)) + '$', re.S)
-                loose = re.compile('^' + '(.+?)'.join(map(re.escape, literal)) + '$', re.S)
-                self.patterns.append((len(''.join(literal)), strict, loose, hint, order, value))
+                strict = re.compile('^' + _holes(literal, '[^；\n]') + '$', re.S)
+                loose = re.compile('^' + _holes(literal, '.') + '$', re.S)
+                self.patterns.append((len(''.join(literal)), strict, loose, hint, order, value, literal[0] == ''))
                 continue
             self.exact[key] = value
             template, tokens = _digit_template(key)
@@ -90,11 +112,28 @@ class Translator:
     def translate(self, text):
         if not isinstance(text, str) or not CJK.search(text):
             return text
+        if '\u2068' in text:
+            kept = []
+
+            def keep(m):
+                if len(kept) >= RAW_MAX:
+                    return m.group(0)
+                kept.append(m.group(0))
+                return chr(RAW_BASE + len(kept) - 1)
+            masked = RAW.sub(keep, text)
+            if kept:
+                if not CJK.search(masked):
+                    return text
+                return RAW_SENTINEL.sub(lambda m: kept[ord(m.group(0)) - RAW_BASE] if ord(m.group(0)) - RAW_BASE < len(kept) else m.group(0),
+                                        self._plain(masked))
+        return self._plain(text)
+
+    def _plain(self, text):
         lead, core, tail = EDGES.match(text).groups()
         return lead + self._core(core) + tail
 
     def _pattern(self, core, strict):
-        for _, re_strict, re_loose, hint, order, out in self.patterns:
+        for _, re_strict, re_loose, hint, order, out, lead in self.patterns:
             if hint and hint not in core:
                 continue
             m = (re_strict if strict else re_loose).match(core)
@@ -102,13 +141,18 @@ class Translator:
                 def fill(p):
                     i = int(p.group(1))
                     return self._fill(m.group(order.index(i) + 1)) if i in order else p.group(0)
-                return PLACEHOLDER.sub(fill, out)
+                text = PLACEHOLDER.sub(fill, out)
+                return _tidy_empty(text, lead and m.group(1) == '') if '' in m.groups() else text
         return None
 
     def _fill(self, value):
-        # A spliced-in value such as "1、2" reads as "1, 2" once it holds no Chinese.
+        # A spliced-in value keeps its own spelling (a file name such as
+        # "fw、a.bin" stays as it is); only a translated value, or a plain list
+        # such as "1、2", gets English list commas.
         out = self.translate(value)
-        return out if CJK.search(out) else LIST_MARK.sub(', ', out)
+        if CJK.search(out):
+            return out
+        return LIST_MARK.sub(', ', out) if out != value or LIST_ONLY.match(value) else out
 
     def _core(self, core):
         if not CJK.search(core):
@@ -218,8 +262,15 @@ def language():
     return _language
 
 
+def raw(value):
+    """Mark user data (a file name, path or device name) so tr() leaves it as it is."""
+    return '\u2068' + str(value).replace('\u2068', '').replace('\u2069', '') + '\u2069'
+
+
 def tr(text):
     """Text for display in the current language (Chinese source unchanged in zh)."""
-    if _language != 'en':
-        return text
-    return translator()(text)
+    if _language == 'en':
+        text = translator()(text)
+    if isinstance(text, str) and ('\u2068' in text or '\u2069' in text):
+        text = text.replace('\u2068', '').replace('\u2069', '')
+    return text

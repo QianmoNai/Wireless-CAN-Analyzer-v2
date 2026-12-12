@@ -100,7 +100,7 @@ public class MainActivity extends Activity {
         return i18n;
     }
     /** Native text (toasts, dialogs, tabs) in the interface language; Chinese is the source text. */
-    String tr(String text) { return text == null || !english() ? text : translator().t(text); }
+    String tr(String text) { return I18n.stripRaw(text == null || !english() ? text : translator().t(text)); }
     private CharSequence trText(CharSequence text) { return text instanceof String ? tr((String) text) : text; }
     private String languageJson() {
         try { return new JSONObject().put("pref", languagePreference).put("system", systemLanguage()).toString(); }
@@ -381,7 +381,7 @@ public class MainActivity extends Activity {
                 if(motor==null)return;
                 int epoch=connectionEpoch;
                 showThemed(dialogBuilder().setTitle("删除电机？")
-                    .setMessage("设备 "+slot+" · "+motor.optString("name")+"\n电机 ID "+motor.optString("id")+" · 反馈 "+motor.optString("feedbackId")+"\n\n删除此电机的监控配置并停止持续查询。不会发送电机停机或失能指令。")
+                    .setMessage("设备 "+slot+" · "+I18n.raw(motor.optString("name"))+"\n电机 ID "+motor.optString("id")+" · 反馈 "+motor.optString("feedbackId")+"\n\n删除此电机的监控配置并停止持续查询。不会发送电机停机或失能指令。")
                     .setNegativeButton("取消",null).setPositiveButton("删除",(dialog,which)->{
                         if(configBusy||epoch!=connectionEpoch||!panels.contains(p)){Toast.makeText(MainActivity.this,tr("设备配置已变化，请重试"),Toast.LENGTH_SHORT).show();return;}
                         p.web.evaluateJavascript("window.dashboardDelete("+JSONObject.quote(key)+")",result->{
@@ -820,7 +820,7 @@ public class MainActivity extends Activity {
         if(!firmwareTarget.advance(operation,FirmwareTarget.Phase.CHECKING,FirmwareTarget.Phase.CONFIRMING))return;
         if(!panels.contains(p)){firmwareTarget.release(operation);return;}
         String current=running.isEmpty()?"":"\n当前构建："+running.substring(0,16)+"…"+(running.equals(image.build)?"（与所选固件相同，不会重复写入）":"");
-        String message="将 "+name+" 安装到设备 "+p.slot+"（"+ip+"）？\n\n版本："+(image.version.isEmpty()?"未知":image.version)+"\n构建 SHA："+image.build.substring(0,16)+"…"+current+"\n大小："+image.bytes.length+" 字节\n\n采集会断开。传输期间请保持 App 在前台、手机与设备在同一 Wi-Fi；提交启动切换后会重新连接并核对完整构建标识。";
+        String message="将 "+I18n.raw(name)+" 安装到设备 "+p.slot+"（"+ip+"）？\n\n版本："+(image.version.isEmpty()?"未知":image.version)+"\n构建 SHA："+image.build.substring(0,16)+"…"+current+"\n大小："+image.bytes.length+" 字节\n\n采集会断开。传输期间请保持 App 在前台、手机与设备在同一 Wi-Fi；提交启动切换后会重新连接并核对完整构建标识。";
         Runnable cancel=()->firmwareEnd(operation,p,"已取消，设备未改动");
         p.firmwareStatus("otaProgress","请确认升级",true,false,null);
         showThemed(dialogBuilder().setTitle("Wi-Fi 固件升级").setMessage(message)
@@ -881,7 +881,7 @@ public class MainActivity extends Activity {
             try{
                 JSONObject reply=jsResult(result);if(!reply.getBoolean("ok"))throw new IOException(reply.optString("error"));
                 JSONObject backup=reply.getJSONObject("data");JSONArray channels=backup.getJSONArray("channels");int motors=0;
-                StringBuilder lines=new StringBuilder();for(int i=0;i<channels.length();i++){JSONObject c=channels.getJSONObject(i);int n=c.getJSONArray("motors").length();motors+=n;ReconnectHistory saved=importedHistory(c);lines.append("设备 ").append(c.getInt("slot")).append(" · ").append(c.getString("name")).append("：").append(n).append(" 台电机\n");if(saved==null)lines.append("  无重连目标，需手动连接一次\n");else lines.append("  重连目标：").append(saved.name()).append(" · ").append(saved.address()).append("\n");}
+                StringBuilder lines=new StringBuilder();for(int i=0;i<channels.length();i++){JSONObject c=channels.getJSONObject(i);int n=c.getJSONArray("motors").length();motors+=n;ReconnectHistory saved=importedHistory(c);lines.append("设备 ").append(c.getInt("slot")).append(" · ").append(I18n.raw(c.getString("name"))).append("：").append(n).append(" 台电机\n");if(saved==null)lines.append("  无重连目标，需手动连接一次\n");else lines.append("  重连目标：").append(I18n.raw(saved.name())).append(" · ").append(saved.address()).append("\n");}
                 String message="将恢复 "+channels.length()+" 个设备、"+motors+" 台电机：\n\n"+lines+"\n将替换当前全部设备和电机列表，并清除本次报文记录。不会连接设备、发送控制指令或修改 ESP32 内部名称。建议先导出当前配置。";
                 configNotice("文件检查通过，请确认导入摘要",true);
                 showThemed(dialogBuilder().setTitle("确认恢复配置").setMessage(message).setNegativeButton("取消",(d,w)->configNotice("已取消，当前配置未改变",false)).setOnCancelListener(d->configNotice("已取消，当前配置未改变",false)).setPositiveButton("替换并导入",(d,w)->commitImport(backup)),true);

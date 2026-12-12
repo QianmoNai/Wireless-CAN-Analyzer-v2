@@ -21,6 +21,9 @@ public class I18nTest {
             String out = i18n.t(sample.getKey());
             check(out.equals(sample.getValue()), "sample " + sample.getKey() + " -> " + out);
         }
+        // Values marked raw() (file names, device names) keep their spelling; the marks are stripped for display.
+        check(I18n.stripRaw(i18n.t("安装包：" + I18n.raw("fw、保存.zip") + "，未知大小")).equals("Package: fw、保存.zip, Unknown size"), "raw file name");
+        check(I18n.stripRaw(i18n.t(I18n.raw("保存"))).equals("保存"), "raw value");
         // Every entry, with its values filled in, comes out without Chinese.
         for (String key : dictionary.keySet()) {
             for (String fill : new String[]{"12", "abc"}) {

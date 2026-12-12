@@ -68,7 +68,7 @@ final class AppUpdater {
         if(notes.length()>600)notes=notes.substring(0,600)+"…";
         String size=choice.size>0?String.format(Locale.ROOT,"%.1f MB",choice.size/1048576.0):"未知大小";
         activity.showThemed(activity.dialogBuilder().setTitle("发现新版本 "+choice.version)
-            .setMessage(updateMessage("当前版本 "+version+"\n安装包："+choice.name+"，"+size+"\n下载后核对发布的 SHA-256，再交给系统安装。",notes))
+            .setMessage(updateMessage("当前版本 "+version+"\n安装包："+I18n.raw(choice.name)+"，"+size+"\n下载后核对发布的 SHA-256，再交给系统安装。",notes))
             .setPositiveButton("下载",(d,w)->download(choice))
             .setNeutralButton("打开发布页",(d,w)->openPage())
             .setNegativeButton("以后再说",null),false);

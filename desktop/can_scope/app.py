@@ -344,8 +344,25 @@ class HomeBridge(QObject):
 def show_status(window, message, timeout=0):
     """Status bar text in the interface language; remembered so a language switch can redo it."""
     message = str(message)
-    window.status_source = (message, time.monotonic() + timeout/1000 if timeout else None)
-    window.statusBar().showMessage(tr(message), timeout)
+    shown = tr(message)
+    window.status_source = (message, time.monotonic() + timeout/1000 if timeout else None, shown)
+    window.statusBar().showMessage(shown, timeout)
+
+
+def replay_status(window):
+    """Show the status text again in the new language, if it is still showing.
+
+    Only while the bar still holds what show_status() put there: a message that
+    has timed out, was cleared or was replaced (an export that finished, an
+    update check that ended) is not brought back.
+    """
+    source, window.status_source = getattr(window, 'status_source', None), None
+    if source is None or window.statusBar().currentMessage() != source[2]:
+        return
+    message, until, _ = source
+    remaining = 0 if until is None else round((until - time.monotonic())*1000)
+    if until is None or remaining > 1:
+        show_status(window, message, remaining)
 
 
 def set_tab_label(window, view, source):
@@ -663,7 +680,7 @@ class Window(QMainWindow):
         elif name == 'deleteMotor':
             motor = next(m for m in self.home_rows[slot][0] if m.get('key') == key)
             if not self.confirm_action('删除电机？',
-                    f'设备 {slot} · {motor.get("name", "")}\n电机 ID {motor.get("id", "")} · 反馈 {motor.get("feedbackId", "")}'
+                    f'设备 {slot} · {i18n.raw(motor.get("name", ""))}\n电机 ID {motor.get("id", "")} · 反馈 {motor.get("feedbackId", "")}'
                     '\n\n删除此电机的监控配置并停止持续查询。不会发送电机停机或失能指令。', '删除', destructive=True):
                 return
             view = self.views.get(slot)
@@ -958,11 +975,7 @@ class Window(QMainWindow):
             set_tab_label(self, self.home_view, '首页')
         for view in self.views.values():
             set_tab_label(self, view, getattr(view, 'tab_source', ''))
-        if getattr(self, 'status_source', None) is not None:
-            message, until = self.status_source
-            remaining = 0 if until is None else max(1, round((until - time.monotonic())*1000))
-            if until is None or remaining > 1:
-                self.statusBar().showMessage(tr(message), remaining)
+        replay_status(self)
         payload = json.dumps(self.language_payload())
         if self.home_view is not None:
             self.language_script(self.home_view.page())
@@ -1337,7 +1350,7 @@ class Window(QMainWindow):
             QMessageBox.warning(self, tr(title), tr(str(exc)))
             return
         if self.confirm_action(title,
-                f'通过 USB 将 {Path(path).name} 烧录到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
+                f'通过 USB 将 {i18n.raw(Path(path).name)} 烧录到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
                 f'\n构建 SHA：{metadata["build"][:16]}…\n大小：{metadata["size"]} 字节'
                 + ('\n采集会断开，设备将进入 ROM 下载模式；写入期间请勿拔线。' if ready else
                    '\n设备当前未连接：将按上次连接的 USB 设备身份进入 ROM 下载模式（可用于救回无法启动的设备）；写入期间请勿拔线。')
@@ -1377,7 +1390,7 @@ class Window(QMainWindow):
             QMessageBox.warning(self, tr('Wi-Fi 固件升级'), tr(str(exc)))
             return
         if self.confirm_action('Wi-Fi 固件升级',
-                f'将 {Path(path).name} 安装到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
+                f'将 {i18n.raw(Path(path).name)} 安装到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
                 f'\n构建 SHA：{metadata["build"][:16]}…\n大小：{metadata["size"]} 字节'
                 '\n采集会断开；提交启动切换后会核对完整构建标识。', '开始升级'):
             if (self.closing or self.views.get(slot) is not view or self.removing_slot == slot

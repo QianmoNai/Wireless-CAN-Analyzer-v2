@@ -29,7 +29,7 @@ document.querySelector('.tabs').addEventListener('click',event=>{
 });
 function showTab(name){if(window.uartMode&&(name==='motor'||name==='live'))name='uart';else if(!window.uartMode&&name==='uart')name='motor';if(!['motor','live','settings','app-settings','uart'].includes(name))return;if(window.closeMotorDetail)closeMotorDetail(true,name);renderChannelTab(name);if(name==='settings'&&window.remoteSettingsShown)remoteSettingsShown()}
 function setConnection(d){
- connected=d.value==='ready';connectionPending=d.value==='connecting';$('connectionMessage').textContent=d.message||'';$('badgeText').textContent=connected?'已连接':connectionPending?'连接中':d.value==='scanning'?'扫描中':'未连接';$('connectionBadge').classList.toggle('online',connected);$('connectButton').textContent=connected?'断开连接':connectionPending?'取消连接':'连接设备';$('connectButton').disabled=false;updateFrameViewState();$('deviceName').textContent=connected?d.name:'连接 CAN 设备';
+ connected=d.value==='ready';connectionPending=d.value==='connecting';$('connectionMessage').textContent=d.message||'';$('badgeText').textContent=connected?'已连接':connectionPending?'连接中':d.value==='scanning'?'扫描中':'未连接';$('connectionBadge').classList.toggle('online',connected);$('connectButton').textContent=connected?'断开连接':connectionPending?'取消连接':'连接设备';$('connectButton').disabled=false;updateFrameViewState();window.deviceDisplayName=connected?d.name||'':'';$('deviceName').textContent=connected?d.name:'连接 CAN 设备';keepI18n($('deviceName'),window.deviceDisplayName);
  resetMonitorMetrics();gotStatus=false;lastStatus=Date.now();rxHistory.fill(0);txHistory.fill(0);graphHead=0;graphScaleMax=4;bucketRx=bucketTx=0;
  if(window.deviceConnection)deviceConnection();if(window.resetWatchedFeedback)resetWatchedFeedback();if(window.androidManualConnectionChanged)androidManualConnectionChanged();
  if(connected)closeDevices();else $('busStatus').textContent='未连接';if(d.value==='idle')$('scanHint').textContent=d.message||'';
@@ -200,7 +200,7 @@ window.onNative=function(type,d){
  }
  const now=Date.now(),deliveryAge=d&&Number.isFinite(d.sentAt)?Math.max(0,now-d.sentAt):0;if(d&&Number.isFinite(d.age))d={...d,age:d.age+deliveryAge};
  if(window.networkEvent)networkEvent(type,d);if(window.uartEvent)uartEvent(type,d);
- if(type==='busLoad'||type==='busRates'){processPacket(d.hex,d.age||0,undefined,now)}else if(type==='busLoadReset'){resetDropWindows();resetChannelLoads();clearDeviceRates()}else if(type==='motorRates'){if(window.motorDetailRates)motorDetailRates(d)}else if(type==='motorSample'){if(window.motorDetailSample)motorDetailSample(d)}else if(type==='detailSupport'){if(window.motorDetailSupport)motorDetailSupport(d)}else if(type==='telemetryMode'){monitorMode=Number(d.mode);resetDropWindows();resetChannelLoads();clearDeviceRates();if(window.motorDetailMode)motorDetailMode(d);if(window.motorTelemetryMode)motorTelemetryMode(d)}else if(type==='onlineSummary'){if(window.motorOnlineSummary)motorOnlineSummary(d)}else if(type==='motorTemperatures'){if(window.motorTemperatures)motorTemperatures(d)}else if(type==='queryState'){if(window.motorQueryState)motorQueryState(d)}else if(type==='state')setConnection(d);else if(type==='deviceInfo')$('deviceName').textContent=d.name;
+ if(type==='busLoad'||type==='busRates'){processPacket(d.hex,d.age||0,undefined,now)}else if(type==='busLoadReset'){resetDropWindows();resetChannelLoads();clearDeviceRates()}else if(type==='motorRates'){if(window.motorDetailRates)motorDetailRates(d)}else if(type==='motorSample'){if(window.motorDetailSample)motorDetailSample(d)}else if(type==='detailSupport'){if(window.motorDetailSupport)motorDetailSupport(d)}else if(type==='telemetryMode'){monitorMode=Number(d.mode);resetDropWindows();resetChannelLoads();clearDeviceRates();if(window.motorDetailMode)motorDetailMode(d);if(window.motorTelemetryMode)motorTelemetryMode(d)}else if(type==='onlineSummary'){if(window.motorOnlineSummary)motorOnlineSummary(d)}else if(type==='motorTemperatures'){if(window.motorTemperatures)motorTemperatures(d)}else if(type==='queryState'){if(window.motorQueryState)motorQueryState(d)}else if(type==='state')setConnection(d);else if(type==='deviceInfo'){window.deviceDisplayName=d.name||'';$('deviceName').textContent=d.name;keepI18n($('deviceName'),d.name)}
  else if(type==='theme'){if(window.applyAppTheme)applyAppTheme(typeof d==='string'?d:d&&d.mode);}
  else if(type==='error'){toast(d.message);if(window.deviceWriteFailed)deviceWriteFailed(d.message);if(window.androidManualError)androidManualError(d)}
  else if(type==='scanStart'){deviceMap.clear();$('deviceList').replaceChildren()}
@@ -213,7 +213,7 @@ window.onNative=function(type,d){
   else if(!d.success&&window.deviceWriteFailed)deviceWriteFailed('设备未接受设置，请重试');
  }
 };
-function renderDevices(){const root=$('deviceList');root.replaceChildren();for(const d of deviceMap.values()){const button=document.createElement('button');button.className='device';const text=document.createElement('div'),name=document.createElement('strong'),addr=document.createElement('small'),signal=document.createElement('span');name.textContent=d.name;addr.textContent=d.address;text.append(name,addr);signal.className='chip';signal.textContent=d.transport==='usb'?'USB':d.transport==='wifi'?'Wi-Fi':d.rssi+' dBm';button.append(text,signal);button.onclick=()=>{$('scanHint').textContent='正在连接 '+d.name+'…';invoke('connect',d.address)};root.append(button)}}
+function renderDevices(){const root=$('deviceList');root.replaceChildren();for(const d of deviceMap.values()){const button=document.createElement('button');button.className='device';const text=document.createElement('div'),name=document.createElement('strong'),addr=document.createElement('small'),signal=document.createElement('span');name.textContent=d.name;keepI18n(name,d.name);addr.textContent=d.address;text.append(name,addr);signal.className='chip';signal.textContent=d.transport==='usb'?'USB':d.transport==='wifi'?'Wi-Fi':d.rssi+' dBm';button.append(text,signal);button.onclick=()=>{$('scanHint').textContent='正在连接 '+d.name+'…';keepI18n($('scanHint'),d.name);invoke('connect',d.address)};root.append(button)}}
 function selectFrameFilter(value){
  if(!['all','rx','tx','fail'].includes(value))return;
  frameFilter=value;renderFrames();
@@ -250,6 +250,10 @@ function failureReasons(frame){
 }
 // Reuse row, text and byte nodes; avoid Blink DOM string reads and Text node
 // churn on unchanged fields in long-running Qt WebEngine views.
+// User data (device, motor and Wi-Fi names) inside a node stays as written in English mode; see i18n.js.
+function keepI18n(node,...values){if(window.canI18n&&node)window.canI18n.keep(node,...values)}
+// The node's text as the page wrote it, whatever the interface language.
+function sourceText(node){return window.canI18n?window.canI18n.source(node):node.textContent}
 function setFrameText(node,text){
  const str=String(text);
  const cached=node._ftNode;

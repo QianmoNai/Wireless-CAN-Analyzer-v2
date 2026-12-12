@@ -10,13 +10,14 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QProgressD
 
 from . import __version__
 from . import app_update
-from .i18n import tr
+from .i18n import raw, tr
 
 
 def show_status(window, message, timeout=0):
     """Same as app.show_status (not imported here to keep this module light)."""
-    window.status_source = (message, time.monotonic() + timeout/1000 if timeout else None)
-    window.statusBar().showMessage(tr(message), timeout)
+    shown = tr(message)
+    window.status_source = (message, time.monotonic() + timeout/1000 if timeout else None, shown)
+    window.statusBar().showMessage(shown, timeout)
 
 
 TITLE = '软件更新'
@@ -156,6 +157,7 @@ class AppUpdater(QObject):
         if self.window.closing:
             return
         self.window.statusBar().clearMessage()
+        self.window.status_source = None
         if error:
             self.clean_download()
             if kind in ('checked', 'download') and error != '已取消。':
@@ -200,7 +202,7 @@ class AppUpdater(QObject):
             notes = notes[:600] + '…'
         # Release notes are shown as published; only the surrounding text follows the UI language.
         text = '\n'.join((tr(f'发现新版本 {update["version"]}（当前 {__version__}）。'),
-                          tr(f'安装包：{update["name"]}，{size}'),
+                          tr(f'安装包：{raw(update["name"])}，{size}'),
                           tr('下载后会核对发布的 SHA-256，再询问是否安装。')))
         if notes:
             heading = tr('发布说明：')
@@ -256,7 +258,7 @@ class AppUpdater(QObject):
                         f'{version} 与当前版本相同，将重新安装。' if new == old else
                         f'{version} 低于当前 {__version__}，将降级。')
         if not self.window.confirm_action(TITLE,
-                f'{relation}\n安装包：{path.name}\n安装位置：{folder}\n\n'
+                f'{relation}\n安装包：{raw(path.name)}\n安装位置：{raw(folder)}\n\n'
                 '程序会断开所有设备、关闭并替换为新版本，然后自动重新打开。设备配置保存在用户数据目录，不受影响。',
                 '安装并重启', destructive=downgrade):
             self.clean_download()

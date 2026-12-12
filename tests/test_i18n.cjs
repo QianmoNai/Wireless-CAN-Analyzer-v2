@@ -24,6 +24,10 @@ function page({host,bridge,stored}={}){
 {
  const {window}=page({host:{pref:'en',system:'zh'}});
  for(const [source,english] of Object.entries(samples))assert.equal(window.canI18n.t(source),english,source);
+ // Values marked raw() (file names, device names) keep their spelling; the marks are invisible isolates.
+ const raw=window.canI18n.raw;
+ assert.equal(window.canI18n.t('安装包：'+raw('fw、保存.zip')+'，未知大小').replace(/[\u2068\u2069]/g,''),'Package: fw、保存.zip, Unknown size');
+ assert.equal(window.canI18n.t(raw('保存')).replace(/[\u2068\u2069]/g,''),'保存');
  // Every entry, with its values filled in, comes out without Chinese.
  for(const key of Object.keys(window.CAN_I18N_EN))for(const fill of ['12','abc']){
   const out=window.canI18n.t(key.replace(/\{s\d+\}/g,fill));

@@ -30,6 +30,16 @@ class TranslatorTests(unittest.TestCase):
             self.assertEqual(i18n.tr(source), english, source)
         self.assertIsNone(i18n.tr(None))
 
+    def test_raw_values_keep_their_spelling(self):
+        # File names, device names and paths are inserted with raw(): never translated,
+        # and the invisible marks around them do not reach the window in either language.
+        text = f'安装包：{i18n.raw("fw、保存.zip")}，未知大小'
+        i18n.set_language('en')
+        self.assertEqual(i18n.tr(text), 'Package: fw、保存.zip, Unknown size')
+        self.assertEqual(i18n.tr(i18n.raw('保存')), '保存')
+        i18n.set_language('zh')
+        self.assertEqual(i18n.tr(text), '安装包：fw、保存.zip，未知大小')
+
     def test_every_entry_translates(self):
         dictionary = i18n.load_dictionary()
         translator = i18n.Translator(dictionary)

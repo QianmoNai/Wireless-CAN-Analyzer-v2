@@ -17,5 +17,9 @@
  "确认操作": "Confirm action",
  "取消": "Cancel",
  "语言 · Language": "Language",
- "跟随系统": "System"
+ "跟随系统": "System",
+ "安装包：fw、final.bin，未知大小": "Package: fw、final.bin, Unknown size",
+ "安装包：1、2，未知大小": "Package: 1, 2, Unknown size",
+ "位置为转子多圈角度（相对接管时，减速箱输出轴需按减速比换算）；停止 = 整组发送 0，同组其他电机也会收到 0。": "Position is the rotor's multi-turn angle (relative to the take-control position; convert by the gear ratio for the gearbox output shaft). Stop = send 0 to the whole group, so other motors in the same group also receive 0.",
+ "当前本地端口：CAN1 · 板上 2 路，支持两路同时监控；CAN FD，仲裁段上限 1000 kbit/s，数据段上限 5 Mbit/s；每路可独立配置": "Current local port: CAN1 · 2 on board, two can be monitored at once; CAN FD, arbitration up to 1000 kbit/s, data up to 5 Mbit/s; each port is configured separately"
 }

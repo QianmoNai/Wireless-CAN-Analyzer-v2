@@ -51,6 +51,32 @@ const leftover=()=>{
   const dialog=page.waitForEvent('dialog');
   page.evaluate(()=>alert('保存')).catch(()=>{});
   const shown=await dialog;assert.equal(shown.message(),'Save');await shown.dismiss();
+  // User data stays as received: UART text, the device name and Wi-Fi names that look like
+  // interface words are never translated, through several switches; the export name uses the original.
+  await page.evaluate(()=>{
+   showTab('uart');document.getElementById('uartDisplay').value='text';
+   const status=new Uint8Array(20);status.set([1,21,1,0]);new DataView(status.buffer).setUint32(4,115200,true);uartPacket(status);
+   const bytes=new TextEncoder().encode('保存\n断开连接\n');let seq=1;
+   for(let i=0;i<bytes.length;i+=12){const p=new Uint8Array(20),part=bytes.slice(i,i+12);p.set([1,19,part.length,0]);p.set(part,4);new DataView(p.buffer).setUint32(16,seq++,true);uartPacket(p)}
+   onNative('deviceInfo',{name:'保存'});
+   onNative('hostWifiScan',{scanning:false,rows:[{ssid:'保存',rssi:-42,secure:true,channel:36},{ssid:'Save',rssi:-42,secure:true,channel:36}]});
+  });
+  await page.waitForTimeout(300);
+  const userData=()=>page.evaluate(()=>({log:document.getElementById('uartLog').textContent,name:document.getElementById('deviceName').textContent,
+   source:canI18n.source(document.getElementById('deviceName')),nets:[...document.getElementById('wifiNetworks').options].map(o=>o.text)}));
+  const first=await userData();
+  assert.equal(first.log,'保存\n断开连接\n');assert.equal(first.name,'保存');assert.equal(first.source,'保存');
+  assert.ok(first.nets.some(t=>t.startsWith('保存'))&&first.nets.some(t=>t.startsWith('Save')),first.nets.join(' | '));
+  for(const choice of ['zh','en','zh','en']){
+   await page.evaluate(v=>setAppLanguage(v),choice);await page.waitForTimeout(150);
+   const now=await userData();
+   assert.equal(now.log,'保存\n断开连接\n');assert.equal(now.name,'保存');assert.equal(now.source,'保存');
+   assert.equal(now.nets.filter(t=>t.startsWith('保存')).length,1,now.nets.join(' | '));
+   assert.equal(now.nets.filter(t=>t.startsWith('Save')).length,1,now.nets.join(' | '));
+  }
+  // An empty log shows the waiting text in the current language.
+  await page.evaluate(()=>document.getElementById('uartClear').click());
+  await page.waitForFunction(()=>!/[㐀-鿿]/.test(document.getElementById('uartLog').textContent));
   // The overview page.
   const home=await context.newPage();home.on('pageerror',e=>errors.push(e.message));
   await home.goto('https://home.local/home.html');

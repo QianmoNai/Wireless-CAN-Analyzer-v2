@@ -3,6 +3,8 @@ const $=id=>document.getElementById(id);
 let channels=[],receivedAt=0,channelSignature='',reconnectBusy=false,homeConfigBusy=false;
 const cards=new Map();let cardOrderSignature='';
 function setText(node,value){if(node.textContent!==value)node.textContent=value}
+// User data (device and motor names) stays as written in English mode; see i18n.js.
+function keepI18n(node,...values){if(window.canI18n&&node)window.canI18n.keep(node,...values)}
 function setAttribute(node,key,value){if(node.getAttribute(key)!==value)node.setAttribute(key,value)}
 function callNative(method,...args){if(window.HomeAndroid&&typeof HomeAndroid[method]==='function')HomeAndroid[method](...args)}
 const THEME_STORAGE_KEY='canScopeThemeV1';
@@ -186,7 +188,7 @@ function renderHome(){
  const signature=JSON.stringify(channels.map(c=>[c.slot,c.name,c.label,c.connected,c.connecting,c.connectionMessage]));
  if(channelSignature!==signature){
   channelSignature=signature;const selection=$('filter').value;$('filter').replaceChildren(new Option('所有设备','all'));$('channels').replaceChildren();
-  for(const c of channels){$('filter').add(new Option('设备 '+c.slot,String(c.slot)));const b=document.createElement('button');b.className='channel'+(c.connected?' online':'');b.textContent='设备 '+c.slot+' · '+c.name;b.title=c.connectionMessage||c.label||'';const state=document.createElement('span');state.textContent=c.label;b.append(state);b.onclick=()=>callNative('openChannel',c.slot);$('channels').append(b)}
+  for(const c of channels){$('filter').add(new Option('设备 '+c.slot,String(c.slot)));const b=document.createElement('button');b.className='channel'+(c.connected?' online':'');b.textContent='设备 '+c.slot+' · '+c.name;b.title=c.connectionMessage||c.label||'';const state=document.createElement('span');state.textContent=c.label;b.append(state);keepI18n(b,c.name);b.onclick=()=>callNative('openChannel',c.slot);$('channels').append(b)}
   $('filter').value=Array.from($('filter').options).some(o=>o.value===selection)?selection:'all';
  }
  const all=channels.reduce((n,c)=>n+(c.motors||[]).length,0);setText($('summary'),channels.filter(c=>c.connected).length+' / '+channels.length+' 设备已连接 · '+all+' 台监控设备');$('addChannel').disabled=channels.length>=4;
@@ -197,7 +199,7 @@ function renderHome(){
    ordered.push(card);if(!card.parts)card.parts={source:card.querySelector('.source'),name:card.querySelector('h2'),model:card.querySelector('.model'),badge:card.querySelector('.motor-id'),feedback:card.querySelector('.feedback-id'),status:card.querySelector('.status'),temperature:card.querySelector('.motor-temperature'),temperatureValue:card.querySelector('.motor-temperature strong')};
    const {source,name,model,badge,feedback,status,temperature,temperatureValue}=card.parts;
    const metadata=JSON.stringify([c.slot,c.name,m.name,m.model,m.id,m.feedbackId,m.family,m.canPort]);
-   if(card.metadata!==metadata){card.metadata=metadata;setText(source,'设备 '+c.slot+' · '+c.name+' · CAN'+(m.canPort||1));source.title=source.textContent;setText(name,m.name);setText(model,m.model);setText(badge,'ID '+m.id);setAttribute(badge,'aria-label','电机编号 '+m.id);badge.title=m.family==='imu'?'IMU CAN_ID':'电机 ID';setText(feedback,'RX '+(m.feedbackId??'—'));feedback.title='反馈 CAN ID';setAttribute(feedback,'aria-label','反馈 CAN ID '+(m.feedbackId??'未配置'));temperature.hidden=m.family==='imu'}
+   if(card.metadata!==metadata){card.metadata=metadata;setText(source,'设备 '+c.slot+' · '+c.name+' · CAN'+(m.canPort||1));source.title=window.canI18n?window.canI18n.source(source):source.textContent;keepI18n(source,c.name);setText(name,m.name);keepI18n(name,m.name);setText(model,m.model);setText(badge,'ID '+m.id);setAttribute(badge,'aria-label','电机编号 '+m.id);badge.title=m.family==='imu'?'IMU CAN_ID':'电机 ID';setText(feedback,'RX '+(m.feedbackId??'—'));feedback.title='反馈 CAN ID';setAttribute(feedback,'aria-label','反馈 CAN ID '+(m.feedbackId??'未配置'));temperature.hidden=m.family==='imu'}
    const snapshotAge=(c.age||0)+Date.now()-receivedAt,statusAge=(m.statusAge||0)+snapshotAge;
    const state=!c.connected?'disconnected':snapshotAge>=4000||statusAge>=3000?'stale':m.connectionStatus||'waiting';
    let statusText={disconnected:'● 设备未连接',stale:'● 状态更新超时',online:'● 电机在线',offline:'● 电机反馈超时',waiting:'● 等待电机反馈'}[state]||'● 等待电机反馈';let statusClass='status'+(state==='online'?' live':state==='offline'||state==='stale'?' stale':'');
@@ -206,7 +208,7 @@ function renderHome(){
    const temperatureFresh=state==='online'&&m.temperatureSupported!==false&&Number.isFinite(m.temperature)&&Number.isFinite(m.temperatureAge)&&m.temperatureAge+snapshotAge<3000;
    const temperatureText=temperatureFresh?m.temperature+' °C':'— °C';setText(temperatureValue,temperatureText);
    setAttribute(temperature,'title',m.temperatureSupported===false?'此型号不提供温度反馈':temperatureFresh?'当前电机温度':'等待最新温度反馈');setAttribute(temperature,'aria-label','电机温度 '+(temperatureFresh?m.temperature+' 摄氏度':'暂无数据'));
-   setAttribute(card,'aria-label','设备 '+c.slot+' CAN'+(m.canPort||1)+' '+m.name+'，电机 ID '+m.id+'，反馈 CAN ID '+(m.feedbackId??'未配置')+'，'+status.textContent+(m.family==='imu'?'':'，电机温度 '+(temperatureFresh?m.temperature+' 摄氏度':'暂无数据'))+'，点击查看详情，左滑删除，右滑配置，长按拖动排序');
+   setAttribute(card,'aria-label','设备 '+c.slot+' CAN'+(m.canPort||1)+' '+m.name+'，电机 ID '+m.id+'，反馈 CAN ID '+(m.feedbackId??'未配置')+'，'+status.textContent+(m.family==='imu'?'':'，电机温度 '+(temperatureFresh?m.temperature+' 摄氏度':'暂无数据'))+'，点击查看详情，左滑删除，右滑配置，长按拖动排序');keepI18n(card,m.name,c.name);
 
   }
  }

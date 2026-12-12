@@ -240,8 +240,13 @@ class Lexer:
 
 def compose(tokens, lang):
     """Join literals linked by +, implicit concatenation or .append() chains."""
-    sig = [t for t in tokens if t[0] != 'ws']
-    out, i = [], 0
+    return _compose([t for t in tokens if t[0] != 'ws'], lang)
+
+
+def _compose(sig, lang):
+    # A spliced-in operand such as (fd ? 'CAN FD，' + x : '经典 CAN') is one
+    # value of the outer text, and its own literals are texts of their own.
+    out, nested, i = [], [], 0
     while i < len(sig):
         if sig[i][0] != 'str':
             i += 1
@@ -267,7 +272,7 @@ def compose(tokens, lang):
                 j += 1
                 continue
             # Non-literal operand: skip it up to the next top-level joiner.
-            depth, first = 0, True
+            operand, depth, first = j, 0, True
             while j < len(sig):
                 if first:
                     first = False
@@ -291,9 +296,12 @@ def compose(tokens, lang):
                 elif depth == 0 and kind == 'str':
                     break
                 j += 1
+            nested.append(sig[operand:j])
             parts.append(HOLE)
         out.append(''.join(parts))
         i = j
+    for operand in nested:
+        out.extend(_compose(operand, lang))
     return out
 
 
