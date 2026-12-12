@@ -452,6 +452,21 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         c.receive(packet(1))
         self.assertEqual(len(c.packets), 1)
 
+    async def test_home_tab_keeps_quiet_summary_for_hidden_channels(self):
+        c = self.channel
+        await c.handle('setChannelVisible', [False])
+        self.assertEqual(c.applied_mode, 3)
+        await c.handle('setHomeVisible', [True])
+        self.assertEqual(c.applied_mode, 1)
+        self.assertEqual(c.transport.writes[-1][3], 1)
+        # The live monitor of a hidden page must not pull the full stream on home.
+        await c.handle('setMonitorVisible', [True])
+        self.assertEqual(c.applied_mode, 1)
+        await c.handle('setHomeVisible', [False])
+        self.assertEqual(c.applied_mode, 3)
+        with self.assertRaises(ValueError):
+            await c.handle('setHomeVisible', [1])
+
     async def test_unchanged_subscription_keeps_revision_and_detail_samples(self):
         c = self.channel
         await c.handle('showDetail', [self.key])

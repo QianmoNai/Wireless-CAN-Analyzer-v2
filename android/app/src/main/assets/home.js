@@ -200,7 +200,7 @@ function renderHome(){
    if(card.metadata!==metadata){card.metadata=metadata;setText(source,'设备 '+c.slot+' · '+c.name+' · CAN'+(m.canPort||1));source.title=source.textContent;setText(name,m.name);setText(model,m.model);setText(badge,'ID '+m.id);setAttribute(badge,'aria-label','电机编号 '+m.id);badge.title=m.family==='imu'?'IMU CAN_ID':'电机 ID';setText(feedback,'RX '+(m.feedbackId??'—'));feedback.title='反馈 CAN ID';setAttribute(feedback,'aria-label','反馈 CAN ID '+(m.feedbackId??'未配置'));temperature.hidden=m.family==='imu'}
    const snapshotAge=(c.age||0)+Date.now()-receivedAt,statusAge=(m.statusAge||0)+snapshotAge;
    const state=!c.connected?'disconnected':snapshotAge>=4000||statusAge>=3000?'stale':m.connectionStatus||'waiting';
-   let statusText={disconnected:'● 蓝牙未连接',stale:'● 状态更新超时',online:'● 电机在线',offline:'● 电机反馈超时',waiting:'● 等待电机反馈'}[state]||'● 等待电机反馈';let statusClass='status'+(state==='online'?' live':state==='offline'||state==='stale'?' stale':'');
+   let statusText={disconnected:'● 设备未连接',stale:'● 状态更新超时',online:'● 电机在线',offline:'● 电机反馈超时',waiting:'● 等待电机反馈'}[state]||'● 等待电机反馈';let statusClass='status'+(state==='online'?' live':state==='offline'||state==='stale'?' stale':'');
    if(m.family==='imu'){if(c.connected&&c.imuSupported===false){statusText='● 请更新 ESP32 固件至 1.17';statusClass='status stale'}else statusText=statusText.replaceAll('电机','IMU')}
    setText(status,statusText);if(status.className!==statusClass)status.className=statusClass;
    const temperatureFresh=state==='online'&&m.temperatureSupported!==false&&Number.isFinite(m.temperature)&&Number.isFinite(m.temperatureAge)&&m.temperatureAge+snapshotAge<3000;

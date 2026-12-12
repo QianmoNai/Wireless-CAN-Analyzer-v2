@@ -80,7 +80,7 @@ def main():
             elif kind=='error':errors.append(json.loads(payload))
             super().deliver(slot,kind,payload)
     app=QApplication(sys.argv[:1]);temporary=tempfile.TemporaryDirectory(prefix='uart-render-')
-    window=TestWindow(Path(temporary.name));window.show()
+    window=TestWindow(Path(temporary.name));window.tabs.setCurrentWidget(window.views[1]);window.show()
     peer=None;sender=None;finished=False;started=None;cpu=None;rss_max=0
     def js(code,done=lambda _:None):window.views[1].page().runJavaScript(code,done)
     def save():

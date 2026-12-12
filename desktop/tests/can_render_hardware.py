@@ -57,7 +57,7 @@ asyncio.run(bench.select(args.port,mode))
 if mode=='wifi':asyncio.run(asyncio.sleep(10)) # association is setup, not a GUI connection retry
 profile=tempfile.TemporaryDirectory(prefix='can-live-ui-');folder=Path(profile.name)
 save_connection(folder/'connection-1.json',saved)
-w=Window(folder);w.show();w.set_active_zoom(args.zoom);report={'fixture':'STM32H723 simulated motor/IMU over physical CAN','mode':mode,'plot_containment':args.plot_containment,'detail_view':args.detail_view,'display_zoom':args.zoom,'phases':[],'backend':[],'render_scope':'visible Qt software SVG callback timing; excludes compositor paint'};started=time.monotonic();phase=0;raw=0;maxqueue=0;finished=False;operations_started=False;device=[]
+w=Window(folder);w.tabs.setCurrentWidget(w.views[1]);w.show();w.set_active_zoom(args.zoom);report={'fixture':'STM32H723 simulated motor/IMU over physical CAN','mode':mode,'plot_containment':args.plot_containment,'detail_view':args.detail_view,'display_zoom':args.zoom,'phases':[],'backend':[],'render_scope':'visible Qt software SVG callback timing; excludes compositor paint'};started=time.monotonic();phase=0;raw=0;maxqueue=0;finished=False;operations_started=False;device=[]
 report['source_sha256']={name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ('desktop/can_scope/app.py','desktop/can_scope/desktop.js','desktop/can_scope/engine.py','android/app/src/main/assets/motor_detail.js','android/app/src/main/assets/index.html')}
 report['experimental_paint_hz']=args.paint_hz
 report.update(started_utc=datetime.now(timezone.utc).isoformat(),started_monotonic=started)
@@ -165,11 +165,11 @@ def finish():
  if args.exercise_tabs and len(report['phases'])==6 and not operations_started:
   operations_started=True
   def hidden():
-   w.add_channel();w.tabs.setCurrentIndex(1)
+   w.add_channel();w.tabs.setCurrentWidget(w.views[2])
    def settled():
     report['tabs']={'hidden_mode':w.runtime.channels[1].applied_mode,'hidden_raw':raw}
     def resume():
-     report['tabs']['hidden_extra_raw']=raw-report['tabs']['hidden_raw'];w.tabs.setCurrentIndex(0)
+     report['tabs']['hidden_extra_raw']=raw-report['tabs']['hidden_raw'];w.tabs.setCurrentWidget(w.views[1])
      def resumed():
       report['tabs'].update(resumed_mode=w.runtime.channels[1].applied_mode,resumed_extra_raw=raw-report['tabs']['hidden_raw'],connected=w.runtime.channels[1].ready)
       finish()

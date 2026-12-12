@@ -71,6 +71,10 @@ class Channel:
         self.ready = False
         self.epoch = 0
         self.name = self.saved.get('name', 'ESP32-CAN')
+        # Which analyzer the cached name belongs to, and the connection epoch
+        # in which the current connection reported its own name.
+        self.name_target = self.saved.get('name_target', '')
+        self.name_epoch = -1
         self.address = self.saved.get('address', '')
         self.devices = {}
         self.commands = asyncio.Queue(32)
@@ -94,6 +98,9 @@ class Channel:
         self.applied_mode = 0
         self.monitor_visible = True
         self.channel_visible = True
+        # The cross-device home tab shows every channel's online/temperature
+        # summary, so each channel keeps its full roster in quiet mode there.
+        self.home_visible = False
         self.subscription = None
         self.applied_roster = []
         self.capabilities = 0
@@ -149,7 +156,7 @@ class Channel:
         return self.token
 
     def persist(self):
-        self.saved.update(mode=self.mode, name=self.name, address=self.address)
+        self.saved.update(mode=self.mode, name=self.name, name_target=self.name_target, address=self.address)
         self.save(dict(self.saved))
 
     def state(self, value, message):
@@ -166,7 +173,7 @@ class Channel:
         state.finish('cancelled_before_commit', message+('；本次未写入设备' if name == 'usbFlash' else '；本次未提交启动切换'))
         self.emit('otaResult', dict(state.payload(), operation=args[1] if len(args)>1 else 0))
 
-    UI_NOTIFICATIONS = ('dashboard', 'setMonitorVisible', 'setChannelVisible', 'showDetail', 'leaveDetail')
+    UI_NOTIFICATIONS = ('dashboard', 'setMonitorVisible', 'setChannelVisible', 'setHomeVisible', 'showDetail', 'leaveDetail')
 
     def update_ui_state(self, name, args):
         """Validate and retain desired state without writing to the device."""
@@ -191,10 +198,11 @@ class Channel:
             if self.detail and self.detail not in keys:
                 self.detail = ''
                 changed = True
-        elif name in ('setMonitorVisible', 'setChannelVisible'):
+        elif name in ('setMonitorVisible', 'setChannelVisible', 'setHomeVisible'):
             if len(args) != 1 or type(args[0]) is not bool:
                 raise ValueError('页面状态无效')
-            field = 'monitor_visible' if name == 'setMonitorVisible' else 'channel_visible'
+            field = {'setMonitorVisible': 'monitor_visible', 'setChannelVisible': 'channel_visible',
+                     'setHomeVisible': 'home_visible'}[name]
             changed = getattr(self, field) != args[0]
             setattr(self, field, args[0])
         elif name == 'showDetail':
@@ -422,6 +430,7 @@ class Channel:
                     self.submit('disconnect', [])
                     self.emit('error', dict(message=message))
             self.state('connecting', '正在连接设备…')
+            name_key = target
             try:
                 if target.startswith('usb:'):
                     self.mode = 'usb'
@@ -430,6 +439,8 @@ class Channel:
                     identity = await usb_identity(target[4:])
                     if expected_usb_identity is not None and identity != expected_usb_identity:
                         raise ConnectionError('USB 设备在连接过程中发生变化，请重新扫描')
+                    if identity is not None:
+                        name_key = 'usb-id:' + json.dumps(identity, sort_keys=True)
                     self.saved['usb_port'] = target[4:]
                     if identity is not None:
                         self.saved['usb_identity'] = identity
@@ -459,6 +470,7 @@ class Channel:
                             await asyncio.sleep(1)
                     self.saved['ip'] = target[5:]
                     if identity:
+                        name_key = 'wifi-id:' + identity
                         self.saved['id'] = identity
                     else:
                         self.saved.pop('id', None)
@@ -470,6 +482,13 @@ class Channel:
                         for key in ('id', 'fp', 'token', 'ip'):
                             self.saved.pop(key, None)
                     self.address = target
+                if name_key != self.name_target and self.name_epoch != generation:
+                    # Another analyzer that has not reported its name yet:
+                    # never carry over the previous analyzer's name.
+                    found = self.devices.get(target)
+                    scanned = found.get('name') if isinstance(found, dict) else getattr(found, 'name', None)
+                    self.name = scanned if isinstance(scanned, str) and 0 < len(scanned) <= 32 else 'ESP32-CAN'
+                self.name_target = name_key
                 self.ready = True
                 self.persist()
                 self.state('ready', '已连接')
@@ -833,7 +852,11 @@ class Channel:
         if not self.capabilities & 64:
             return
         detail_rows = [m for m in self.roster if m['key'] == self.detail] if self.detail else []
-        if port_feedback and self.channel_visible:
+        if self.home_visible:
+            # Same as Android's home page: quiet summaries for the full roster,
+            # or the raw feed when the roster needs per-port feedback.
+            mode, rows = (0, []) if port_feedback else (1, self.roster)
+        elif port_feedback and self.channel_visible:
             mode, rows = 0, []
         elif not self.channel_visible:
             mode, rows = (3 if supported else 1), []
@@ -910,6 +933,16 @@ class Channel:
             if not self.usb_wifi_waiter.done():
                 self.usb_wifi_waiter.set_exception(ValueError('设备拒绝 USB Wi-Fi 操作，错误码 '+str(p[2])))
             return
+        if kind == 7 and p[2] != 2 and 0 < p[3] <= 16:
+            # Same rule as Android: a confirmed name report renames this
+            # channel (home tab rows and cards) and is kept for next launch.
+            reported = bytes(p[4:4+p[3]]).decode('utf-8', 'replace')
+            self.name_epoch = self.epoch
+            if reported != self.name:
+                self.name = reported
+                if self.ready:
+                    self.persist()  # Before ready, the connect step persists it with its target.
+                self.emit('deviceName', dict(name=reported))
         waiter = self.waiters.get((kind, u32(p, 16)))
         if waiter and not waiter.done():
             waiter.set_result(p)

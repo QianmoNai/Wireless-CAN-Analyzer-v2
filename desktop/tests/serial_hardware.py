@@ -79,6 +79,7 @@ def main():
             super().deliver(slot, kind, payload)
     temp = tempfile.TemporaryDirectory(prefix='can-serial-hardware-')
     window = TestWindow(Path(temp.name))
+    window.tabs.setCurrentWidget(window.views[1])
     window.show()
     finished = False
     failures = []
