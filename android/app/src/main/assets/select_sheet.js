@@ -22,7 +22,9 @@
   if(restoreFocus!==false)try{select.focus({preventScroll:true})}catch(e){}
  }
  function choose(option){
-  const {select}=open;const changed=select.value!==option.value||select.selectedIndex!==option.index;
+  const {select}=open;
+  // The page may rebuild options while the menu is open; resolve the tapped row to the live option by value.
+  if(option.parentNode===null||!select.contains(option)){option=[...select.options].find(o=>o.value===option.value&&!o.disabled);if(!option){close();return}}const changed=select.value!==option.value||select.selectedIndex!==option.index;
   select.selectedIndex=option.index;close();
   if(changed){select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}))}
  }

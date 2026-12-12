@@ -25,9 +25,13 @@ function renderRemoteRate(){
  // An unknown CAN rate is shown as such; a UI default must never be written to the device unless the user picks it.
  const value=uart?remoteChoice.uart:remoteChoice.can||bridgeBitrate,known=list.includes(value);
  $('remoteRateLabel').textContent=uart?'UART 波特率':'CAN 波特率';
- const options=list.map(v=>new Option(remoteRateText(uart,v),String(v)));
- if(!known){const waiting=new Option(uart?'未知':'等待设备上报','');waiting.hidden=true;waiting.disabled=true;options.unshift(waiting);}
- select.replaceChildren(...options);select.value=known?String(value):'';
+ // Rebuild options only when the mode changes: an open select menu keeps references to the existing option nodes.
+ const mode=uart?'uart':'can';
+ if(select.dataset.mode!==mode){
+  const waiting=new Option(uart?'未知':'等待设备上报','');waiting.hidden=true;waiting.disabled=true;
+  select.replaceChildren(waiting,...list.map(v=>new Option(remoteRateText(uart,v),String(v))));select.dataset.mode=mode;
+ }
+ select.value=known?String(value):'';
 }
 function remoteModeChanged(){renderRemoteRate()}
 function remoteRateChanged(){const uart=$('remoteData').value==='1',value=Number($('remoteRate').value);if(uart){remoteChoice.uart=value;remoteEdited.uart=true}else{remoteChoice.can=value;remoteEdited.can=true}}

@@ -17,7 +17,7 @@ const {chromium}=require('playwright');
    const identity=[1,28,2,3,2,0,1,2,2,0,2,1,3,7,1,3,0xe8,3,0x88,0x13];
    const send=async bytes=>page.evaluate(a=>processPacket(hexOf(new Uint8Array(a))),bytes);
    const lastSent=()=>page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
-   const remoteState=()=>page.evaluate(()=>({data:$('remoteData').value,rate:$('remoteRate').value,label:$('remoteRateLabel').textContent,options:Array.from($('remoteRate').options,o=>o.value),text:document.querySelector('#view-settings').innerText}));
+   const remoteState=()=>page.evaluate(()=>({data:$('remoteData').value,rate:$('remoteRate').value,label:$('remoteRateLabel').textContent,options:Array.from($('remoteRate').options).filter(o=>!o.hidden).map(o=>o.value),text:document.querySelector('#view-settings').innerText}));
    // Opening device settings reads the device's current mode and baud as the defaults; no "keep unchanged" choice exists.
    const autoQuery=await lastSent();
    assert.deepEqual(autoQuery.slice(0,16),[1,0x19,...Array(14).fill(0)]);
@@ -27,7 +27,7 @@ const {chromium}=require('playwright');
    assert.equal(remote.data,'1');assert.equal(remote.rate,'57600');assert.equal(remote.label,'UART 波特率');
    assert(!remote.text.includes('保持不变'));assert.deepEqual(remote.options,['9600','19200','38400','57600','115200','230400','460800','921600']);
    await page.selectOption('#remoteData','0');remote=await remoteState();
-   assert.equal(remote.label,'CAN 波特率');assert.deepEqual(remote.options,['','1000000','500000','250000','125000']);
+   assert.equal(remote.label,'CAN 波特率');assert.deepEqual(remote.options,['1000000','500000','250000','125000']);
    assert.equal(remote.rate,''); // CAN rate not reported yet: never preselect a UI default
    await page.selectOption('#remoteData','1');assert.equal((await remoteState()).rate,'57600');
    await page.evaluate(()=>showTab('settings'));assert.equal(await page.evaluate(()=>window.sentSettings.length),1); // one read per connection
@@ -135,6 +135,21 @@ const {chromium}=require('playwright');
    assert.equal(explicit.length,1);assert.deepEqual(explicit[0].slice(0,8),[1,0x12,0,0,0x20,0xa1,0x07,0]);
    await page.evaluate(seq=>t5(500000,1,seq),explicit[0][16]|explicit[0][17]<<8);
    assert((await page.locator('#remoteResult').innerText()).includes('CAN 波特率已应用'));
+   // The first rate report can arrive while the real select menu is open; the tapped row must still win.
+   const rateLabels={1000000:'1 Mbit/s',500000:'500 kbit/s',250000:'250 kbit/s',125000:'125 kbit/s'};
+   for(const reported of [1000000,500000,250000,125000])for(const chosen of [1000000,500000,250000,125000]){
+    await page.evaluate(()=>{onNative('state',{value:'idle'});onNative('state',{value:'ready'});t21(false);showTab('settings');});
+    await page.waitForFunction(()=>deviceSettingsBusy);await page.evaluate(()=>ack22(0,0));
+    await page.locator('#remoteRate').click();assert(await page.evaluate(()=>SelectSheet.isOpen()));
+    await page.evaluate(r=>t5(r,1),reported);
+    await page.locator('.select-sheet-option',{hasText:rateLabels[chosen]}).click();
+    assert.equal(await page.evaluate(()=>$('remoteRate').value),String(chosen));
+    await page.evaluate(()=>remoteDeviceSettings(true));await page.evaluate(()=>ack22(1,0));
+    const sent=await page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
+    if(chosen===reported)assert.equal(sent[1],0x19);
+    else{assert.equal(sent[1],0x12);assert.equal(sent[4]|sent[5]<<8|sent[6]<<16,chosen);await page.evaluate(([r,seq])=>t5(r,1,seq),[chosen,sent[16]|sent[17]<<8]);}
+    assert(!await page.evaluate(()=>deviceSettingsBusy));
+   }
    // Timeout protection: a rate report alone never sends 0x12 while UART exit is unconfirmed.
    await reconnectUart();
    await page.selectOption('#remoteData','0');await page.selectOption('#remoteRate','250000');await page.evaluate(()=>remoteDeviceSettings(true));
