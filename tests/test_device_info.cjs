@@ -78,7 +78,8 @@ const {chromium}=require('playwright');
     assert.equal(await page.evaluate(()=>bridgeBitrate),0);
    };
    const sentCount=()=>page.evaluate(()=>window.sentSettings.length);
-   for(const [target,reported] of [[1000000,1000000],[250000,500000]]){
+   // Either report order after the save ack, each report delivered exactly once (summary subscriptions filter repeats).
+   for(const [target,reported,rateFirst] of [[1000000,1000000,false],[250000,500000,false],[1000000,1000000,true],[250000,1000000,true]]){
     await reconnectUart();
     await page.selectOption('#remoteData','0');await page.selectOption('#remoteRate',String(target));await page.evaluate(()=>remoteDeviceSettings(true));
     const canSave=await lastSent();assert.deepEqual(canSave.slice(0,16),[1,0x19,1,2,0,0,...Array(10).fill(0)]);
@@ -86,11 +87,17 @@ const {chromium}=require('playwright');
     const before=await sentCount();
     assert(await page.evaluate(()=>deviceSettingsBusy));assert(await page.locator('#remoteRead').isDisabled());
     await page.evaluate(()=>remoteDeviceSettings(false));assert.equal(await sentCount(),before); // reads stay isolated
-    await page.evaluate(()=>t21(false));assert.equal(await sentCount(),before); // wait for a fresh type5 first
-    await page.evaluate(r=>t5(r,1),reported);
+    if(rateFirst){
+     await page.evaluate(r=>t5(r,1),reported);assert.equal(await sentCount(),before); // still UART: never 0x12 yet
+     await page.evaluate(()=>t21(false));
+    }else{
+     await page.evaluate(()=>t21(false));assert.equal(await sentCount(),before); // wait for a fresh type5 first
+     await page.evaluate(r=>t5(r,1),reported);
+    }
     if(target===reported){
      assert.equal(await sentCount(),before);
      assert((await page.locator('#remoteResult').innerText()).includes('已保存到设备 · CAN 1 Mbit/s'));
+     await page.waitForTimeout(50);assert.equal(await sentCount(),before);
     }else{
      const rateCommand=await lastSent();assert.equal(await sentCount(),before+1);
      assert.deepEqual(rateCommand.slice(0,8),[1,0x12,0,0,0x90,0xd0,0x03,0]);
@@ -100,6 +107,12 @@ const {chromium}=require('playwright');
     assert(!await page.evaluate(()=>deviceSettingsBusy));
     remote=await remoteState();assert.equal(remote.data,'0');assert.equal(remote.rate,String(target));
    }
+   // Timeout protection: a rate report alone never sends 0x12 while UART exit is unconfirmed.
+   await reconnectUart();
+   await page.selectOption('#remoteData','0');await page.selectOption('#remoteRate','250000');await page.evaluate(()=>remoteDeviceSettings(true));
+   await page.evaluate(()=>{ack22(1,0);t5(1000000,1);});const beforeTimeout=await sentCount();
+   await page.waitForFunction(()=>!deviceSettingsBusy,null,{timeout:9000});
+   assert.equal(await sentCount(),beforeTimeout);assert((await page.locator('#remoteResult').innerText()).includes('仍未退出 UART'));
    // A disconnect while waiting abandons the second step and never sends 0x12.
    await reconnectUart();
    await page.selectOption('#remoteData','0');await page.selectOption('#remoteRate','125000');await page.evaluate(()=>remoteDeviceSettings(true));

@@ -53,16 +53,17 @@ function cancelPendingCanRate(message){if(!pendingCanRate)return;clearTimeout(pe
 function queueCanRate(rate,waitExit){
  // Firmware rejects 0x12 while UART is selected; wait for this connection to report CAN and a fresh type5.
  remoteEdited.can=true;
- pendingCanRate={rate,generation:settingsGeneration,exited:!waitExit||!window.uartMode,timer:setTimeout(()=>{
+ // The rate report (type5) and the UART-exit report (type21) may arrive in either order after the save ack.
+ pendingCanRate={rate,generation:settingsGeneration,exited:!waitExit||!window.uartMode,configSeen:!waitExit&&hasConfigPacket,timer:setTimeout(()=>{
   if(!pendingCanRate)return;
-  cancelPendingCanRate(pendingCanRate.exited?'已切换为 CAN，但未收到设备 CAN 速率上报，CAN 波特率未应用；请稍后再保存一次':'已保存为 CAN，但设备仍未退出 UART，CAN 波特率未应用；请稍后再保存一次');
+  cancelPendingCanRate(pendingCanRate.exited&&!pendingCanRate.configSeen?'已切换为 CAN，但未收到设备 CAN 速率上报，CAN 波特率未应用；请稍后再保存一次':'已保存为 CAN，但设备仍未退出 UART，CAN 波特率未应用；请稍后再保存一次');
  },8000)};
- $('remoteResult').textContent=!pendingCanRate.exited?'已保存为 CAN，等待设备退出 UART…':hasConfigPacket?'已保存为 CAN，正在应用 CAN 波特率…':'已切换为 CAN，等待设备上报 CAN 速率…';
+ $('remoteResult').textContent=!pendingCanRate.exited?'已保存为 CAN，等待设备退出 UART…':pendingCanRate.configSeen?'已保存为 CAN，正在应用 CAN 波特率…':'已切换为 CAN，等待设备上报 CAN 速率…';
  watchSettings();
  advanceCanRate();
 }
 function advanceCanRate(){
- const job=pendingCanRate;if(!job||!job.exited||!hasConfigPacket||!connected||job.generation!==settingsGeneration||settingsRequest)return;
+ const job=pendingCanRate;if(!job||!job.exited||!job.configSeen||!connected||job.generation!==settingsGeneration||settingsRequest)return;
  clearTimeout(job.timer);pendingCanRate=null;
  if(job.rate===bridgeBitrate){remoteEdited.can=false;watchSettings();$('remoteResult').textContent='已保存到设备 · CAN '+remoteRateText(false,job.rate);return;}
  if(!(capabilities&1)){remoteEdited.can=false;remoteChoice.can=bridgeBitrate;renderRemoteRate();watchSettings();$('remoteResult').textContent='已切换为 CAN；当前固件不支持设置 CAN 波特率，仍为 '+remoteRateText(false,bridgeBitrate);return;}
@@ -73,7 +74,8 @@ function advanceCanRate(){
 window.remoteDataModeReported=uart=>{
  // Only a type21 from the current connection can move the UART->CAN save forward.
  const job=pendingCanRate;if(!connected||!job||job.exited||job.generation!==settingsGeneration||uart)return;
- job.exited=true;hasConfigPacket=false;$('remoteResult').textContent='已切换为 CAN，等待设备上报 CAN 速率…';
+ job.exited=true;
+ if(job.configSeen)advanceCanRate();else $('remoteResult').textContent='已切换为 CAN，等待设备上报 CAN 速率…';
 };
 function devicePacket(a){
  if(a[1]===22){
@@ -86,9 +88,8 @@ function devicePacket(a){
  }
  if(a[1]===28){receiveDeviceIdentity(a);return;}
  if(a[1]===5){
-  const reportedRate=u32(a,4),caps=a[3];
-  if(hasConfigPacket&&reportedRate===bridgeBitrate&&caps===capabilities&&window.cleanTxCounters===!!(caps&32)&&window.devicePollingSupported===!!(caps&8)&&!(settingsRequest&&settingsRequest.kind==='remoteRate'))return;
-  const freshConfig=!hasConfigPacket;
+  const reportedRate=u32(a,4),caps=a[3],job=pendingCanRate,noteConfig=connected&&!!job&&job.generation===settingsGeneration&&!job.configSeen;
+  if(hasConfigPacket&&reportedRate===bridgeBitrate&&caps===capabilities&&window.cleanTxCounters===!!(caps&32)&&window.devicePollingSupported===!!(caps&8)&&!(settingsRequest&&settingsRequest.kind==='remoteRate')){if(noteConfig){job.configSeen=true;advanceCanRate();}return;}
   if(bridgeBitrate&&bridgeBitrate!==reportedRate){resetChannelLoads();clearDeviceRates();}
   bridgeBitrate=reportedRate;capabilities=caps;hasConfigPacket=true;
   window.cleanTxCounters=!!(capabilities&32);renderFailureCount();window.devicePollingSupported=!!(capabilities&8);
@@ -96,7 +97,7 @@ function devicePacket(a){
   if(!(capabilities&4))$('bleNameResult').textContent='当前 ESP32 固件需更新后才能永久保存蓝牙名称';
   if(!remoteEdited.can){remoteChoice.can=bridgeBitrate;if($('remoteData').value==='0'&&!(settingsRequest&&settingsRequest.kind==='remote'))renderRemoteRate();}
   if(settingsRequest&&settingsRequest.kind==='remoteRate'&&u32(a,16)===settingsRequest.seq)finishSettings(a[2]===0?'已保存到设备 · CAN 波特率已应用（重启后恢复固件默认值）':'已切换为 CAN，但 CAN 波特率修改失败，请检查设备状态');
-  watchSettings();if(freshConfig&&connected)advanceCanRate();return;
+  watchSettings();if(noteConfig){job.configSeen=true;advanceCanRate();}return;
  }
  if(a[1]!==7||a[3]<1||a[3]>16||a[2]>2)return;let name;try{name=(bleNameDecoder||new TextDecoder('utf-8',{fatal:true})).decode(a.subarray(4,4+a[3]))}catch(e){return}
  if(a[2]!==2&&window.deviceNameReported)window.deviceNameReported(name);
