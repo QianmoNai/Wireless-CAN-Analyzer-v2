@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wireless CAN Analyzer v2</title>
+<meta name="claude:search" content="Product launch website for an open-source wireless CAN and UART analyzer built on ESP32-C5, with Android, Windows and Linux apps. Visitors read the features, see device photos and app screenshots, check specs and supported motors, and find downloads and docs. Dark slate page with teal accents, bilingual Chinese and English, in the style of a hardware product landing page.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0f1722;--deep:#17212f;--band:#1b2737;--line:#2a3a4f;--ink:#eef3f8;--soft:#a9b8c9;--teal:#65e6cb;--tealink:#0b2a25;--blue:#88baff;--gold:#f4cf72;--red:#ff6b6b}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px;scroll-behavior:smooth}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 Inter,"Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
+html[data-lang=zh] .en,html[data-lang=en] .zh{display:none}
+a{color:var(--teal)}
+img{max-width:100%;display:block}
+h1,h2,h3{font-family:"Space Grotesk","Noto Sans SC",sans-serif;line-height:1.1;margin:0}
+h2{font-size:clamp(28px,4vw,44px);margin-bottom:14px}
+h3{font-size:21px;margin-bottom:8px}
+p{margin:0 0 12px}
+.wrap{max-width:1240px;margin:0 auto}
+.band{padding-block:clamp(48px,7vw,96px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.lead{color:var(--soft);font-size:17px;max-width:68ch}
+.note{color:var(--soft);font-size:13px}
+code{font-family:ui-monospace,Menlo,monospace;font-size:.92em;background:#ffffff10;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+
+/* nav */
+nav{position:sticky;top:0;z-index:5;background:#0f1722e6;backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:20px;padding:10px max(5vw,16px);max-width:none}
+.logo{display:flex;align-items:center;gap:10px;font:700 18px "Space Grotesk",sans-serif;color:var(--ink);text-decoration:none;flex:none}
+.logo i{width:26px;height:26px;border-radius:7px;background:var(--teal);display:grid;place-items:center}
+.logo i::after{content:"";width:12px;height:12px;border:2.5px solid var(--deep);border-radius:50%}
+.links{display:flex;gap:18px;overflow-x:auto;flex:1;scrollbar-width:none}
+.links a{color:var(--soft);text-decoration:none;font-size:15px;white-space:nowrap;padding:8px 0}
+.links a:hover{color:var(--ink)}
+.lang{flex:none;display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.lang button{all:unset;cursor:pointer;padding:8px 14px;font-size:14px;color:var(--soft);min-height:28px}
+.lang button[aria-pressed=true]{background:var(--teal);color:var(--tealink);font-weight:600}
+.lang button:focus-visible,.btn:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+@media(max-width:760px){.links{display:none}}
+
+/* hero */
+.hero{background:radial-gradient(120% 90% at 78% 40%,#1f3a44 0%,var(--deep) 45%,var(--bg) 100%);padding-top:clamp(32px,5vw,72px)}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:clamp(24px,4vw,64px);align-items:center}
+@media(max-width:860px){.hero .wrap{grid-template-columns:minmax(0,1fr)}}
+.tag{display:inline-flex;gap:8px;align-items:center;font-size:14px;color:var(--teal);border:1px solid #65e6cb55;border-radius:999px;padding:5px 12px;margin-bottom:22px;text-decoration:none}
+.tag b{background:var(--teal);color:var(--tealink);border-radius:999px;padding:0 8px;font-weight:600}
+.hero h1{font-size:clamp(40px,6.4vw,76px);letter-spacing:-.02em;line-height:1.02}
+.hero .sub{font:600 clamp(22px,2.6vw,30px)/1.3 "Space Grotesk","Noto Sans SC",sans-serif;color:var(--teal);margin:16px 0 14px}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin:26px 0 18px}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:0 22px;border-radius:12px;font-weight:600;text-decoration:none;border:1px solid var(--line);color:var(--ink);background:#ffffff08}
+.btn.main{background:var(--teal);color:var(--tealink);border-color:var(--teal)}
+.btn:hover{filter:brightness(1.08)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips span{font-size:13px;color:var(--soft);border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+.shot{position:relative}
+.shot img{border-radius:22px;box-shadow:0 40px 80px #0009,0 0 0 1px #ffffff14;width:100%;max-height:640px;object-fit:cover;object-position:center 30%}
+.shot figcaption{position:absolute;left:16px;bottom:14px;font-size:13px;color:#dfe8f1;background:#0b111acc;padding:4px 10px;border-radius:8px}
+
+/* figures */
+.figs{background:var(--teal);color:var(--tealink)}
+.figs .wrap{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
+@media(max-width:760px){.figs .wrap{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.figs .band{padding-block:clamp(28px,4vw,44px)}
+.fig b{display:block;font:700 clamp(36px,5vw,56px)/1 "Space Grotesk",sans-serif}
+.fig span{font-size:15px;font-weight:500}
+
+/* feature rows */
+.feat{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(24px,5vw,72px);align-items:center;padding-block:clamp(36px,5vw,64px);border-top:1px solid var(--line)}
+.feat:first-of-type{border-top:0}
+.feat.flip>:first-child{order:2}
+@media(max-width:860px){.feat,.feat.flip{grid-template-columns:minmax(0,1fr)}.feat.flip>:first-child{order:0}}
+.feat h3{font-size:clamp(24px,3vw,34px);margin-bottom:12px}
+.feat ul{margin:14px 0 0;padding:0;list-style:none}
+.feat li{padding:7px 0 7px 22px;position:relative;color:var(--soft);border-top:1px solid #ffffff0d}
+.feat li::before{content:"";position:absolute;left:2px;top:16px;width:8px;height:8px;border-radius:2px;background:var(--teal)}
+.feat .src{font-size:14px;margin-top:12px;display:inline-block}
+.pic img{border-radius:16px;box-shadow:0 0 0 1px #ffffff14,0 24px 48px #0007;width:100%}
+.pic .cap{font-size:13px;color:var(--soft);margin-top:8px}
+.duo{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:14px;align-items:end}
+.warn{border:1px solid #ff6b6b66;background:#ff6b6b12;border-radius:12px;padding:12px 14px;margin-top:16px;font-size:15px}
+
+/* mode cycle */
+.cycle{background:var(--deep);border:1px solid var(--line);border-radius:20px;padding:clamp(18px,3vw,32px)}
+.cycle .row{display:flex;flex-wrap:wrap;gap:10px 6px;align-items:center}
+.mode{display:flex;flex-direction:column;align-items:center;gap:8px;width:74px;text-align:center;font-size:14px}
+.mode i{width:46px;height:46px;border-radius:50%;box-shadow:0 0 24px currentColor,inset 0 -6px 10px #0004}
+.arrow{color:var(--soft);font-size:18px;padding-bottom:26px}
+.cycle .k{margin-top:18px;display:flex;gap:10px;align-items:center;color:var(--soft);font-size:14px;flex-wrap:wrap}
+kbd{font:600 14px "Space Grotesk",sans-serif;background:#ffffff12;border:1px solid var(--line);border-bottom-width:3px;border-radius:7px;padding:3px 9px;color:var(--ink)}
+
+/* tables */
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:12px 16px;border-top:1px solid var(--line);vertical-align:top}
+thead th{border-top:0;background:var(--band);font-weight:600;color:var(--soft);font-size:14px}
+td:first-child{color:var(--soft);white-space:nowrap}
+.tbd{color:var(--gold)}
+.yes{color:var(--teal);font-weight:600}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-top:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:8.5em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-7.5em;color:var(--soft)}}
+
+/* gallery */
+.gal{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:12px}
+.gal figure{flex:none;scroll-snap-align:start;margin:0;width:min(78vw,640px)}
+.gal figure.tall{width:min(42vw,250px)}
+.gal img{border-radius:14px;box-shadow:0 0 0 1px #ffffff14;width:100%}
+.gal figcaption{font-size:14px;color:var(--soft);margin-top:8px}
+.galnav{display:flex;gap:8px;justify-content:flex-end;margin-bottom:14px}
+.galnav button{all:unset;cursor:pointer;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;color:var(--ink);font-size:18px}
+.galnav button:focus-visible{outline:2px solid var(--gold)}
+
+/* hardware */
+.hw{background:var(--deep)}
+.hwgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);margin-top:28px}
+@media(max-width:860px){.hwgrid{grid-template-columns:minmax(0,1fr)}}
+.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-content:start}
+.photos figure{margin:0}
+.photos img{border-radius:12px;aspect-ratio:4/3;object-fit:cover;width:100%}
+.photos figcaption{font-size:13px;color:var(--soft);margin-top:6px}
+
+/* downloads */
+.dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:28px}
+@media(max-width:960px){.dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.dl{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--band);border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:6px}
+.card .os{font:700 22px "Space Grotesk",sans-serif}
+.card .ver{color:var(--teal);font-weight:600}
+.card .req{color:var(--soft);font-size:14px;flex:1}
+.card .btn{margin-top:12px;justify-content:center}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:20px}
+@media(max-width:860px){.steps{grid-template-columns:minmax(0,1fr)}}
+.steps div{border-top:2px solid var(--teal);padding-top:12px;color:var(--soft);font-size:15px}
+.steps b{display:block;color:var(--ink);font-size:17px;margin-bottom:4px}
+
+/* status */
+.status{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:28px}
+@media(max-width:860px){.status{grid-template-columns:minmax(0,1fr)}}
+.status div{background:var(--band);border-radius:16px;padding:22px;border:1px solid var(--line)}
+.status h3{display:flex;align-items:center;gap:10px}
+.status h3 i{width:12px;height:12px;border-radius:50%}
+.status ul{margin:10px 0 0;padding-left:18px;color:var(--soft);font-size:15px}
+.status li{margin-bottom:6px}
+
+/* docs + faq */
+.docs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:24px}
+@media(max-width:860px){.docs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.docs{grid-template-columns:minmax(0,1fr)}}
+.docs a{display:block;background:var(--band);border:1px solid var(--line);border-radius:12px;padding:14px 16px;text-decoration:none;color:var(--ink);min-height:44px}
+.docs a span{display:block;color:var(--soft);font-size:14px}
+.docs a:hover{border-color:var(--teal)}
+details{border-top:1px solid var(--line);padding:16px 0}
+details:last-child{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;font-weight:600;font-size:17px;min-height:28px}
+details p{color:var(--soft);margin:10px 0 0}
+
+/* footer */
+.endcta{background:var(--teal);color:var(--tealink);text-align:center}
+.endcta h2{font-size:clamp(30px,4.6vw,52px)}
+.endcta .btn{background:var(--tealink);color:var(--teal);border-color:var(--tealink)}
+.endcta .btn.alt{background:transparent;color:var(--tealink);border-color:var(--tealink)}
+.endcta .cta{justify-content:center}
+footer{background:#0a1018;color:var(--soft);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;justify-content:space-between}
+footer a{color:var(--soft)}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="logo" href="#top"><i></i>CAN Scope</a>
+    <div class="links">
+      <a href="#features"><span class="zh">功能</span><span class="en">Features</span></a>
+      <a href="#gallery"><span class="zh">界面</span><span class="en">Screens</span></a>
+      <a href="#hardware"><span class="zh">硬件与规格</span><span class="en">Hardware</span></a>
+      <a href="#download"><span class="zh">下载</span><span class="en">Download</span></a>
+      <a href="#status"><span class="zh">验证状态</span><span class="en">Test status</span></a>
+      <a href="#docs"><span class="zh">文档</span><span class="en">Docs</span></a>
+    </div>
+    <div class="lang" role="group" aria-label="Language">
+      <button id="lang-zh" aria-pressed="true">中文</button>
+      <button id="lang-en" aria-pressed="false">EN</button>
+    </div>
+  </div>
+</nav>
+
+<header class="hero band" id="top">
+  <div class="wrap">
+    <div>
+      <a class="tag" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/releases/latest"><b>v2.0.8</b><span class="zh">最新发布 · 2026 年 12 月 12 日</span><span class="en">Latest release · Dec 12, 2026</span></a>
+      <h1>Wireless CAN Analyzer v2</h1>
+      <p class="sub"><span class="zh">把 CAN 总线装进口袋。</span><span class="en">Your CAN bus, in your pocket.</span></p>
+      <p class="lead zh">一台基于 ESP32-C5 的双路 CAN FD 与 UART 分析仪。用手机或电脑，通过蓝牙、Wi-Fi 或 USB 查看原始报文、电机与 IMU 状态和实时曲线，不必再拖着线追着机器人跑。</p>
+      <p class="lead en">A dual-channel CAN FD and UART analyzer built on the ESP32-C5. Watch raw frames, motor and IMU status and live curves on your phone or computer over Bluetooth, Wi-Fi or USB, without chasing your robot with a cable.</p>
+      <div class="cta">
+        <a class="btn main" href="#download"><span class="zh">免费下载</span><span class="en">Download free</span></a>
+        <a class="btn" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2"><span class="zh">在 GitHub 查看源码</span><span class="en">View source on GitHub</span></a>
+      </div>
+      <div class="chips">
+        <span>ESP32-C5</span><span>CAN / CAN FD ×2</span><span>BLE · Wi-Fi · USB</span><span>Android · Windows · Linux</span><span><span class="zh">GPL-3.0 开源</span><span class="en">GPL-3.0 open source</span></span>
+      </div>
+    </div>
+    <figure class="shot" style="margin:0">
+      <img src="img/front.jpg" alt="Wireless CAN Analyzer v2 白色外壳正面，左下角红色指示灯亮起">
+      <figcaption><span class="zh">实机照片 · 2026 年 12 月 3 日拍摄</span><span class="en">Real device · photographed Dec 3, 2026</span></figcaption>
+    </figure>
+  </div>
+</header>
+
+<section class="figs">
+  <div class="band"><div class="wrap">
+    <div class="fig"><b>2</b><span class="zh">路 CAN，经典 CAN 与 CAN FD 同时工作</span><span class="en">CAN channels, classic and FD, running at once</span></div>
+    <div class="fig"><b>64</b><span class="zh">字节 CAN FD 数据帧</span><span class="en">byte CAN FD payloads</span></div>
+    <div class="fig"><b>3</b><span class="zh">种连接：蓝牙、Wi-Fi、USB</span><span class="en">ways to connect: BLE, Wi-Fi, USB</span></div>
+    <div class="fig"><b>3</b><span class="zh">个平台：Android、Windows、Linux</span><span class="en">platforms: Android, Windows, Linux</span></div>
+  </div></div>
+</section>
+
+<main id="features" class="band">
+  <div class="wrap">
+    <h2><span class="zh">调试机器人需要的，都在一台小盒子里</span><span class="en">What robot debugging needs, in one small box</span></h2>
+    <p class="lead zh">从连上总线到看懂数据，再到让电机动起来，CAN Scope 把整套流程搬到了无线上。</p>
+    <p class="lead en">From joining the bus to reading the data to moving a motor, CAN Scope takes the whole workflow wireless.</p>
+
+    <article class="feat">
+      <div>
+        <h3><span class="zh">长按一下，换一种连接</span><span class="en">One long press, another link</span></h3>
+        <p class="zh">蓝牙低功耗直接扫描连接，无需配对码；Wi-Fi 局域网全程 TLS 1.2 加密，支持 2.4 / 5 GHz；电脑也能用原生 USB 直连，免配网。长按 K1 约 1 秒切换模式，彩灯颜色告诉你当前是哪一种。</p>
+        <p class="en">Bluetooth LE scans and connects with no pairing code. Wi-Fi traffic is TLS 1.2 encrypted on 2.4 or 5 GHz networks. On a computer, native USB works with no network setup. Hold K1 for about a second to switch, and the RGB light shows which mode is on.</p>
+        <ul>
+          <li class="zh">Wi-Fi 配网通过蓝牙完成，附近网络由手机或电脑扫描后写入设备</li>
+          <li class="en">Wi-Fi is set up over Bluetooth; your phone or PC scans nearby networks and saves one to the device</li>
+          <li class="zh">长按 K2 约 1 秒在 CAN 与 UART 之间切换</li>
+          <li class="en">Hold K2 for about a second to switch between CAN and UART</li>
+        </ul>
+        <a class="src" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/docs/WIFI.md"><span class="zh">Wi-Fi 指南</span><span class="en">Wi-Fi guide</span></a> ·
+        <a class="src" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/docs/USB.md"><span class="zh">USB 指南</span><span class="en">USB guide</span></a>
+      </div>
+      <div class="cycle" aria-label="K1 mode cycle">
+        <div class="row">
+          <div class="mode" style="color:#4f8dff"><i style="background:#4f8dff"></i><span class="zh">蓝牙</span><span class="en">BLE</span></div>
+          <div class="arrow">→</div>
+          <div class="mode" style="color:#a76bff"><i style="background:#a76bff"></i>Wi-Fi</div>
+          <div class="arrow">→</div>
+          <div class="mode" style="color:#ff5a5a"><i style="background:#ff5a5a"></i>USB</div>
+          <div class="arrow">→</div>
+          <div class="mode" style="color:#4cd97b"><i style="background:#4cd97b"></i><span class="zh">设备 A</span><span class="en">Unit A</span></div>
+          <div class="arrow">→</div>
+          <div class="mode" style="color:#f4cf72"><i style="background:#f4cf72"></i><span class="zh">设备 B</span><span class="en">Unit B</span></div>
+        </div>
+        <div class="k"><kbd>K1</kbd><span class="zh">长按约 1 秒，依次切换，WS2812 彩灯显示当前模式</span><span class="en">hold about 1 s to step through modes; the WS2812 light shows the current one</span></div>
+        <div class="k"><kbd>K2</kbd><span class="zh">长按约 1 秒，CAN ⇄ UART</span><span class="en">hold about 1 s for CAN ⇄ UART</span></div>
+        <div class="k"><kbd>K1</kbd>+<kbd>K2</kbd><span class="zh">同时长按约 1 秒，静音</span><span class="en">hold both about 1 s to mute</span></div>
+      </div>
+    </article>
+
+    <article class="feat flip">
+      <div>
+        <h3><span class="zh">两路 CAN FD，同屏对照</span><span class="en">Two CAN FD buses, side by side</span></h3>
+        <p class="zh">两颗 NXP TJA1051T/3 收发器，CAN1 与 CAN2 同时工作，每路可独立选择经典 CAN 或 CAN FD。报文按通道着色，FDF / BRS / ESI 标志和最多 64 字节载荷一目了然。</p>
+        <p class="en">Two NXP TJA1051T/3 transceivers run CAN1 and CAN2 at the same time, each set to classic CAN or CAN FD. Frames are colored by channel, with FDF / BRS / ESI flags and payloads up to 64 bytes.</p>
+        <ul>
+          <li class="zh">标准帧、扩展帧、数据帧、远程帧都能收发</li>
+          <li class="en">Standard, extended, data and remote frames, received and sent</li>
+          <li class="zh">默认仲裁段 1 Mbit/s、数据段 2 Mbit/s，数据段最高 5 Mbit/s</li>
+          <li class="en">Default 1 Mbit/s arbitration and 2 Mbit/s data phase, data phase up to 5 Mbit/s</li>
+          <li class="zh">按 ID 和通道筛选，显示发送失败原因和设备端帧率；桌面端可导出 CSV</li>
+          <li class="en">Filter by ID and channel, see send-failure reasons and device-side frame rate; export CSV on desktop</li>
+        </ul>
+      </div>
+      <div class="pic">
+        <img src="img/preview-live.png" alt="桌面端 CAN 报文监视与单次发送界面">
+        <p class="cap"><span class="zh">桌面端 CAN 报文与单次发送 · 模拟数据</span><span class="en">Desktop CAN frames and single send · simulated data</span></p>
+      </div>
+    </article>
+
+    <article class="feat">
+      <div>
+        <h3><span class="zh">手机和电脑，多台设备一起看</span><span class="en">Every analyzer, on phone or PC</span></h3>
+        <p class="zh">Android 首页汇总多台分析仪和每个电机的状态；Windows / Linux 桌面端最多开四个设备标签页，每台设备单独保存连接、电机和记录配置。</p>
+        <p class="en">The Android home screen gathers every analyzer and every motor. The Windows and Linux app opens up to four device tabs, each keeping its own connection, motor and logging settings.</p>
+        <ul>
+          <li class="zh">设备与电机配置可导入导出，手机和电脑互通</li>
+          <li class="en">Import and export device and motor setups between phone and PC</li>
+          <li class="zh">浅色、深色、跟随系统，8 种主题色或自定义颜色</li>
+          <li class="en">Light, dark or system theme, 8 preset accent colors or your own</li>
+        </ul>
+        <a class="src" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/android/README.md">Android</a> ·
+        <a class="src" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/desktop/README.md">Desktop</a>
+      </div>
+      <div class="pic">
+        <div class="duo">
+          <img src="img/preview-overview.png" alt="桌面端设备标签页与电机卡片">
+          <img src="img/overview.png" alt="Android 多设备总览">
+        </div>
+        <p class="cap"><span class="zh">桌面端与 Android 首页 · 模拟数据</span><span class="en">Desktop and Android home · simulated data</span></p>
+      </div>
+    </article>
+
+    <article class="feat flip">
+      <div>
+        <h3><span class="zh">电机和 IMU，自动解码成曲线</span><span class="en">Motors and IMUs, decoded into curves</span></h3>
+        <p class="zh">添加电机或 IMU 和它的反馈 ID，转速、角度、电流、温度、姿态角就会实时画出来，支持全屏曲线和采样设置。达妙电机可按设备开启 1 到 1000 Hz 的反馈查询，默认 100 Hz。</p>
+        <p class="en">Add a motor or IMU and its feedback ID, and speed, angle, current, temperature and attitude plot live, with full-screen curves and sampling settings. DAMIAO motors support feedback polling from 1 to 1000 Hz per device, 100 Hz by default.</p>
+        <ul>
+          <li class="zh">大疆 C620 / M3508、C610 / M2006、GM6020、GM3510</li>
+          <li class="en">DJI C620 / M3508, C610 / M2006, GM6020, GM3510</li>
+          <li class="zh">达妙 DM4310 等型号预设，也可自定义解码范围</li>
+          <li class="en">DAMIAO DM4310 and other presets, or your own decoding ranges</li>
+          <li class="zh">达妙 DM-IMU-L1：加速度、角速度、姿态角和四元数</li>
+          <li class="en">DAMIAO DM-IMU-L1: acceleration, angular rate, attitude and quaternion</li>
+        </ul>
+        <a class="src" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/docs/MOTOR_CATALOG.md"><span class="zh">完整型号表</span><span class="en">Full model list</span></a>
+      </div>
+      <div class="pic">
+        <img src="img/preview-detail.png" alt="电机详情与实时曲线">
+        <p class="cap"><span class="zh">电机详情与实时曲线 · 模拟数据</span><span class="en">Motor detail and live curves · simulated data</span></p>
+      </div>
+    </article>
+
+    <article class="feat">
+      <div>
+        <h3><span class="zh">开发者模式：直接让电机动起来</span><span class="en">Developer mode: drive the motor directly</span></h3>
+        <p class="zh">在电机详情页给定力矩、转速或位置，转速和位置环由上位机 PID 计算，参数可调并按电机保存。达妙电机先读取驱动器当前模式，只给出对应的控制方式。</p>
+        <p class="en">Command torque, speed or position from the motor detail page. Speed and position loops run as PID on the host, with gains you can tune and save per motor. For DAMIAO drives, the app reads the driver's mode first and offers only the matching controls.</p>
+        <ul>
+          <li class="zh">屏幕固定的「急停」按钮，桌面端另有 Esc</li>
+          <li class="en">A fixed on-screen stop button, plus Esc on desktop</li>
+          <li class="zh">输出、转速、行程三项限幅，目标按斜坡变化</li>
+          <li class="en">Output, speed and travel limits, with ramped targets</li>
+          <li class="zh">反馈超时、超速、超行程或驱动器报故障时自动停机</li>
+          <li class="en">Stops on feedback timeout, overspeed, over-travel or a driver fault</li>
+          <li class="zh">连接意外断开时，设备看门狗在 300 ms 内自动发停止帧</li>
+          <li class="en">If the link drops, the device watchdog sends a stop frame within 300 ms</li>
+        </ul>
+        <p class="warn zh">开发者功能，默认关闭，开启前需确认风险提示。尚未在真实电机上验证；无线链路或 CAN 总线故障仍可能让停止延迟或失败，不能替代物理急停开关。</p>
+        <p class="warn en">A developer feature, off by default, with a risk prompt before it turns on. Not yet verified on real motors. A wireless or CAN fault can still delay or block a stop, so it does not replace a hardware E-stop.</p>
+      </div>
+      <div class="pic">
+        <img src="img/ctrl-dji.png" alt="开发者模式可视化控制：大疆 C620 转速控制与急停按钮">
+        <p class="cap"><span class="zh">桌面端转速控制 · 模拟电机</span><span class="en">Desktop speed control · simulated motor</span></p>
+      </div>
+    </article>
+
+    <article class="feat flip">
+      <div>
+        <h3><span class="zh">单片机的串口，也能无线看</span><span class="en">Your MCU's serial port, wireless too</span></h3>
+        <p class="zh">切到 UART 后，把外部单片机接到 H1（3.3 V TTL），手机和电脑就能收发 HEX 或 UTF-8 字节，还能把 VOFA+ FireWater / JustFloat 数据画成波形。</p>
+        <p class="en">Switch to UART, wire your MCU to H1 (3.3 V TTL), and send or receive HEX or UTF-8 bytes from phone or PC. VOFA+ FireWater and JustFloat data can be drawn as waveforms.</p>
+        <ul>
+          <li class="zh">八档波特率：9600 到 921600，默认 115200 / 8N1</li>
+          <li class="en">Eight baud rates from 9600 to 921600, 115200 / 8N1 by default</li>
+          <li class="zh">换行追加、暂停、清空，断线时不自动重发</li>
+          <li class="en">Append newline, pause, clear; nothing is resent after a disconnect</li>
+        </ul>
+        <a class="src" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/docs/UART.md"><span class="zh">UART 指南</span><span class="en">UART guide</span></a>
+      </div>
+      <div class="cycle">
+        <p style="font:600 15px 'Space Grotesk',sans-serif;color:var(--teal);margin-bottom:10px">H1 · UART1</p>
+        <div class="tbl"><table>
+          <thead><tr><th><span class="zh">设备</span><span class="en">Analyzer</span></th><th></th><th><span class="zh">你的单片机</span><span class="en">Your MCU</span></th></tr></thead>
+          <tbody>
+            <tr><td>TX · GPIO11</td><td>→</td><td>RX</td></tr>
+            <tr><td>RX · GPIO12</td><td>←</td><td>TX</td></tr>
+            <tr><td>GND</td><td>—</td><td>GND</td></tr>
+          </tbody>
+        </table></div>
+        <p class="note" style="margin-top:12px"><span class="zh">3.3 V TTL 电平，交叉接线并共地。</span><span class="en">3.3 V TTL levels; cross TX/RX and share ground.</span></p>
+      </div>
+    </article>
+
+    <article class="feat">
+      <div>
+        <h3><span class="zh">两台一组，不用电脑也能桥接</span><span class="en">Two units, one bridge, no PC</span></h3>
+        <p class="zh">两台设备分别设为 A 和 B，选同一个编号（1 到 9），同时短按 K1 和 K2 确认，就会自动协商密钥、加密连接，把两端的 CAN 或 UART 数据互相转发。</p>
+        <p class="en">Set one unit to A and the other to B, pick the same number from 1 to 9, and press K1 and K2 together to confirm. They negotiate keys, link up encrypted and forward CAN or UART data between the two ends.</p>
+        <ul>
+          <li class="zh">ECDH 临时密钥握手，数据用 AES-128-CCM 认证加密</li>
+          <li class="en">Ephemeral ECDH handshake; data protected with AES-128-CCM</li>
+          <li class="zh">一端切换 CAN / UART，另一端自动跟随</li>
+          <li class="en">Switch CAN / UART on one end and the other follows</li>
+          <li class="zh">ESP-NOW 固定 2.4 GHz；转发的是数据帧，不会延伸 CAN 的仲裁和 ACK 时序</li>
+          <li class="en">ESP-NOW on fixed 2.4 GHz; it forwards frames and does not extend CAN arbitration or ACK timing</li>
+        </ul>
+        <a class="src" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/docs/DUAL_CAN.md"><span class="zh">双机转发说明</span><span class="en">Bridge guide</span></a>
+      </div>
+      <div class="pic">
+        <img src="img/antenna.jpg" alt="从外壳引出的外置天线">
+        <p class="cap"><span class="zh">外置天线 · 实机照片</span><span class="en">External antenna · real device</span></p>
+      </div>
+    </article>
+
+    <article class="feat flip">
+      <div>
+        <h3><span class="zh">升级，拖进去就行</span><span class="en">Updates, drag and drop</span></h3>
+        <p class="zh">手机和电脑都能通过 Wi-Fi OTA 给设备刷新固件；USB 直连时，把 <code>can_scope_v2mini.bin</code> 拖进桌面端窗口即可有线烧录。App 和桌面端也能从 GitHub 检查更新，下载后校验 SHA-256 再安装。</p>
+        <p class="en">Flash new firmware over Wi-Fi OTA from phone or PC. Over USB, drag <code>can_scope_v2mini.bin</code> into the desktop window to flash by cable. The app and desktop can also check GitHub for updates and verify SHA-256 before installing.</p>
+        <ul>
+          <li class="zh">2.0.4 及更早的单分区设备，首次需要通过 USB 迁移到双分区</li>
+          <li class="en">Devices on 2.0.4 or earlier need a one-time USB migration to the dual-partition layout</li>
+        </ul>
+        <a class="src" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/docs/OTA.md"><span class="zh">固件升级说明</span><span class="en">Firmware update guide</span></a> ·
+        <a class="src" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/docs/APP_UPDATE.md"><span class="zh">软件升级说明</span><span class="en">App update guide</span></a>
+      </div>
+      <div class="pic">
+        <div class="duo">
+          <img src="img/preview-app-settings.png" alt="桌面端应用设置：外观主题">
+          <img src="img/theme-dark.png" alt="Android 深色自定义主题">
+        </div>
+        <p class="cap"><span class="zh">应用设置与深色主题 · 模拟数据</span><span class="en">App settings and dark theme · simulated data</span></p>
+      </div>
+    </article>
+  </div>
+</main>
+
+<section id="gallery" class="band" style="background:var(--deep)">
+  <div class="wrap">
+    <h2><span class="zh">界面一览</span><span class="en">A look at the apps</span></h2>
+    <p class="lead zh">以下截图由桌面端和 Android 页面实际渲染，使用模拟数据。</p>
+    <p class="lead en">Screenshots rendered by the desktop app and the Android pages, using simulated data.</p>
+    <div class="galnav">
+      <button id="gprev" aria-label="Previous">←</button>
+      <button id="gnext" aria-label="Next">→</button>
+    </div>
+    <div class="gal" id="gal">
+      <figure><img src="img/preview-overview.png" alt="桌面端设备标签页"><figcaption><span class="zh">桌面端 · 设备标签页与电机卡片</span><span class="en">Desktop · device tabs and motor cards</span></figcaption></figure>
+      <figure><img src="img/preview-detail.png" alt="桌面端实时曲线"><figcaption><span class="zh">桌面端 · 电机实时曲线</span><span class="en">Desktop · live motor curves</span></figcaption></figure>
+      <figure><img src="img/preview-live.png" alt="桌面端 CAN 报文"><figcaption><span class="zh">桌面端 · CAN 报文与发送</span><span class="en">Desktop · CAN frames and send</span></figcaption></figure>
+      <figure><img src="img/ctrl-dm.png" alt="达妙位置控制"><figcaption><span class="zh">桌面端 · 达妙位置控制（模拟电机）</span><span class="en">Desktop · DAMIAO position control (simulated)</span></figcaption></figure>
+      <figure class="tall"><img src="img/overview.png" alt="Android 总览"><figcaption><span class="zh">Android · 多设备总览</span><span class="en">Android · overview</span></figcaption></figure>
+      <figure class="tall"><img src="img/app-settings.png" alt="Android 应用设置"><figcaption><span class="zh">Android · 应用设置</span><span class="en">Android · app settings</span></figcaption></figure>
+      <figure class="tall"><img src="img/theme-dark.png" alt="Android 深色主题"><figcaption><span class="zh">Android · 深色主题</span><span class="en">Android · dark theme</span></figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="hardware" class="band">
+  <div class="wrap">
+    <h2><span class="zh">硬件与规格</span><span class="en">Hardware and specs</span></h2>
+    <p class="lead zh">v2mini 硬件没有屏幕，用两颗按键、四颗指示灯、一颗 RGB 彩灯和蜂鸣器告诉你它的状态。</p>
+    <p class="lead en">The v2mini board has no screen. Two buttons, four indicator LEDs, an RGB light and a buzzer tell you what it is doing.</p>
+    <div class="hwgrid">
+      <div class="photos">
+        <figure><img src="img/ports.jpg" alt="XT30 与数据接口"><figcaption><span class="zh">XT30 与数据接口</span><span class="en">XT30 and data ports</span></figcaption></figure>
+        <figure><img src="img/usbc.jpg" alt="USB-C 接口与按键"><figcaption><span class="zh">USB-C 与按键</span><span class="en">USB-C and buttons</span></figcaption></figure>
+        <figure><img src="img/antenna.jpg" alt="外置天线"><figcaption><span class="zh">外置天线</span><span class="en">External antenna</span></figcaption></figure>
+        <figure><img src="img/switch.jpg" alt="侧面拨动开关"><figcaption><span class="zh">侧面拨动开关</span><span class="en">Side slide switch</span></figcaption></figure>
+      </div>
+      <div>
+        <div class="tbl"><table class="stack">
+          <thead><tr><th><span class="zh">项目</span><span class="en">Item</span></th><th><span class="zh">参数</span><span class="en">Spec</span></th></tr></thead>
+          <tbody>
+            <tr><td><span class="zh">主控</span><span class="en">MCU</span></td><td>ESP32-C5 · <span class="zh">Flash 4 MiB，不需要 PSRAM</span><span class="en">4 MiB flash, no PSRAM needed</span></td></tr>
+            <tr><td>CAN</td><td><span class="zh">2 路，2 × NXP TJA1051T/3；CAN1 = CN6，CAN2 = CN5</span><span class="en">2 channels, 2 × NXP TJA1051T/3; CAN1 = CN6, CAN2 = CN5</span></td></tr>
+            <tr><td><span class="zh">CAN 速率</span><span class="en">CAN rates</span></td><td><span class="zh">默认 1 Mbit/s 仲裁 / 2 Mbit/s 数据，数据段最高 5 Mbit/s</span><span class="en">1 Mbit/s arbitration / 2 Mbit/s data by default, data phase up to 5 Mbit/s</span></td></tr>
+            <tr><td><span class="zh">终端电阻</span><span class="en">Termination</span></td><td><span class="zh">SW1 / SW2 硬件终端开关</span><span class="en">SW1 / SW2 hardware switches</span></td></tr>
+            <tr><td>UART</td><td><span class="zh">H1，3.3 V TTL，TX GPIO11 / RX GPIO12，9600 到 921600</span><span class="en">H1, 3.3 V TTL, TX GPIO11 / RX GPIO12, 9600 to 921600 baud</span></td></tr>
+            <tr><td><span class="zh">无线</span><span class="en">Wireless</span></td><td><span class="zh">蓝牙低功耗；Wi-Fi 2.4 / 5 GHz，TLS 1.2；ESP-NOW 2.4 GHz</span><span class="en">Bluetooth LE; Wi-Fi 2.4 / 5 GHz with TLS 1.2; ESP-NOW 2.4 GHz</span></td></tr>
+            <tr><td>USB</td><td><span class="zh">原生 USB（GPIO13 / 14），数据直连与有线烧录</span><span class="en">Native USB (GPIO13 / 14) for data and flashing</span></td></tr>
+            <tr><td><span class="zh">按键与指示</span><span class="en">Controls</span></td><td><span class="zh">K1 / K2；CAN1、CAN2、UART、设置四颗 LED；WS2812 彩灯；3 kHz 蜂鸣器</span><span class="en">K1 / K2; CAN1, CAN2, UART and status LEDs; WS2812 RGB light; 3 kHz buzzer</span></td></tr>
+            <tr><td><span class="zh">供电</span><span class="en">Power</span></td><td class="tbd"><span class="zh">待补充：XT30 输入电压、电流与功耗</span><span class="en">To be added: XT30 input voltage, current and power</span></td></tr>
+            <tr><td><span class="zh">尺寸与重量</span><span class="en">Size and weight</span></td><td class="tbd"><span class="zh">待补充</span><span class="en">To be added</span></td></tr>
+            <tr><td><span class="zh">工作温度</span><span class="en">Operating temp.</span></td><td class="tbd"><span class="zh">待补充</span><span class="en">To be added</span></td></tr>
+          </tbody>
+        </table></div>
+        <p class="note" style="margin-top:12px"><span class="zh">硬件按 v2mini 原理图适配，完整引脚表见</span><span class="en">Pins follow the v2mini schematic; see the full pin table in</span> <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/docs/ESP32_C5.md">ESP32_C5.md</a>.</p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:48px"><span class="zh">选择适合你的连接方式</span><span class="en">Pick your connection</span></h3>
+    <div class="tbl" style="margin-top:14px"><table class="stack">
+      <thead><tr><th><span class="zh">方式</span><span class="en">Link</span></th><th>Android</th><th>Windows / Linux</th><th><span class="zh">适合场景</span><span class="en">Best for</span></th></tr></thead>
+      <tbody>
+        <tr><td><span class="zh">蓝牙低功耗</span><span class="en">Bluetooth LE</span></td><td class="yes">✓</td><td class="yes">✓</td><td><span class="zh">近距离调试，扫描后直接连接</span><span class="en">Close-range debugging, scan and connect</span></td></tr>
+        <tr><td><span class="zh">Wi-Fi 局域网</span><span class="en">Wi-Fi LAN</span></td><td class="yes">✓</td><td class="yes">✓</td><td><span class="zh">设备和上位机在同一局域网，TLS 加密传输</span><span class="en">Device and host on one network, TLS encrypted</span></td></tr>
+        <tr><td><span class="zh">原生 USB</span><span class="en">Native USB</span></td><td>—</td><td class="yes">✓</td><td><span class="zh">电脑直连，无需配网</span><span class="en">Cable to a PC, no network setup</span></td></tr>
+        <tr><td><span class="zh">ESP-NOW 双机</span><span class="en">ESP-NOW pair</span></td><td><span class="zh">不需要</span><span class="en">Not needed</span></td><td><span class="zh">不需要</span><span class="en">Not needed</span></td><td><span class="zh">两台设备无线转发两端 CAN 或 UART</span><span class="en">Two units forward CAN or UART wirelessly</span></td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section id="download" class="band hw">
+  <div class="wrap">
+    <h2><span class="zh">下载 CAN Scope v2.0.8</span><span class="en">Download CAN Scope v2.0.8</span></h2>
+    <p class="lead zh">全部免费、开源。安装包和固件都在 GitHub Release 页面，下载后可用附带的 SHA256SUMS 校验。</p>
+    <p class="lead en">Free and open source. Installers and firmware are on the GitHub release page; check them against the included SHA256SUMS.</p>
+    <div class="dl">
+      <div class="card"><span class="os">Android</span><span class="ver">2.0.8 · APK</span><span class="req"><span class="zh">Android 8.0 及以上；可在 App 内升级</span><span class="en">Android 8.0 or later; updates in-app</span></span><a class="btn main" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/releases/latest"><span class="zh">下载 APK</span><span class="en">Get the APK</span></a></div>
+      <div class="card"><span class="os">Windows</span><span class="ver">2.0.8 · x64 ZIP</span><span class="req"><span class="zh">Windows 10 / 11 64 位；解压即用，未做代码签名</span><span class="en">Windows 10 / 11 64-bit; unzip and run; not code-signed</span></span><a class="btn main" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/releases/latest"><span class="zh">下载 ZIP</span><span class="en">Get the ZIP</span></a></div>
+      <div class="card"><span class="os">Linux</span><span class="ver">2.0.8 · x64 tar.gz</span><span class="req"><span class="zh">Ubuntu 24.04 构建；其他发行版也可从源码运行</span><span class="en">Built on Ubuntu 24.04; other distros can run from source</span></span><a class="btn main" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/releases/latest"><span class="zh">下载 tar.gz</span><span class="en">Get the tar.gz</span></a></div>
+      <div class="card"><span class="os"><span class="zh">固件</span><span class="en">Firmware</span></span><span class="ver">ESP32-C5 v2mini · 2.0.19</span><span class="req"><span class="zh">含烧录脚本；已迁移双分区的设备可用 OTA 升级</span><span class="en">Includes flashing scripts; dual-partition devices update over OTA</span></span><a class="btn" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/releases"><span class="zh">查看固件包</span><span class="en">Find firmware</span></a></div>
+    </div>
+    <div class="steps">
+      <div><b><span class="zh">1 · 刷入固件</span><span class="en">1 · Flash firmware</span></b><span class="zh">首次使用通过 USB 烧录完整固件包，之后用 Wi-Fi OTA 或拖入 .bin 升级。</span><span class="en">Flash the full package over USB the first time, then update by Wi-Fi OTA or by dropping the .bin.</span></div>
+      <div><b><span class="zh">2 · 接上总线</span><span class="en">2 · Wire the bus</span></b><span class="zh">连接 CANH / CANL 并共地，按总线两端配置终端电阻。</span><span class="en">Connect CANH / CANL with a shared ground and set termination at both bus ends.</span></div>
+      <div><b><span class="zh">3 · 连接查看</span><span class="en">3 · Connect and watch</span></b><span class="zh">长按 K1 选连接方式，在 App 里扫描连接，添加电机或 IMU 就能看曲线。</span><span class="en">Hold K1 to pick a link, scan in the app, add a motor or IMU and watch the curves.</span></div>
+    </div>
+    <p class="note" style="margin-top:20px"><span class="zh">想从源码运行或自己构建？见</span><span class="en">Prefer to run from source or build it yourself? See</span> <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2#build">README</a>.</p>
+  </div>
+</section>
+
+<section id="status" class="band">
+  <div class="wrap">
+    <h2><span class="zh">我们如实说明验证进度</span><span class="en">Where testing stands, plainly</span></h2>
+    <p class="lead zh">这是一个持续开发中的开源项目。下面列出已经做过的检查和还没覆盖的范围，方便你判断是否适合自己的场景。</p>
+    <p class="lead en">This is an open-source project under active development. Here is what has been checked and what has not, so you can judge whether it fits your use.</p>
+    <div class="status">
+      <div>
+        <h3><i style="background:var(--teal)"></i><span class="zh">已完成</span><span class="en">Done</span></h3>
+        <ul class="zh">
+          <li>主机测试、桌面单元测试，Linux 与 Windows CI 构建和打包</li>
+          <li>桌面安装包在 Linux 和 Windows 上打包后启动检查</li>
+          <li>固件用 ESP-IDF v6.0.2 构建，核对芯片、版本与校验和</li>
+          <li>v2.0.7：桌面端经 USB 和 Wi-Fi 连接 ESP32-C5 分析仪与 STM32 模拟 C620，完成位置控制的接管、模式切换和停止测试</li>
+        </ul>
+        <ul class="en">
+          <li>Host tests, desktop unit tests, Linux and Windows CI builds and packaging</li>
+          <li>Packaged desktop apps launch-checked on Linux and Windows</li>
+          <li>Firmware built with ESP-IDF v6.0.2; chip, version and checksum confirmed</li>
+          <li>v2.0.7: desktop position control tested for takeover, mode switching and stop over USB and Wi-Fi, with an ESP32-C5 analyzer and an STM32-simulated C620</li>
+        </ul>
+      </div>
+      <div>
+        <h3><i style="background:var(--gold)"></i><span class="zh">尚未验证</span><span class="en">Not yet verified</span></h3>
+        <ul class="zh">
+          <li>开发者模式在真实电机上的控制与停机</li>
+          <li>无线传输距离和长时间满负载</li>
+          <li>完整的 C5 实物通信验收（仓库 README 仍标为未验证）</li>
+        </ul>
+        <ul class="en">
+          <li>Developer-mode control and stopping on real motors</li>
+          <li>Wireless range and long full-load runs</li>
+          <li>Full on-device C5 communication acceptance (still marked unverified in the README)</li>
+        </ul>
+      </div>
+      <div>
+        <h3><i style="background:var(--blue)"></i><span class="zh">使用边界</span><span class="en">Limits</span></h3>
+        <ul class="zh">
+          <li>查询频率和波特率是配置值，不代表端到端吞吐，高负载可能丢帧</li>
+          <li>CAN 接口正常参与 ACK，不是纯监听模式</li>
+          <li>界面和 CSV 只保留有界记录，不是无损全量抓包</li>
+        </ul>
+        <ul class="en">
+          <li>Polling rates and baud rates are settings, not end-to-end throughput; heavy load can drop frames</li>
+          <li>The CAN interfaces take part in ACK; this is not listen-only mode</li>
+          <li>The UI and CSV keep bounded logs, not a lossless full capture</li>
+        </ul>
+      </div>
+    </div>
+    <p class="note" style="margin-top:16px"><span class="zh">详情见</span><span class="en">Details in</span> <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/docs/V2_HOSTS.md">V2_HOSTS.md</a> · <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/releases">Releases</a></p>
+  </div>
+</section>
+
+<section id="docs" class="band" style="background:var(--deep)">
+  <div class="wrap">
+    <h2><span class="zh">文档与常见问题</span><span class="en">Docs and FAQ</span></h2>
+    <div class="docs">
+      <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/README.zh-CN.md"><span class="zh">项目总览</span><span class="en">Project overview</span><span>README</span></a>
+      <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/desktop/README.md"><span class="zh">桌面端使用说明</span><span class="en">Desktop guide</span><span>Windows · Linux</span></a>
+      <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/android/README.md"><span class="zh">Android 使用说明</span><span class="en">Android guide</span><span>Android 8.0+</span></a>
+      <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/docs/WIFI.md"><span class="zh">Wi-Fi 配网与局域网</span><span class="en">Wi-Fi setup</span><span>WIFI.md</span></a>
+      <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/docs/MOTOR_PROTOCOLS.md"><span class="zh">电机协议与控制边界</span><span class="en">Motor protocols</span><span>MOTOR_PROTOCOLS.md</span></a>
+      <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/blob/main/docs/PROTOCOL.md"><span class="zh">通信协议</span><span class="en">Wire protocol</span><span>PROTOCOL.md</span></a>
+    </div>
+    <div style="margin-top:36px;max-width:860px">
+      <details><summary><span class="zh">蓝牙连接需要配对码吗？</span><span class="en">Does Bluetooth need a pairing code?</span></summary><p class="zh">不需要。当前固件使用蓝牙低功耗 GATT，扫描到设备后直接连接。一台设备同一时间只连接一个上位机。</p><p class="en">No. The firmware uses Bluetooth LE GATT, so you scan and connect directly. Each analyzer connects to one host at a time.</p></details>
+      <details><summary><span class="zh">手机能用 USB 连接吗？</span><span class="en">Can a phone connect over USB?</span></summary><p class="zh">目前不能。Android App 支持蓝牙和 Wi-Fi；原生 USB 连接只在 Windows / Linux 桌面端提供。</p><p class="en">Not yet. The Android app supports Bluetooth and Wi-Fi; native USB is available in the Windows and Linux app.</p></details>
+      <details><summary><span class="zh">手机和设备必须连同一个 Wi-Fi 频段吗？</span><span class="en">Must phone and device share a Wi-Fi band?</span></summary><p class="zh">不必。只要在同一个可以互相访问的局域网里即可，一个在 2.4 GHz、一个在 5 GHz 也可以。双机模式的 ESP-NOW 固定使用 2.4 GHz。</p><p class="en">No. They only need to be on one reachable local network, even if one is on 2.4 GHz and the other on 5 GHz. The ESP-NOW pair mode always uses 2.4 GHz.</p></details>
+      <details><summary><span class="zh">双机桥能把 CAN 总线延长吗？</span><span class="en">Does the bridge extend a CAN bus?</span></summary><p class="zh">它转发的是数据帧，两端是两条独立的总线，不会延伸 CAN 的逐位仲裁和 ACK 时序。无线吞吐和距离需要在实际环境里测。</p><p class="en">It forwards frames between two separate buses. It does not extend bit-level arbitration or ACK timing. Throughput and range depend on your environment.</p></details>
+      <details><summary><span class="zh">可以买成品吗？</span><span class="en">Can I buy a finished unit?</span></summary><p class="zh">目前项目以开源方式发布，硬件、固件和全部客户端源码都在 GitHub。</p><p class="en">The project is released as open source; hardware notes, firmware and all client source are on GitHub.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="endcta band">
+  <div class="wrap">
+    <h2><span class="zh">现在就把 CAN 总线装进口袋</span><span class="en">Put your CAN bus in your pocket</span></h2>
+    <div class="cta">
+      <a class="btn" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/releases/latest"><span class="zh">下载 v2.0.8</span><span class="en">Download v2.0.8</span></a>
+      <a class="btn alt" href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2"><span class="zh">在 GitHub 上关注</span><span class="en">Follow on GitHub</span></a>
+    </div>
+  </div>
+</section>
+
+<footer class="band" style="padding-block:32px">
+  <div class="wrap">
+    <div>CAN Scope · Wireless CAN Analyzer v2<br>GPL-3.0-only · © 2026 QianmoNai</div>
+    <div><a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2">GitHub</a> · <a href="https://gitee.com/qianmonai/Wireless-CAN-Analyzer">Gitee</a> · <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/releases">Releases</a> · <a href="https://github.com/QianmoNai/Wireless-CAN-Analyzer-v2/issues"><span class="zh">反馈问题</span><span class="en">Issues</span></a></div>
+    <div style="flex-basis:100%;font-size:13px"><span class="zh">本项目不隶属于大疆、达妙或乐鑫，品牌与型号仅用于说明兼容设备。界面截图使用模拟数据。</span><span class="en">Not affiliated with DJI, DAMIAO or Espressif; brand and model names only describe compatible devices. Screenshots use simulated data.</span></div>
+  </div>
+</footer>
+
+<script>
+{
+  const root=document.documentElement;
+  const zh=document.getElementById('lang-zh'),en=document.getElementById('lang-en');
+  function set(l){
+    root.dataset.lang=l;root.lang=l==='zh'?'zh-CN':'en';
+    zh.setAttribute('aria-pressed',l==='zh');en.setAttribute('aria-pressed',l==='en');
+    try{localStorage.setItem('cs-lang',l)}catch(e){}
+  }
+  let saved=null;try{saved=localStorage.getItem('cs-lang')}catch(e){}
+  if(saved==='en'||saved==='zh')set(saved);
+  zh.addEventListener('click',()=>set('zh'));
+  en.addEventListener('click',()=>set('en'));
+  const gal=document.getElementById('gal');
+  const step=d=>gal.scrollBy({left:d*gal.clientWidth*0.8,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+  document.getElementById('gprev').addEventListener('click',()=>step(-1));
+  document.getElementById('gnext').addEventListener('click',()=>step(1));
+  gal.tabIndex=0;
+  gal.addEventListener('keydown',e=>{if(e.key==='ArrowRight'){e.preventDefault();step(1)}if(e.key==='ArrowLeft'){e.preventDefault();step(-1)}});
+  const label=()=>{for(const c of document.querySelectorAll('.stack td')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;const h=c.closest('table').rows[0].cells[i];const s=h&&h.querySelector('.'+root.dataset.lang);c.dataset.l=(s||h||{}).textContent||''}};
+  label();zh.addEventListener('click',label);en.addEventListener('click',label);
+}
+</script>
+</body>
+</html>
