@@ -212,7 +212,8 @@ function desktopCsvPayload(frames){
   // A fresh submission may reuse a token after its earlier request completed.
   if(line&&pending){line.remove();manualResultRows.delete(key);line=null;}
   if(!line){line=document.createElement('div');line.className='manual-result';line.dataset.token=key;manualResultRows.set(key,line);}
-  line.dataset.state=pending?'pending':result.status.startsWith('CAN 发送成功')?'success':result.status.includes('未知')?'unknown':'failed';
+  // A frame the device flushed on a motor stop never reached the bus: neutral, not a failure.
+  line.dataset.state=pending?'pending':result.status.startsWith('CAN 发送成功')?'success':result.status.startsWith('已取消')?'cancelled':result.status.includes('未知')?'unknown':'failed';
   line.textContent=new Date().toLocaleTimeString()+' #'+result.token+' '+result.status;
   $('sendResult').prepend(line);
   while($('sendResult').children.length>40){const old=$('sendResult').lastChild;manualResultRows.delete(old.dataset.token);old.remove();}

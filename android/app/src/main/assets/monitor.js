@@ -911,8 +911,8 @@ window.createIosSegmented=function(selectEl,ariaLabel){
   // generic error does not terminate an unrelated pending request.
   expectCompanionError(message);
   // A cancelled frame never reached the bus: neither sent nor a bus failure.
-  const state=(code==='CAN_RESULT_UNKNOWN'||code==='CAN_WRITE_CANCELLED'||code==='CAN_TX_CANCELLED')?'unknown':'failed';
-  const verdict=code==='CAN_TX_CANCELLED'?'已取消':state==='unknown'?'结果未知':'发送失败';
+  const state=code==='CAN_TX_CANCELLED'?'cancelled':(code==='CAN_RESULT_UNKNOWN'||code==='CAN_WRITE_CANCELLED')?'unknown':'failed';
+  const verdict=state==='cancelled'?'已取消':state==='unknown'?'结果未知':'发送失败';
   const reason=formatReason(code,message);
   if(tok){
    const entry=pendingTx.get(tok);

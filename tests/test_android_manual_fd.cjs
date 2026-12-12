@@ -93,7 +93,7 @@ const {chromium} = require('playwright');
             return {state:status.dataset.state,text:status.textContent};
         });
         // Flushed by a motor stop before the bus: neutral, never "发送失败".
-        assert.equal(cancelled.state,'unknown');
+        assert.equal(cancelled.state,'cancelled');
         assert.match(cancelled.text,/已取消/);assert.doesNotMatch(cancelled.text,/发送失败/);
         console.log('PASS: absent FD capability, 3 fragments with full headers/data, unmatched success ignored, invalid-channel failure handled, stop-flushed frame shown as cancelled');
     } finally {await browser.close();}
