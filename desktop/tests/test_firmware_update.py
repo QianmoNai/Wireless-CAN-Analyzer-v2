@@ -381,6 +381,12 @@ class OtaNotificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(channel.monitor_visible);self.assertTrue(channel.commands.empty())
             await channel.close()
 
+def bind_ota(app,window):
+    """Window helpers that update_firmware calls on a SimpleNamespace stand-in."""
+    window.wifi_ready=lambda slot:app.Window.wifi_ready(window,slot)
+    window.confirm_wifi_ota=lambda *args:app.Window.confirm_wifi_ota(window,*args)
+
+
 class OtaUiTests(unittest.TestCase):
     def test_preflight_sends_confirmed_snapshot_and_ignores_late_events(self):
         from types import SimpleNamespace
@@ -394,6 +400,7 @@ class OtaUiTests(unittest.TestCase):
             def confirm(*args):
                 prompts.append(args);path.write_bytes(b'replaced after preview');return True
             window.confirm_action=confirm
+            bind_ota(app,window)
             with patch.object(app.QFileDialog,'getOpenFileName',return_value=(str(path),'')):
                 app.Window.update_firmware(window)
             runtime.call.assert_called_once_with(1,'firmwareUpdate',[image,1])
@@ -412,6 +419,7 @@ class OtaUiTests(unittest.TestCase):
         window=SimpleNamespace(current_slot=lambda:1,views={1:Mock()},removing_slot=1,
             closing=False,ota_requests={},channel_states={1:dict(transport='wifi',value='ready')},
             runtime=Mock(),statusBar=Mock(),ota_sequence=0)
+        bind_ota(app,window)
         with patch.object(app.QFileDialog,'getOpenFileName') as dialog:
             app.Window.update_firmware(window)
             dialog.assert_not_called()
@@ -425,6 +433,44 @@ class OtaUiTests(unittest.TestCase):
             app.Window.update_firmware(window)
         window.runtime.call.assert_not_called()
         self.assertEqual(window.ota_requests,{})
+
+    def test_online_update_picks_wifi_device_then_confirms_download(self):
+        from types import SimpleNamespace
+        from can_scope import app
+        views={1:Mock(),2:Mock(),3:Mock()}
+        window=SimpleNamespace(current_slot=lambda:2,views=views,removing_slot=None,closing=False,ota_requests={},
+            channel_states={1:dict(transport='wifi',value='ready',name='A'),2:dict(transport='wifi',value='ready'),
+                            3:dict(transport='ble',value='ready')},
+            runtime=Mock(),statusBar=Mock(),ota_sequence=0,firmware_fetcher=Mock())
+        bind_ota(app,window)
+        window.pick_wifi_device=lambda title:app.Window.pick_wifi_device(window,title)
+        with patch.object(app.QInputDialog,'getItem',return_value=('设备 1 · A',True)) as ask:
+            app.Window.update_firmware_online(window)
+        labels=ask.call_args.args[3]
+        self.assertEqual(labels,['设备 1 · A','设备 2']);self.assertEqual(ask.call_args.args[4],1)
+        window.firmware_fetcher.start.assert_called_once_with(1,views[1])
+        # A downloaded image goes through the same confirmation and dispatch.
+        window.confirm_action=Mock(return_value=True)
+        app.Window.confirm_wifi_ota(window,1,views[1],test_image(),'pkg.zip')
+        window.runtime.call.assert_called_once_with(1,'firmwareUpdate',[test_image(),1])
+        self.assertIn('pkg.zip',window.confirm_action.call_args.args[1])
+        # The device dropped off Wi-Fi while downloading: nothing is sent.
+        window.ota_requests.clear();window.runtime.call.reset_mock()
+        window.channel_states[1]=dict(transport='wifi',value='disconnected')
+        with patch.object(app.QMessageBox,'information') as info:
+            app.Window.confirm_wifi_ota(window,1,views[1],test_image(),'pkg.zip')
+        info.assert_called_once();window.runtime.call.assert_not_called()
+
+    def test_online_update_without_wifi_device(self):
+        from types import SimpleNamespace
+        from can_scope import app
+        window=SimpleNamespace(current_slot=lambda:1,views={1:Mock()},removing_slot=None,closing=False,ota_requests={},
+            channel_states={1:dict(transport='usb',value='ready')},statusBar=Mock(),firmware_fetcher=Mock())
+        bind_ota(app,window)
+        window.pick_wifi_device=lambda title:app.Window.pick_wifi_device(window,title)
+        with patch.object(app.QMessageBox,'information') as info:
+            app.Window.update_firmware_online(window)
+        info.assert_called_once();window.firmware_fetcher.start.assert_not_called()
 
     def test_retirement_clears_request_before_layout_save_or_close_error(self):
         from types import SimpleNamespace
