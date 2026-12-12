@@ -71,6 +71,10 @@ public final class MotorControlTest {
         check(forcepos.stopFrame().id == 0x303 && hex(forcepos.enableFrame().data).equals("fffffffffffffffc"), "force-position specials at 0x300 + ID");
         f = forcepos.setpoint(values("p", 0, "v", 0.125, "i", 0.00005));
         check(hex(f.data).equals("000000000d000100"), "force-position rounds half up like desktop");
+        f = forcepos.setpoint(values("p", 0, "v", 0.004999999999999999, "i", 0.000049999999999999996));
+        check(hex(f.data).equals("0000000000000000"), "force-position just below half a unit rounds down like desktop");
+        f = forcepos.setpoint(values("p", 0, "v", 0.005, "i", 0.00005));
+        check(hex(f.data).equals("0000000001000100"), "force-position half a unit rounds up like desktop");
         refused(() -> forcepos.setpoint(values("p", 0, "v", 30.1, "i", 0.1)), "force-position speed above V_MAX");
         refused(() -> forcepos.setpoint(values("p", 0, "v", 1, "i", 1.01)), "force-position current above 1");
         refused(() -> forcepos.setpoint(values("p", 0, "v", 1)), "force-position missing current");

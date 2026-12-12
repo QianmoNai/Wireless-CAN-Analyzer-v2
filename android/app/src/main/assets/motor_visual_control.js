@@ -97,13 +97,18 @@ function step(s,c,st,m,dt){
  if(Math.abs(m.speed)>speedLimit*1.5+(s.family==='dji'?50:.5))st.trip='超速保护：实际转速 '+m.speed.toFixed(1)+' '+s.speedUnit+'，超过限幅 '+speedLimit+' 的 1.5 倍';
  else if(Math.abs(m.pos)>c.travel*1.1+(s.family==='dji'?10:.05))st.trip='行程保护：偏离接管位置 '+m.pos.toFixed(2)+' '+s.posUnit+'，超过 ±'+c.travel;
  let output=0;
+ // The reference itself (not only the target) is clamped into the present
+ // limits before it ramps: narrowing a limit while running takes effect from
+ // the next frame instead of ramping back from outside it.
  if(c.kind==='torque'){
-  st.ref=ramp(st.ref||0,clamp(c.target,-outLimit,outLimit),outLimit*4,dt);output=st.ref;
+  st.ref=ramp(clamp(st.ref||0,-outLimit,outLimit),clamp(c.target,-outLimit,outLimit),outLimit*4,dt);output=st.ref;
  }else if(c.kind==='speed'){
-  st.ref=ramp(Number.isFinite(st.ref)?st.ref:m.speed,clamp(c.target,-speedLimit,speedLimit),Math.max(speedLimit,1e-6)*2,dt);
+  st.ref=ramp(clamp(Number.isFinite(st.ref)?st.ref:m.speed,-speedLimit,speedLimit),clamp(c.target,-speedLimit,speedLimit),Math.max(speedLimit,1e-6)*2,dt);
   if(s.host)output=pidStep(st.speedPid||(st.speedPid={}),c.speed,st.ref-m.speed,m.speed,dt,outLimit);
  }else{
-  st.ref=ramp(Number.isFinite(st.ref)?st.ref:m.pos,clamp(c.target,-c.travel,c.travel),speedLimit*s.degPerUnit,dt);
+  const [lo,hi]=positionWindow(s,c,st);
+  if(!(lo<=hi)){st.trip='行程保护：接管位置 ±行程与 ±P_MAX 没有交集';return null}
+  st.ref=ramp(clamp(Number.isFinite(st.ref)?st.ref:m.pos,lo,hi),clamp(c.target,lo,hi),speedLimit*s.degPerUnit,dt);
   if(s.host){
    st.speedRef=pidStep(st.posPid||(st.posPid={}),c.position,st.ref-m.pos,m.pos,dt,speedLimit);
    output=pidStep(st.speedPid||(st.speedPid={}),c.speed,st.speedRef-m.speed,m.speed,dt,outLimit);
@@ -115,6 +120,13 @@ function step(s,c,st,m,dt){
  if(s.driveMode==='posvel')return{p:clamp(st.start+st.ref,-s.pMax,s.pMax),v:clamp(speedLimit,0,s.speedMax)};
  if(s.driveMode==='forcepos')return{p:clamp(st.start+st.ref,-s.pMax,s.pMax),v:clamp(speedLimit,0,s.speedMax),i:outLimit};
  return{p:0,v:0,kp:0,kd:0,t:clamp(output,-outLimit,outLimit)};
+}
+// Position reference window relative to the takeover position: ±travel, and
+// for modes whose frames carry an absolute position also inside ±P_MAX.
+function positionWindow(s,c,st){
+ let lo=-c.travel,hi=c.travel;
+ if(ABSOLUTE_POSITION_MODES.includes(s.driveMode)&&Number.isFinite(st.start)){lo=Math.max(lo,-s.pMax-st.start);hi=Math.min(hi,s.pMax-st.start)}
+ return[lo,hi];
 }
 // +/- step: a power of ten near 1 % of the target span (fine / medium / coarse
 // = ×0.1 / ×1 / ×10), so each press moves the target by a round, small amount.
@@ -412,6 +424,7 @@ function sync(){
  el('mvcArm').textContent=active()?'控制中…':isDm()?'接管、使能并开始控制':'接管并开始控制';
  el('mvcClear').disabled=phase!=='running';
  el('mvcReadMode').disabled=!connected||active()||!!modeWaitSince;
+ el('mvcManualSelect').disabled=active();
  for(const b of el('mvcKinds').children)b.disabled=!ready;
  el('mvcTarget').disabled=el('mvcTargetNumber').disabled=!ready;
  for(const b of panel.querySelectorAll('.mvc-nudges button,#mvcSteps button'))b.disabled=!ready;
@@ -568,7 +581,12 @@ el('mvcArm').onclick=arm;
 el('mvcZero').onclick=()=>setTarget(settings&&settings.kind==='position'?posOrigin():0);
 el('mvcClear').onclick=()=>send({op:'action',action:'clearError'});
 el('mvcReadMode').onclick=()=>{modeTries=0;readMode()};
-el('mvcManualSelect').onchange=e=>{if(!e.target.value)return;driveMode=e.target.value;modeSource='manual';status('已手动指定驱动器模式：'+DM_MODE_NAMES[driveMode],'unknown');rebuild()};
+// The session was armed with the drive mode in force then: changing it while
+// arming or running would send another mode's setpoints to that session.
+// Locked in sync(); a late event is refused and the choice restored.
+el('mvcManualSelect').onchange=e=>{
+ if(active()){e.target.value=modeSource==='manual'&&driveMode||'';const msg='控制中不能切换驱动器模式，请先急停 / 停止后再指定';status(msg,'failed');toast(msg);return}
+ if(!e.target.value)return;driveMode=e.target.value;modeSource='manual';status('已手动指定驱动器模式：'+DM_MODE_NAMES[driveMode],'unknown');rebuild()};
 estop.onclick=()=>stopMotor('已按急停','unknown');
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&active()){e.preventDefault();stopMotor('已按 Esc 急停','unknown')}},true);
 window.addEventListener('pagehide',()=>{if(active())stopMotor('页面关闭')});

@@ -75,6 +75,7 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.addInitScript(()=>{window.calls=[];window.CanAndroid=new Proxy({},{get:(_,name)=>(...args)=>{window.calls.push([name,...args])}})});
   await page.goto('https://app.local/index.html');
   const motorCalls=()=>page.evaluate(()=>calls.filter(c=>c[0]==='motorControl').map(c=>JSON.parse(c[1])));
+  const motorCallsSince=()=>page.evaluate(()=>calls.slice(window.seen).filter(c=>c[0]==='motorControl').map(c=>JSON.parse(c[1])));
   const lastDashboard=()=>page.evaluate(()=>JSON.parse(calls.filter(c=>c[0]==='dashboard').at(-1)[1]));
   const feed=(...hexes)=>page.evaluate(h=>{for(const x of h)processPacket(x,0)},hexes);
   const phase=()=>page.locator('#mvcPhase').textContent();
@@ -344,6 +345,25 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   const fp=(await motorCalls()).filter(c=>c.op==='setpoint').at(-1).values;
   assert.deepEqual(Object.keys(fp),['p','v','i']);assert(Math.abs(fp.p-.12)<1e-9,'reaches 0.12 rad (absolute)');
   assert.match(await page.locator('#mvcOutputValue').textContent(),/位置 \+ 速度 \/ 电流上限/);
+  // Narrowing the limits while running bounds the very next frames (both
+  // directions, with the current limit 0 and restored).
+  const setField=(id,v)=>page.evaluate(([id,v])=>{const t=document.getElementById(id);t.value=String(v);t.dispatchEvent(new Event('change'))},[id,v]);
+  const lastSetpoint=async()=>(await motorCalls()).filter(c=>c.op==='setpoint').at(-1).values;
+  for(const [dir,current] of [[1,0],[-1,0.2]]){
+   await setField('mvcSpeedLimit',3);await setField('mvcTravel',3.14);await setField('mvcOutLimit',current);
+   await setField('mvcTargetNumber',0.5+2.5*dir);
+   await page.waitForTimeout(1100);
+   assert(Math.abs((await lastSetpoint()).p-(0.5+2.5*dir))<1e-9,'ramped out to the far target');
+   await setField('mvcSpeedLimit',0.5);
+   // Same task as the change, so no control tick slips in between.
+   await page.evaluate(()=>{const t=document.getElementById('mvcTravel');t.value='0.1';window.seen=calls.length;t.dispatchEvent(new Event('change'))});
+   await page.waitForTimeout(250);
+   const after=(await motorCallsSince()).filter(c=>c.op==='setpoint').map(c=>c.values);
+   assert(after.length>=3,'kept controlling');
+   for(const f of after){assert(Math.abs(f.p-0.5)<=0.1+1e-3,'every frame after narrowing stays within the new travel (takeover 0.5 within feedback quantization): '+f.p);assert.equal(f.v,0.5);assert.equal(f.i,current)}
+   assert.equal(await phase(),'控制中');
+   await setField('mvcTargetNumber',0.5);await page.waitForTimeout(300);
+  }
   await page.click('#mvcEstop');
   assert((await motorCalls()).at(-1).op==='stop','e-stop stops force-position control');
   await page.evaluate(()=>{clearInterval(window.feedTimer);closeMotorDetail()});
@@ -356,6 +376,28 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.selectOption('#mvcManualSelect','velocity');
   assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['转速控制']);
   assert.match(await page.locator('#mvcDriveMode').textContent(),/手动指定/);
+  // The manual drive mode is locked while arming or running: a late change is
+  // refused, the choice restored and no other mode's setpoint goes out.
+  for(const [armedMode,other] of [['velocity','forcepos'],['forcepos','velocity']]){
+   await page.selectOption('#mvcManualSelect',armedMode);
+   await startFeed();await page.waitForTimeout(200);
+   await page.click('#mvcArm');
+   const a=(await motorCalls()).at(-1);assert.equal(a.target.mode,armedMode);
+   assert(await page.locator('#mvcManualSelect').isDisabled(),'locked while arming');
+   await page.evaluate(k=>onNative('motorControl',{armed:true,key:k,message:'已接管'}),a.key);
+   await page.waitForTimeout(200);assert.equal(await phase(),'控制中');
+   assert(await page.locator('#mvcManualSelect').isDisabled(),'locked while running');
+   await page.evaluate(()=>{window.seen=calls.length});
+   await page.evaluate(m=>{const e=document.getElementById('mvcManualSelect');e.value=m;e.dispatchEvent(new Event('change'))},other);
+   await page.waitForTimeout(200);
+   assert.equal(await page.locator('#mvcManualSelect').inputValue(),armedMode,'late change restored');
+   const later=(await motorCallsSince()).filter(c=>c.op==='setpoint');
+   assert(later.length>0);
+   for(const c of later)assert.deepEqual(Object.keys(c.values),armedMode==='velocity'?['v']:['p','v','i'],'still '+armedMode+' setpoints');
+   assert.equal(await phase(),'控制中');
+   await page.click('#mvcEstop');await page.evaluate(()=>clearInterval(window.feedTimer));
+   assert(!(await page.locator('#mvcManualSelect').isDisabled()),'unlocked after stopping');
+  }
   await page.evaluate(()=>closeMotorDetail());
 
   // UART data: no CTRL_MODE read is sent.

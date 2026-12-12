@@ -110,6 +110,15 @@ def _to_uint(value, limit_low, limit_high, bits):
     return int((value - limit_low) * ((1 << bits) - 1) / span)
 
 
+def _round_half_up(value):
+    """Java Math.round for value >= 0: half up, decided on the exact fraction.
+
+    floor(value + 0.5) is not enough: 0.49999999999999994 + 0.5 rounds to 1.0
+    in floating point, while Math.round gives 0."""
+    whole = math.floor(value)
+    return whole + (1 if value - whole >= 0.5 else 0)
+
+
 def is_dm_special(data):
     """FF×7 followed by FB/FC/FD/FE: clear error, enable, disable, set zero."""
     return len(data) == 8 and data[:7] == b'\xff' * 7 and data[7] in (0xFB, 0xFC, 0xFD, 0xFE)
@@ -182,9 +191,8 @@ class Target:
             position = _number(values, 'p', -self.p_max, self.p_max, '位置')
             speed = _number(values, 'v', 0, min(self.v_max, DM_FORCEPOS_V_MAX), '速度上限')
             current = _number(values, 'i', 0, 1, '电流上限（标幺值）')
-            # Half up, like Math.round on the Android side (both values are >= 0).
-            return self.command_id, struct.pack('<fHH', position, math.floor(speed * DM_FORCEPOS_SCALE_V + 0.5),
-                                                math.floor(current * DM_FORCEPOS_SCALE_I + 0.5))
+            return self.command_id, struct.pack('<fHH', position, _round_half_up(speed * DM_FORCEPOS_SCALE_V),
+                                                _round_half_up(current * DM_FORCEPOS_SCALE_I))
         p = _to_uint(_number(values, 'p', -self.p_max, self.p_max, '位置'), -self.p_max, self.p_max, 16)
         v = _to_uint(_number(values, 'v', -self.v_max, self.v_max, '速度'), -self.v_max, self.v_max, 12)
         kp = _to_uint(_number(values, 'kp', 0, DM_KP_MAX, 'Kp'), 0, DM_KP_MAX, 12)

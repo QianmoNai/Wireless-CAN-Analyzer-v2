@@ -165,6 +165,9 @@ class FrameTests(unittest.TestCase):
         # Half up, like Math.round on Android.
         self.assertEqual(t.setpoint(dict(p=0, v=0.125, i=0.00005))[1][4:], struct.pack('<HH', 13, 1))
         self.assertEqual(t.setpoint(dict(p=-12.5, v=30, i=1))[1][4:], struct.pack('<HH', 3000, 10000))
+        # Just below half a unit: 0 like Java Math.round (floor(x + 0.5) would give 1).
+        self.assertEqual(t.setpoint(dict(p=0, v=0.004999999999999999, i=0.000049999999999999996))[1][4:], bytes(4))
+        self.assertEqual(t.setpoint(dict(p=0, v=0.005, i=0.00005))[1][4:], struct.pack('<HH', 1, 1))
         for bad in (dict(p=0, v=-0.1, i=0.1), dict(p=0, v=30.1, i=0.1), dict(p=0, v=1, i=1.01), dict(p=0, v=1, i=-0.1),
                     dict(p=12.6, v=1, i=0.1), dict(p=0, v=1)):
             with self.assertRaises(ValueError):
