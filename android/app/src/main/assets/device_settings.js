@@ -22,9 +22,12 @@ function saveBleName(){try{
 function remoteRateText(uart,value){return uart?String(value):value>=1000000?value/1000000+' Mbit/s':value/1000+' kbit/s'}
 function renderRemoteRate(){
  const uart=$('remoteData').value==='1',list=uart?REMOTE_UART_BAUDS:REMOTE_CAN_RATES,select=$('remoteRate');
- let value=uart?remoteChoice.uart:remoteChoice.can||bridgeBitrate;if(!list.includes(value))value=uart?115200:500000;
+ // An unknown CAN rate is shown as such; a UI default must never be written to the device unless the user picks it.
+ const value=uart?remoteChoice.uart:remoteChoice.can||bridgeBitrate,known=list.includes(value);
  $('remoteRateLabel').textContent=uart?'UART 波特率':'CAN 波特率';
- select.replaceChildren(...list.map(v=>new Option(remoteRateText(uart,v),String(v))));select.value=String(value);
+ const options=list.map(v=>new Option(remoteRateText(uart,v),String(v)));
+ if(!known){const waiting=new Option(uart?'未知':'等待设备上报','');waiting.hidden=true;waiting.disabled=true;options.unshift(waiting);}
+ select.replaceChildren(...options);select.value=known?String(value):'';
 }
 function remoteModeChanged(){renderRemoteRate()}
 function remoteRateChanged(){const uart=$('remoteData').value==='1',value=Number($('remoteRate').value);if(uart){remoteChoice.uart=value;remoteEdited.uart=true}else{remoteChoice.can=value;remoteEdited.can=true}}
@@ -39,11 +42,13 @@ function remoteDeviceSettings(save){try{
   const uart=$('remoteData').value==='1',rate=Number($('remoteRate').value);
   if(uart){if(!REMOTE_UART_BAUDS.includes(rate))throw Error('无效 UART 波特率');a[3]=6;a[5]=1;put32(a,8,rate);}
   else{
-   if(!REMOTE_CAN_RATES.includes(rate))throw Error('无效 CAN 波特率');
+   // Only a rate the user explicitly picked is applied; otherwise just switch the data mode and keep the device's rate.
+   const explicit=remoteEdited.can&&$('remoteRate').value!=='';
+   if(explicit&&!REMOTE_CAN_RATES.includes(rate))throw Error('无效 CAN 波特率');
    // type5 is only published in CAN mode, so capability bits stay unknown while the device is in UART.
    waitExit=!!window.uartMode;
-   if(!waitExit&&hasConfigPacket&&rate!==bridgeBitrate&&!(capabilities&1))throw Error('当前固件不支持设置 CAN 波特率');
-   a[3]=2;canRate=rate;
+   if(explicit&&!waitExit&&hasConfigPacket&&rate!==bridgeBitrate&&!(capabilities&1))throw Error('当前固件不支持设置 CAN 波特率');
+   a[3]=2;canRate=explicit?rate:0;
   }
   a[2]=1;
  }
@@ -81,8 +86,8 @@ function devicePacket(a){
  if(a[1]===22){
   if(!connected||!settingsRequest||settingsRequest.kind!=='remote'||u32(a,16)!==settingsRequest.seq||a[2]>2||a[3]>4||a[4]>1||a.slice(5,8).some(x=>x)||a.slice(12,16).some(x=>x)||![9600,19200,38400,57600,115200,230400,460800,921600].includes(u32(a,8)))return;
   const canRate=settingsRequest.canRate,waitExit=settingsRequest.waitExit;
-  $('remoteData').value=String(a[4]);remoteChoice.uart=u32(a,8);remoteChoice.can=bridgeBitrate||remoteChoice.can;remoteEdited={uart:false,can:false};renderRemoteRate();
-  finishSettings(a[2]===2?'设备保存失败，显示的是原设置':a[2]===1?'已保存到设备':'已读取设备设置');
+  $('remoteData').value=String(a[4]);remoteChoice.uart=u32(a,8);remoteChoice.can=bridgeBitrate;remoteEdited={uart:false,can:false};renderRemoteRate();
+  finishSettings(a[2]===2?'设备保存失败，显示的是原设置':a[2]===1?(a[4]===0&&!canRate?'已保存到设备 · CAN 速率保持设备当前值':'已保存到设备'):'已读取设备设置');
   if(a[2]===1&&canRate&&a[4]===0){$('remoteData').value='0';remoteChoice.can=canRate;renderRemoteRate();queueCanRate(canRate,waitExit);}
   return;
  }
