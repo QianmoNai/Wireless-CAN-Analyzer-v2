@@ -1191,6 +1191,10 @@ public class MainActivity extends Activity {
                 if(selected==this)emit("detailSupport",obj("supported",supported,"maxHz",supported?detailMaxHz:0,"channel","设备 "+slot+" · "+deviceName));
             }else telemetry.configure(selected==this&&monitorVisible?0:1,0,rows);
         }catch(JSONException ignored){}
+        // Raw motor view keeps the device in full telemetry (mode 0) on every page, so
+        // opening the monitor does not change the subscription and no new ACK arrives.
+        // Reuse the existing confirmation instead of waiting for one that never comes.
+        if(wantsBusLoad&&!busLoadActive&&telemetry.confirmed(0))busLoadActive=true;
     }}
     private String packetHex(byte[] data){char[] out=new char[data.length*2];final String digits="0123456789abcdef";for(int i=0;i<data.length;i++){out[i*2]=digits.charAt((data[i]&255)>>>4);out[i*2+1]=digits.charAt(data[i]&15);}return new String(out);}
     private void queryStatus(String key,boolean enabled,String message){
