@@ -54,6 +54,13 @@ with sync_playwright() as p:
  page.evaluate("onNative('hostWifiScan',{scanning:false,error:'请先打开手机 Wi-Fi，再扫描附近网络'})")
  assert page.locator('#wifiScan').is_enabled() and '打开手机 Wi-Fi' in page.locator('#wifiResult').inner_text()
  page.evaluate("calls.length=0;onNative('state',{value:'ready',name:'ESP32-CAN'});onNative('networkMode',{mode:'ble',paired:false})")
+ # Connecting on the open device-settings page reads the remote settings exactly once; answer it.
+ page.wait_for_function("calls.length===1")
+ kind,query=page.evaluate('calls[0]');query=bytes.fromhex(query)
+ assert kind=='send' and query[:16]==bytes([1,0x19])+bytes(14) and query[16:20]!=bytes(4)
+ reply=bytearray(query);reply[1]=22;reply[8:12]=(115200).to_bytes(4,'little');page.evaluate('h=>processPacket(h)',reply.hex())
+ assert not page.evaluate('deviceSettingsBusy')
+ page.evaluate("calls.length=0")
  assert page.locator('#wifiScan').is_enabled() and page.locator('#wifiSave').is_enabled()
  page.locator('#wifiSsid').fill('测试网络');page.locator('#wifiPassword').fill('short');page.locator('#wifiSave').click()
  assert not page.evaluate('calls.length')

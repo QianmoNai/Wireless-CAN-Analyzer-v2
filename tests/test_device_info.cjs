@@ -16,6 +16,21 @@ const {chromium}=require('playwright');
    assert((await page.locator('#deviceCompatibility').innerText()).includes('身份未知'));
    const identity=[1,28,2,3,2,0,1,2,2,0,2,1,3,7,1,3,0xe8,3,0x88,0x13];
    const send=async bytes=>page.evaluate(a=>processPacket(hexOf(new Uint8Array(a))),bytes);
+   const lastSent=()=>page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
+   const remoteState=()=>page.evaluate(()=>({data:$('remoteData').value,rate:$('remoteRate').value,label:$('remoteRateLabel').textContent,options:Array.from($('remoteRate').options).filter(o=>!o.hidden).map(o=>o.value),text:document.querySelector('#view-settings').innerText}));
+   // Opening device settings reads the device's current mode and baud as the defaults; no "keep unchanged" choice exists.
+   const autoQuery=await lastSent();
+   assert.deepEqual(autoQuery.slice(0,16),[1,0x19,...Array(14).fill(0)]);
+   assert((await page.locator('#remoteResult').innerText()).includes('正在读取'));
+   const autoReply=[...autoQuery];autoReply[1]=22;autoReply[3]=0;autoReply[4]=1;autoReply.splice(8,4,0x00,0xe1,0,0);await send(autoReply);
+   let remote=await remoteState();
+   assert.equal(remote.data,'1');assert.equal(remote.rate,'57600');assert.equal(remote.label,'UART 波特率');
+   assert(!remote.text.includes('保持不变'));assert.deepEqual(remote.options,['9600','19200','38400','57600','115200','230400','460800','921600']);
+   await page.selectOption('#remoteData','0');remote=await remoteState();
+   assert.equal(remote.label,'CAN 波特率');assert.deepEqual(remote.options,['1000000','500000','250000','125000']);
+   assert.equal(remote.rate,''); // CAN rate not reported yet: never preselect a UI default
+   await page.selectOption('#remoteData','1');assert.equal((await remoteState()).rate,'57600');
+   await page.evaluate(()=>showTab('settings'));assert.equal(await page.evaluate(()=>window.sentSettings.length),1); // one read per connection
    // UART status can precede the optional identity on any transport.
    await page.evaluate(()=>{const a=new Uint8Array(20);a.set([1,21,1,0]);put32(a,4,115200);processPacket(hexOf(a));showTab('settings');});
    assert(!(await page.locator('#uartModeHint').innerText()).includes('GPIO43'));
@@ -37,8 +52,8 @@ const {chromium}=require('playwright');
    assert((await page.locator('#uartModeHint').innerText()).includes('TX=GPIO11，RX=GPIO12'));
    assert((await page.locator('#deviceWiring').innerText()).includes('K1 GPIO0 / K2 GPIO1'));
    assert.equal(await page.locator('#remoteNetwork').count(),0);
-   await page.evaluate(()=>{ $('remoteData').value='1';$('remoteBaud').value='230400';remoteDeviceSettings(true); });
-   const command=await page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
+   await page.selectOption('#remoteRate','230400');await page.evaluate(()=>remoteDeviceSettings(true));
+   const command=await lastSent();
    assert.deepEqual(command.slice(0,8),[1,0x19,1,6,0,1,0,0]);
    const reply=[...command];reply[1]=22;reply[2]=1;reply[3]=0;reply[4]=1;reply[5]=0;
    const stale=[...reply];stale[16]++;await send(stale);
@@ -49,6 +64,112 @@ const {chromium}=require('playwright');
    assert.deepEqual(query.slice(2,16),Array(14).fill(0));
    reply[2]=0;reply.splice(16,4,...query.slice(16));await send(reply);
    assert((await page.locator('#remoteResult').innerText()).includes('已读取设备设置'));
+   // UART -> CAN after a cold reconnect: no type5 exists while the device is in UART.
+   await page.evaluate(()=>{
+    window.t21=uart=>{const a=new Uint8Array(20);a.set([1,21,uart?1:0,0]);put32(a,4,115200);processPacket(hexOf(a));};
+    window.t5=(rate,caps,seq)=>{const a=new Uint8Array(20);a.set([1,5,0,caps]);put32(a,4,rate);put32(a,16,seq||0);processPacket(hexOf(a));};
+    window.lastCmd=()=>Array.from(parsePacket(window.sentSettings.at(-1)));
+    window.ack22=(saved,data)=>{const q=lastCmd();q[1]=22;q[2]=saved;q[3]=0;q[4]=data;q[5]=0;put32(q,8,115200);processPacket(hexOf(new Uint8Array(q)));};
+   });
+   const reconnectUart=async()=>{
+    await page.evaluate(()=>{onNative('state',{value:'idle'});onNative('state',{value:'ready'});t21(true);showTab('settings');});
+    await page.waitForFunction(()=>window.lastCmd()[1]===0x19&&deviceSettingsBusy); // automatic read on the open settings page
+    assert(await page.locator('#remoteData').isDisabled()); // late type22 cannot overwrite edits made during the read
+    await page.evaluate(()=>ack22(0,1));
+    assert.equal(await page.evaluate(()=>bridgeBitrate),0);
+   };
+   const sentCount=()=>page.evaluate(()=>window.sentSettings.length);
+   // Either report order after the save ack, each report delivered exactly once (summary subscriptions filter repeats).
+   for(const [target,reported,rateFirst] of [[1000000,1000000,false],[250000,500000,false],[1000000,1000000,true],[250000,1000000,true]]){
+    await reconnectUart();
+    await page.selectOption('#remoteData','0');await page.selectOption('#remoteRate',String(target));await page.evaluate(()=>remoteDeviceSettings(true));
+    const canSave=await lastSent();assert.deepEqual(canSave.slice(0,16),[1,0x19,1,2,0,0,...Array(10).fill(0)]);
+    await page.evaluate(()=>ack22(1,0));
+    const before=await sentCount();
+    assert(await page.evaluate(()=>deviceSettingsBusy));assert(await page.locator('#remoteRead').isDisabled());
+    await page.evaluate(()=>remoteDeviceSettings(false));assert.equal(await sentCount(),before); // reads stay isolated
+    if(rateFirst){
+     await page.evaluate(r=>t5(r,1),reported);assert.equal(await sentCount(),before); // still UART: never 0x12 yet
+     await page.evaluate(()=>t21(false));
+    }else{
+     await page.evaluate(()=>t21(false));assert.equal(await sentCount(),before); // wait for a fresh type5 first
+     await page.evaluate(r=>t5(r,1),reported);
+    }
+    if(target===reported){
+     assert.equal(await sentCount(),before);
+     assert((await page.locator('#remoteResult').innerText()).includes('已保存到设备 · CAN 1 Mbit/s'));
+     await page.waitForTimeout(50);assert.equal(await sentCount(),before);
+    }else{
+     const rateCommand=await lastSent();assert.equal(await sentCount(),before+1);
+     assert.deepEqual(rateCommand.slice(0,8),[1,0x12,0,0,0x90,0xd0,0x03,0]);
+     await page.evaluate(([r,seq])=>t5(r,1,seq),[target,rateCommand[16]|rateCommand[17]<<8]);
+     assert((await page.locator('#remoteResult').innerText()).includes('CAN 波特率已应用'));
+    }
+    assert(!await page.evaluate(()=>deviceSettingsBusy));
+    remote=await remoteState();assert.equal(remote.data,'0');assert.equal(remote.rate,String(target));
+   }
+   // Unedited CAN rate is never written: only the data mode changes, whichever entry the user came from.
+   const expectNoRateWrite=async(from)=>{
+    const after=await page.evaluate(f=>window.sentSettings.slice(f).map(h=>parsePacket(h)[1]),from);
+    assert.deepEqual(after,[]);assert(!await page.evaluate(()=>deviceSettingsBusy));
+    assert((await page.locator('#remoteResult').innerText()).includes('CAN 速率保持设备当前值'));
+    assert.equal((await remoteState()).rate,'1000000');
+   };
+   // (a) CAN connected, read answered, no type5 yet; save without touching the form.
+   await page.evaluate(()=>{onNative('state',{value:'idle'});onNative('state',{value:'ready'});t21(false);showTab('settings');});
+   await page.waitForFunction(()=>deviceSettingsBusy);await page.evaluate(()=>ack22(0,0));
+   assert.equal((await remoteState()).rate,'');
+   await page.evaluate(()=>remoteDeviceSettings(true));
+   assert.deepEqual((await lastSent()).slice(0,16),[1,0x19,1,2,0,0,...Array(10).fill(0)]);
+   await page.evaluate(()=>ack22(1,0));let from=await sentCount();
+   await page.evaluate(()=>{t5(1000000,1);t21(false);});await expectNoRateWrite(from);
+   // (b) UART cold connect, only the mode changes to CAN.
+   await reconnectUart();await page.selectOption('#remoteData','0');assert.equal((await remoteState()).rate,'');
+   await page.evaluate(()=>remoteDeviceSettings(true));await page.evaluate(()=>ack22(1,0));from=await sentCount();
+   await page.evaluate(()=>{t5(1000000,1);t21(false);});await expectNoRateWrite(from);
+   // (c) Control: an explicit 500 kbit/s choice is applied once.
+   await reconnectUart();await page.selectOption('#remoteData','0');await page.selectOption('#remoteRate','500000');
+   await page.evaluate(()=>remoteDeviceSettings(true));await page.evaluate(()=>ack22(1,0));from=await sentCount();
+   await page.evaluate(()=>{t5(1000000,1);t21(false);});
+   const explicit=await page.evaluate(f=>window.sentSettings.slice(f).map(h=>Array.from(parsePacket(h))),from);
+   assert.equal(explicit.length,1);assert.deepEqual(explicit[0].slice(0,8),[1,0x12,0,0,0x20,0xa1,0x07,0]);
+   await page.evaluate(seq=>t5(500000,1,seq),explicit[0][16]|explicit[0][17]<<8);
+   assert((await page.locator('#remoteResult').innerText()).includes('CAN 波特率已应用'));
+   // The first rate report can arrive while the real select menu is open; the tapped row must still win.
+   const rateLabels={1000000:'1 Mbit/s',500000:'500 kbit/s',250000:'250 kbit/s',125000:'125 kbit/s'};
+   for(const reported of [1000000,500000,250000,125000])for(const chosen of [1000000,500000,250000,125000]){
+    await page.evaluate(()=>{onNative('state',{value:'idle'});onNative('state',{value:'ready'});t21(false);showTab('settings');});
+    await page.waitForFunction(()=>deviceSettingsBusy);await page.evaluate(()=>ack22(0,0));
+    await page.locator('#remoteRate').click();assert(await page.evaluate(()=>SelectSheet.isOpen()));
+    await page.evaluate(r=>t5(r,1),reported);
+    await page.locator('.select-sheet-option',{hasText:rateLabels[chosen]}).click();
+    assert.equal(await page.evaluate(()=>$('remoteRate').value),String(chosen));
+    await page.evaluate(()=>remoteDeviceSettings(true));await page.evaluate(()=>ack22(1,0));
+    const sent=await page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
+    if(chosen===reported)assert.equal(sent[1],0x19);
+    else{assert.equal(sent[1],0x12);assert.equal(sent[4]|sent[5]<<8|sent[6]<<16,chosen);await page.evaluate(([r,seq])=>t5(r,1,seq),[chosen,sent[16]|sent[17]<<8]);}
+    assert(!await page.evaluate(()=>deviceSettingsBusy));
+   }
+   // Timeout protection: a rate report alone never sends 0x12 while UART exit is unconfirmed.
+   await reconnectUart();
+   await page.selectOption('#remoteData','0');await page.selectOption('#remoteRate','250000');await page.evaluate(()=>remoteDeviceSettings(true));
+   await page.evaluate(()=>{ack22(1,0);t5(1000000,1);});const beforeTimeout=await sentCount();
+   await page.waitForFunction(()=>!deviceSettingsBusy,null,{timeout:9000});
+   assert.equal(await sentCount(),beforeTimeout);assert((await page.locator('#remoteResult').innerText()).includes('仍未退出 UART'));
+   // A disconnect while waiting abandons the second step and never sends 0x12.
+   await reconnectUart();
+   await page.selectOption('#remoteData','0');await page.selectOption('#remoteRate','125000');await page.evaluate(()=>remoteDeviceSettings(true));
+   await page.evaluate(()=>ack22(1,0));let before=await sentCount();
+   await page.evaluate(()=>onNative('state',{value:'idle'}));assert.equal(await sentCount(),before);
+   assert((await page.locator('#remoteResult').innerText()).includes('连接变化'));
+   await page.evaluate(()=>{onNative('state',{value:'ready'});t21(false);t5(500000,1);});
+   assert(!(await page.evaluate(b=>window.sentSettings.slice(b).map(h=>parsePacket(h)[1]),before)).includes(0x12));
+   // Known CAN device without the bitrate capability is refused before any write.
+   await page.waitForFunction(()=>deviceSettingsBusy);await page.evaluate(()=>{ack22(0,0);t5(500000,0);});
+   assert(!await page.evaluate(()=>deviceSettingsBusy));
+   before=await sentCount();await page.selectOption('#remoteData','0');await page.selectOption('#remoteRate','250000');await page.evaluate(()=>remoteDeviceSettings(true));
+   assert.equal(await sentCount(),before);assert((await page.locator('#remoteResult').innerText()).includes('不支持'));
+   await page.evaluate(()=>{const a=new Uint8Array(20);a.set([1,21,1,0]);put32(a,4,115200);processPacket(hexOf(a));});
    await page.screenshot({path:desktop?'/tmp/v2mini-desktop-settings.png':'/tmp/v2mini-android-settings.png',fullPage:true});
    identity[5]=0;identity[10]=0;await send(identity);
    // Invalid schema, reserved bytes and impossible port never overwrite identity.
@@ -74,7 +195,7 @@ const {chromium}=require('playwright');
    assert((await page.locator('#deviceCanPort').innerText()).includes('端口未知'));
    // Old devices need no new command or packet to retain capability-based UI.
    await page.evaluate(()=>{onNative('state',{value:'ready'});const a=new Uint8Array(20);a.set([1,5,0,255]);put32(a,4,500000);processPacket(hexOf(a));});
-   assert(await page.locator('#saveBitrate').isEnabled());
+   assert.equal(await page.locator('#busBitrate,#saveBitrate').count(),0); // CAN rate now lives only in remote settings
    assert((await page.locator('#deviceCompatibility').innerText()).includes('身份未知'));
    assert.deepEqual(errors,[]);await page.close();
   }

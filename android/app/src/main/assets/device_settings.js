@@ -1,47 +1,112 @@
 'use strict';
 window.deviceUartWiring='';window.devicePollingSupported=false;window.deviceFdSupported=false;window.deviceFdChannels=0;window.bridgeBitrate=0;window.nameSaving=false;window.deviceSettingsBusy=false;
 const bleNameDecoder=typeof TextDecoder==='function'?new TextDecoder('utf-8',{fatal:true}):null;
+const REMOTE_UART_BAUDS=[9600,19200,38400,57600,115200,230400,460800,921600],REMOTE_CAN_RATES=[1000000,500000,250000,125000];
+// Remote settings keep one choice per data mode; the right-hand list follows the selected mode.
+let remoteChoice={uart:115200,can:0},remoteEdited={uart:false,can:false},remoteAutoRead=false,pendingCanRate=null,settingsGeneration=0;
 let capabilities=0,currentBleName='',settingsRequest=null,nameEdited=false,settingsToken=1,hasConfigPacket=false;
-function watchSettings(){window.deviceSettingsBusy=!!settingsRequest;window.nameSaving=!!settingsRequest&&settingsRequest.kind==='name';$('saveBleName').disabled=!connected||!(capabilities&4)||!!settingsRequest;$('saveBitrate').disabled=!!window.uartMode||!connected||!(capabilities&1)||!!settingsRequest;$('busBitrate').disabled=!!window.uartMode||!!settingsRequest}
-function finishSettings(message){if(!settingsRequest)return;const kind=settingsRequest.kind;clearTimeout(settingsRequest.timer);settingsRequest=null;$(kind==='name'?'bleNameResult':kind==='remote'?'remoteResult':'rateResult').textContent=message;watchSettings()}
+function watchSettings(){const busy=!!settingsRequest||!!pendingCanRate;window.deviceSettingsBusy=busy;
+ // The UART->CAN save is one operation: keep remote controls locked until both steps settle, and while a read is in flight.
+ for(const id of ['remoteData','remoteRate','remoteRead','remoteSave'])$(id).disabled=busy;
+ window.nameSaving=!!settingsRequest&&settingsRequest.kind==='name';$('saveBleName').disabled=!connected||!(capabilities&4)||!!settingsRequest;}
+function settingsResultId(kind){return kind==='name'?'bleNameResult':'remoteResult'}
+function finishSettings(message){if(!settingsRequest)return;const kind=settingsRequest.kind;clearTimeout(settingsRequest.timer);settingsRequest=null;$(settingsResultId(kind)).textContent=message;watchSettings()}
 function deviceWriteFailed(message){finishSettings(message)}
 function nameInputChanged(){nameEdited=true;$('bleNameResult').textContent=new TextEncoder().encode($('bleNameInput').value.trim()).length+' / 16 字节'}
-function startSettings(kind,request,a){if(!connected)throw Error('请先连接设备');if(settingsRequest)throw Error('请等待当前设置完成');settingsRequest={kind,...request,timer:setTimeout(()=>finishSettings('未收到设置结果；状态未知，请重连确认'),7000)};watchSettings();$(kind==='name'?'bleNameResult':kind==='remote'?'remoteResult':'rateResult').textContent='正在保存到 ESP32…';invoke('send',hexOf(a))}
+function startSettings(kind,request,a){if(!connected)throw Error('请先连接设备');if(settingsRequest||(pendingCanRate&&kind!=='remoteRate'))throw Error('请等待当前设置完成');settingsRequest={kind,...request,timer:setTimeout(()=>finishSettings('未收到设置结果；状态未知，请重连确认'),7000)};watchSettings();$(settingsResultId(kind)).textContent=request.reading?'正在读取设备设置…':'正在保存到 ESP32…';invoke('send',hexOf(a))}
 function saveBleName(){try{
  if(!(capabilities&4))throw Error('当前固件不支持永久保存名称，请更新固件');const name=$('bleNameInput').value.trim(),bytes=new TextEncoder().encode(name);
  if(!bytes.length||bytes.length>16||/[\u0000-\u001f\u007f-\u009f]/.test(name))throw Error('名称须为 1–16 个 UTF-8 字节，不能包含控制字符');
  const a=new Uint8Array(20);a[0]=1;a[1]=0x13;a[2]=bytes.length;a.set(bytes,4);startSettings('name',{name},a);
  }catch(e){$('bleNameResult').textContent=e.message}}
-function saveBitrate(){try{if(window.uartMode)throw Error('请先在远程设置切回 CAN 数据');if(!(capabilities&1))throw Error('固件不支持设置波特率');const rate=Number($('busBitrate').value);if(![125000,250000,500000,1000000].includes(rate))throw Error('无效波特率');
- const a=new Uint8Array(20);a[0]=1;a[1]=0x12;put32(a,4,rate);const seq=settingsToken++;put32(a,16,seq);startSettings('rate',{seq,rate},a);
- }catch(e){$('rateResult').textContent=e.message}}
-function remoteDeviceSettings(save){try{
- const a=new Uint8Array(20);a[0]=1;a[1]=0x19;
- if(save){
-  // Hosts only offer CAN/UART selection and UART baud; network mode stays on the device.
-  const data=$('remoteData').value,baud=$('remoteBaud').value;
-  if(data!==''){a[3]|=2;a[5]=Number(data);}
-  if(baud!==''){a[3]|=4;put32(a,8,Number(baud));}
-  if(!a[3])throw Error('请选择要修改的设置');a[2]=1;
+function remoteRateText(uart,value){return uart?String(value):value>=1000000?value/1000000+' Mbit/s':value/1000+' kbit/s'}
+function renderRemoteRate(){
+ const uart=$('remoteData').value==='1',list=uart?REMOTE_UART_BAUDS:REMOTE_CAN_RATES,select=$('remoteRate');
+ // An unknown CAN rate is shown as such; a UI default must never be written to the device unless the user picks it.
+ const value=uart?remoteChoice.uart:remoteChoice.can||bridgeBitrate,known=list.includes(value);
+ $('remoteRateLabel').textContent=uart?'UART 波特率':'CAN 波特率';
+ // Rebuild options only when the mode changes: an open select menu keeps references to the existing option nodes.
+ const mode=uart?'uart':'can';
+ if(select.dataset.mode!==mode){
+  const waiting=new Option(uart?'未知':'等待设备上报','');waiting.hidden=true;waiting.disabled=true;
+  select.replaceChildren(waiting,...list.map(v=>new Option(remoteRateText(uart,v),String(v))));select.dataset.mode=mode;
  }
- const seq=settingsToken++;put32(a,16,seq);startSettings('remote',{seq},a);
+ select.value=known?String(value):'';
+}
+function remoteModeChanged(){renderRemoteRate()}
+function remoteRateChanged(){const uart=$('remoteData').value==='1',value=Number($('remoteRate').value);if(uart){remoteChoice.uart=value;remoteEdited.uart=true}else{remoteChoice.can=value;remoteEdited.can=true}}
+function remoteSettingsShown(){
+ // Read once per connection so the selectors start from the device's current values.
+ if(!connected||remoteAutoRead||settingsRequest)return;remoteAutoRead=true;remoteDeviceSettings(false);
+}
+function remoteDeviceSettings(save){try{
+ const a=new Uint8Array(20);a[0]=1;a[1]=0x19;let canRate=0,waitExit=false;
+ if(save){
+  // Hosts only offer CAN/UART selection and the matching baud; network mode stays on the device.
+  const uart=$('remoteData').value==='1',rate=Number($('remoteRate').value);
+  if(uart){if(!REMOTE_UART_BAUDS.includes(rate))throw Error('无效 UART 波特率');a[3]=6;a[5]=1;put32(a,8,rate);}
+  else{
+   // Only a rate the user explicitly picked is applied; otherwise just switch the data mode and keep the device's rate.
+   const explicit=remoteEdited.can&&$('remoteRate').value!=='';
+   if(explicit&&!REMOTE_CAN_RATES.includes(rate))throw Error('无效 CAN 波特率');
+   // type5 is only published in CAN mode, so capability bits stay unknown while the device is in UART.
+   waitExit=!!window.uartMode;
+   if(explicit&&!waitExit&&hasConfigPacket&&rate!==bridgeBitrate&&!(capabilities&1))throw Error('当前固件不支持设置 CAN 波特率');
+   a[3]=2;canRate=explicit?rate:0;
+  }
+  a[2]=1;
+ }
+ const seq=settingsToken++;put32(a,16,seq);startSettings('remote',{seq,canRate,waitExit,reading:!save},a);
  }catch(e){$('remoteResult').textContent=e.message}}
+function cancelPendingCanRate(message){if(!pendingCanRate)return;clearTimeout(pendingCanRate.timer);pendingCanRate=null;if(message)$('remoteResult').textContent=message;watchSettings()}
+function queueCanRate(rate,waitExit){
+ // Firmware rejects 0x12 while UART is selected; wait for this connection to report CAN and a fresh type5.
+ remoteEdited.can=true;
+ // The rate report (type5) and the UART-exit report (type21) may arrive in either order after the save ack.
+ pendingCanRate={rate,generation:settingsGeneration,exited:!waitExit||!window.uartMode,configSeen:!waitExit&&hasConfigPacket,timer:setTimeout(()=>{
+  if(!pendingCanRate)return;
+  cancelPendingCanRate(pendingCanRate.exited&&!pendingCanRate.configSeen?'已切换为 CAN，但未收到设备 CAN 速率上报，CAN 波特率未应用；请稍后再保存一次':'已保存为 CAN，但设备仍未退出 UART，CAN 波特率未应用；请稍后再保存一次');
+ },8000)};
+ $('remoteResult').textContent=!pendingCanRate.exited?'已保存为 CAN，等待设备退出 UART…':pendingCanRate.configSeen?'已保存为 CAN，正在应用 CAN 波特率…':'已切换为 CAN，等待设备上报 CAN 速率…';
+ watchSettings();
+ advanceCanRate();
+}
+function advanceCanRate(){
+ const job=pendingCanRate;if(!job||!job.exited||!job.configSeen||!connected||job.generation!==settingsGeneration||settingsRequest)return;
+ clearTimeout(job.timer);pendingCanRate=null;
+ if(job.rate===bridgeBitrate){remoteEdited.can=false;watchSettings();$('remoteResult').textContent='已保存到设备 · CAN '+remoteRateText(false,job.rate);return;}
+ if(!(capabilities&1)){remoteEdited.can=false;remoteChoice.can=bridgeBitrate;renderRemoteRate();watchSettings();$('remoteResult').textContent='已切换为 CAN；当前固件不支持设置 CAN 波特率，仍为 '+remoteRateText(false,bridgeBitrate);return;}
+ const a=new Uint8Array(20);a[0]=1;a[1]=0x12;put32(a,4,job.rate);const seq=settingsToken++;put32(a,16,seq);
+ try{startSettings('remoteRate',{seq,rate:job.rate},a);$('remoteResult').textContent='已切换为 CAN，正在应用 CAN 波特率…';}
+ catch(e){watchSettings();$('remoteResult').textContent='已切换为 CAN，但 CAN 波特率未应用：'+e.message}
+}
+window.remoteDataModeReported=uart=>{
+ // Only a type21 from the current connection can move the UART->CAN save forward.
+ const job=pendingCanRate;if(!connected||!job||job.exited||job.generation!==settingsGeneration||uart)return;
+ job.exited=true;
+ if(job.configSeen)advanceCanRate();else $('remoteResult').textContent='已切换为 CAN，等待设备上报 CAN 速率…';
+};
 function devicePacket(a){
  if(a[1]===22){
   if(!connected||!settingsRequest||settingsRequest.kind!=='remote'||u32(a,16)!==settingsRequest.seq||a[2]>2||a[3]>4||a[4]>1||a.slice(5,8).some(x=>x)||a.slice(12,16).some(x=>x)||![9600,19200,38400,57600,115200,230400,460800,921600].includes(u32(a,8)))return;
-  $('remoteData').value=String(a[4]);$('remoteBaud').value=String(u32(a,8));
-  finishSettings(a[2]===2?'设备保存失败，显示的是原设置':a[2]===1?'已保存到设备':'已读取设备设置');return;
+  const canRate=settingsRequest.canRate,waitExit=settingsRequest.waitExit;
+  $('remoteData').value=String(a[4]);remoteChoice.uart=u32(a,8);remoteChoice.can=bridgeBitrate;remoteEdited={uart:false,can:false};renderRemoteRate();
+  finishSettings(a[2]===2?'设备保存失败，显示的是原设置':a[2]===1?(a[4]===0&&!canRate?'已保存到设备 · CAN 速率保持设备当前值':'已保存到设备'):'已读取设备设置');
+  if(a[2]===1&&canRate&&a[4]===0){$('remoteData').value='0';remoteChoice.can=canRate;renderRemoteRate();queueCanRate(canRate,waitExit);}
+  return;
  }
  if(a[1]===28){receiveDeviceIdentity(a);return;}
  if(a[1]===5){
-  const reportedRate=u32(a,4),caps=a[3];
-  if(hasConfigPacket&&reportedRate===bridgeBitrate&&caps===capabilities&&window.cleanTxCounters===!!(caps&32)&&window.devicePollingSupported===!!(caps&8)&&!(settingsRequest&&settingsRequest.kind==='rate'))return;
+  const reportedRate=u32(a,4),caps=a[3],job=pendingCanRate,noteConfig=connected&&!!job&&job.generation===settingsGeneration&&!job.configSeen;
+  if(hasConfigPacket&&reportedRate===bridgeBitrate&&caps===capabilities&&window.cleanTxCounters===!!(caps&32)&&window.devicePollingSupported===!!(caps&8)&&!(settingsRequest&&settingsRequest.kind==='remoteRate')){if(noteConfig){job.configSeen=true;advanceCanRate();}return;}
   if(bridgeBitrate&&bridgeBitrate!==reportedRate){resetChannelLoads();clearDeviceRates();}
   bridgeBitrate=reportedRate;capabilities=caps;hasConfigPacket=true;
   window.cleanTxCounters=!!(capabilities&32);renderFailureCount();window.devicePollingSupported=!!(capabilities&8);
-  $('bitrateValue').textContent=bridgeBitrate/1000;$('settingsBitrate').textContent=bridgeBitrate/1000+' kbit/s';$('rateCurrent').textContent='当前速率：'+bridgeBitrate/1000+' kbit/s';
+  $('bitrateValue').textContent=bridgeBitrate/1000;$('settingsBitrate').textContent=bridgeBitrate/1000+' kbit/s';
   if(!(capabilities&4))$('bleNameResult').textContent='当前 ESP32 固件需更新后才能永久保存蓝牙名称';
-  if(settingsRequest&&settingsRequest.kind==='rate'&&u32(a,16)===settingsRequest.seq)finishSettings(a[2]===0?'波特率已应用':'修改失败，请检查设备状态');watchSettings();return;
+  if(!remoteEdited.can){remoteChoice.can=bridgeBitrate;if($('remoteData').value==='0'&&!(settingsRequest&&settingsRequest.kind==='remote'))renderRemoteRate();}
+  if(settingsRequest&&settingsRequest.kind==='remoteRate'&&u32(a,16)===settingsRequest.seq)finishSettings(a[2]===0?'已保存到设备 · CAN 波特率已应用（重启后恢复固件默认值）':'已切换为 CAN，但 CAN 波特率修改失败，请检查设备状态');
+  watchSettings();if(noteConfig){job.configSeen=true;advanceCanRate();}return;
  }
  if(a[1]!==7||a[3]<1||a[3]>16||a[2]>2)return;let name;try{name=(bleNameDecoder||new TextDecoder('utf-8',{fatal:true})).decode(a.subarray(4,4+a[3]))}catch(e){return}
  if(a[2]!==2&&window.deviceNameReported)window.deviceNameReported(name);
@@ -55,9 +120,11 @@ function devicePacket(a){
 function deviceConnection(){
  if(settingsRequest)finishSettings('连接变化，设置结果未知；重连后确认');
  resetDeviceIdentity();
- hasConfigPacket=false;window.dualMotorBus=false;window.devicePollingSupported=false;bridgeBitrate=0;capabilities=0;currentBleName='';nameEdited=false;$('bleNameInput').value='';$('bleNameCurrent').textContent='连接后读取设备名称';$('bitrateValue').textContent='—';$('settingsBitrate').textContent='等待报告';$('rateCurrent').textContent='等待设备报告';watchSettings();
+ settingsGeneration++;cancelPendingCanRate('连接变化，CAN 波特率未应用；重连后确认');remoteAutoRead=false;remoteChoice={uart:115200,can:0};remoteEdited={uart:false,can:false};$('remoteData').value=window.uartMode?'1':'0';
+ hasConfigPacket=false;window.dualMotorBus=false;window.devicePollingSupported=false;bridgeBitrate=0;capabilities=0;currentBleName='';nameEdited=false;$('bleNameInput').value='';$('bleNameCurrent').textContent='连接后读取设备名称';$('bitrateValue').textContent='—';$('settingsBitrate').textContent='等待报告';renderRemoteRate();watchSettings();
+ if(connected&&!$('view-settings').hidden)setTimeout(remoteSettingsShown,0);
 }
-watchSettings();
+renderRemoteRate();watchSettings();
 
 // Optional type28 control telemetry is shared by Android and both desktop OSes.
 let identityTimer=null,identityLastAt=0,hasIdentity=false,lastId0=0,lastId1=0,lastId2=0,lastId3=0,lastId4=0;
