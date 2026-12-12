@@ -29,6 +29,12 @@ final class AppUpdater {
     private String message="";
     private PackageInfo staged;
 
+    // Release notes are shown as published; only the surrounding text follows the interface language.
+    private CharSequence updateMessage(String text,String notes){
+        if(notes.isEmpty())return text;
+        String heading="发布说明：";
+        return new android.text.SpannableString(activity.tr(text)+"\n\n"+activity.tr(heading)+"\n"+notes);
+    }
     AppUpdater(MainActivity activity){this.activity=activity;message="当前版本 "+currentVersion()+" · 可从 GitHub 检查新版本，或选择已下载的 APK";}
 
     String currentVersion(){
@@ -62,7 +68,7 @@ final class AppUpdater {
         if(notes.length()>600)notes=notes.substring(0,600)+"…";
         String size=choice.size>0?String.format(Locale.ROOT,"%.1f MB",choice.size/1048576.0):"未知大小";
         activity.showThemed(activity.dialogBuilder().setTitle("发现新版本 "+choice.version)
-            .setMessage("当前版本 "+version+"\n安装包："+choice.name+"，"+size+"\n下载后核对发布的 SHA-256，再交给系统安装。"+(notes.isEmpty()?"":"\n\n发布说明：\n"+notes))
+            .setMessage(updateMessage("当前版本 "+version+"\n安装包："+I18n.raw(choice.name)+"，"+size+"\n下载后核对发布的 SHA-256，再交给系统安装。",notes))
             .setPositiveButton("下载",(d,w)->download(choice))
             .setNeutralButton("打开发布页",(d,w)->openPage())
             .setNegativeButton("以后再说",null),false);

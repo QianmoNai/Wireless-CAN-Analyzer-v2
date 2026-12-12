@@ -1,0 +1,109 @@
+// English interface on the real pages: every text node and labelled attribute switches,
+// the settings control switches back and forth, and the choice goes to the native bridge.
+const {chromium}=require('playwright');
+const {resolve}=require('path');
+const assert=require('node:assert/strict');
+const assets=resolve(__dirname,'../android/app/src/main/assets');
+const bridge=()=>{window.languageCalls=[];window.CanAndroid={getLanguage(){return JSON.stringify({pref:'auto',system:'en'})},
+ setLanguage(v){languageCalls.push(v)},networkState(){},scan(){}};window.HomeAndroid=window.CanAndroid;};
+// Chinese left in text or labelled attributes, outside code and parts marked translate="no".
+const leftover=()=>{
+ const CJK=/[㐀-鿿豈-﫿]/,left=[];
+ const walker=document.createTreeWalker(document.documentElement,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT);
+ for(let n=walker.nextNode();n;n=walker.nextNode()){
+  if(n.nodeType===3){const p=n.parentElement;if(!p||p.closest('script,style,[translate="no"]'))continue;if(CJK.test(n.data))left.push(n.data.trim())}
+  else if(!n.closest('[translate="no"]'))for(const a of ['title','placeholder','aria-label','alt'])if(CJK.test(n.getAttribute(a)||''))left.push(`@${a} ${n.getAttribute(a)}`);
+ }
+ if(CJK.test(document.title))left.push('title '+document.title);
+ return left;
+};
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined,args:['--no-sandbox']});
+ try{
+  const context=await browser.newContext({viewport:{width:360,height:780}});
+  await context.route('https://**/*',route=>route.fulfill({path:resolve(assets,new URL(route.request().url()).pathname.slice(1))}));
+  await context.addInitScript(bridge);
+  const errors=[];
+  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
+  // System language English, choice "auto": the device page opens in English.
+  await page.goto('https://channel-1.local/index.html');
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(()=>document.documentElement.lang),'en');
+  assert.deepEqual(await page.evaluate(leftover),[]);
+  const motorTab=page.locator('.tab[data-tab="motor"]');
+  assert.equal((await motorTab.innerText()).trim(),'Motor configuration');
+  // Text added later (status lines, lists) follows the language too.
+  await page.evaluate(()=>{const p=document.createElement('p');p.id='later';p.textContent='保存';document.body.append(p)});
+  await page.waitForFunction(()=>document.getElementById('later').textContent==='Save');
+  // The settings control: Chinese and back; each choice goes to the native side.
+  await page.evaluate(()=>showTab('app-settings'));
+  const control=page.locator('#languageControl');
+  assert.equal(await control.locator('[data-language-option="auto"]').getAttribute('aria-pressed'),'true');
+  await control.locator('[data-language-option="zh"]').click();
+  assert.equal((await motorTab.innerText()).trim(),'电机配置');
+  assert.equal(await page.evaluate(()=>document.documentElement.lang),'zh-CN');
+  assert.equal(await page.evaluate(()=>document.getElementById('later').textContent),'保存');
+  assert.equal(await control.locator('[data-language-option="zh"]').getAttribute('aria-pressed'),'true');
+  await control.locator('[data-language-option="en"]').click();
+  assert.equal((await motorTab.innerText()).trim(),'Motor configuration');
+  assert.deepEqual(await page.evaluate(()=>languageCalls),['zh','en']);
+  // Page dialogs use the language as well.
+  const dialog=page.waitForEvent('dialog');
+  page.evaluate(()=>alert('保存')).catch(()=>{});
+  const shown=await dialog;assert.equal(shown.message(),'Save');await shown.dismiss();
+  // User data stays as received: UART text, the device name and Wi-Fi names that look like
+  // interface words are never translated, through several switches; the export name uses the original.
+  await page.evaluate(()=>{
+   showTab('uart');document.getElementById('uartDisplay').value='text';
+   const status=new Uint8Array(20);status.set([1,21,1,0]);new DataView(status.buffer).setUint32(4,115200,true);uartPacket(status);
+   const bytes=new TextEncoder().encode('保存\n断开连接\n');let seq=1;
+   for(let i=0;i<bytes.length;i+=12){const p=new Uint8Array(20),part=bytes.slice(i,i+12);p.set([1,19,part.length,0]);p.set(part,4);new DataView(p.buffer).setUint32(16,seq++,true);uartPacket(p)}
+   onNative('deviceInfo',{name:'保存'});
+   onNative('hostWifiScan',{scanning:false,rows:[{ssid:'保存',rssi:-42,secure:true,channel:36},{ssid:'Save',rssi:-42,secure:true,channel:36}]});
+  });
+  await page.waitForTimeout(300);
+  const userData=()=>page.evaluate(()=>({log:document.getElementById('uartLog').textContent,name:document.getElementById('deviceName').textContent,
+   source:canI18n.source(document.getElementById('deviceName')),nets:[...document.getElementById('wifiNetworks').options].map(o=>o.text)}));
+  const first=await userData();
+  assert.equal(first.log,'保存\n断开连接\n');assert.equal(first.name,'保存');assert.equal(first.source,'保存');
+  assert.ok(first.nets.some(t=>t.startsWith('保存'))&&first.nets.some(t=>t.startsWith('Save')),first.nets.join(' | '));
+  for(const choice of ['zh','en','zh','en']){
+   await page.evaluate(v=>setAppLanguage(v),choice);await page.waitForTimeout(150);
+   const now=await userData();
+   assert.equal(now.log,'保存\n断开连接\n');assert.equal(now.name,'保存');assert.equal(now.source,'保存');
+   assert.equal(now.nets.filter(t=>t.startsWith('保存')).length,1,now.nets.join(' | '));
+   assert.equal(now.nets.filter(t=>t.startsWith('Save')).length,1,now.nets.join(' | '));
+  }
+  // The opened list (touch sheet / desktop popover) shows the same names as the options, and a tap fills in the original.
+  for(const name of ['保存','Save']){
+   await page.evaluate(()=>SelectSheet.open(document.getElementById('wifiNetworks')));
+   const rows=await page.locator('.select-sheet-option').allInnerTexts();
+   assert.equal(rows.filter(t=>t.startsWith('保存')).length,1,rows.join(' | '));
+   assert.equal(rows.filter(t=>t.startsWith('Save')).length,1,rows.join(' | '));
+   await page.locator('.select-sheet-option').filter({hasText:new RegExp('^'+name+' · ')}).click();
+   await page.waitForTimeout(100);
+   assert.equal(await page.evaluate(()=>document.getElementById('wifiSsid').value),name);
+  }
+  // Android also reports the bare device name: lines such as the motor detail source keep it as well.
+  await page.evaluate(()=>{onNative('deviceInfo',{name:'保存 · 192.0.2.3',device:'保存'});
+   const probe=document.createElement('p');probe.id='sourceProbe';probe.textContent='设备 1 · 保存';document.body.append(probe);keepI18n(probe,...deviceNames())});
+  await page.waitForFunction(()=>document.getElementById('sourceProbe').textContent==='Device 1 · 保存');
+  // An empty log shows the waiting text in the current language.
+  await page.evaluate(()=>document.getElementById('uartClear').click());
+  await page.waitForFunction(()=>!/[㐀-鿿]/.test(document.getElementById('uartLog').textContent));
+  // The overview page.
+  const home=await context.newPage();home.on('pageerror',e=>errors.push(e.message));
+  await home.goto('https://home.local/home.html');
+  await home.waitForTimeout(300);
+  assert.deepEqual(await home.evaluate(leftover),[]);
+  // Without a native host (previews, other tests) pages stay Chinese.
+  const plain=await browser.newContext();
+  await plain.route('https://**/*',route=>route.fulfill({path:resolve(assets,new URL(route.request().url()).pathname.slice(1))}));
+  const preview=await plain.newPage();
+  await preview.goto('https://app.local/index.html');
+  assert.equal((await preview.locator('.tab[data-tab="motor"]').innerText()).trim(),'电机配置');
+  await plain.close();
+  assert.deepEqual(errors,[]);
+  console.log('PASS: pages switch between Chinese and English, follow the native choice, and stay Chinese without a host.');
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exit(1)});

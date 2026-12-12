@@ -40,7 +40,7 @@ function hostWifiRows(rows){
  let count=0;
  for(const row of Array.isArray(rows)?rows:[]){
   if(!row||typeof row.ssid!=='string'||!row.ssid||row.ssid.includes('\0')||encoder.encode(row.ssid).length>32)continue;
-  const option=new Option(hostWifiLabel(row),row.ssid);option.dataset.secure=row.secure===false?'0':'1';select.add(option);count++;
+  const option=new Option(hostWifiLabel(row),row.ssid);keepI18n(option,row.ssid);option.dataset.secure=row.secure===false?'0':'1';select.add(option);count++;
  }
  if(previous&&Array.from(select.options).some(o=>o.value===previous))select.value=previous;
  return count;

@@ -37,6 +37,10 @@ public class MainActivity extends Activity {
     private static final String THEME_PREFERENCE = "app_theme";
     private static final String ACCENT_PREFERENCE = "app_accent";
     private static final String APPEARANCE_PREFERENCE = "app_appearance";
+    private static final String LANGUAGE_PREFERENCE = "app_language";
+    // Interface language: "auto" follows the system (Chinese system -> Chinese, otherwise English).
+    private volatile String languagePreference = I18n.AUTO;
+    private I18n i18n;
     private volatile String themeMode = "auto";
     // One accent and appearance for the whole app: every channel WebView reads and receives these.
     private volatile String themeAccent = ThemeColors.DEFAULT_ACCENT;
@@ -77,7 +81,56 @@ public class MainActivity extends Activity {
         for (DevicePanel panel : panels) applyWebTheme(panel.web);
         renderTabs();
     }
+    private String systemLanguage() {
+        Configuration configuration = getResources().getConfiguration();
+        return I18n.systemLanguage(Build.VERSION.SDK_INT >= 24 ? configuration.getLocales().get(0) : configuration.locale);
+    }
+    private boolean english() { return I18n.EN.equals(I18n.resolve(languagePreference, systemLanguage())); }
+    private synchronized I18n translator() {
+        if (i18n == null) {
+            String script = "";
+            try (InputStream in = getAssets().open("i18n_en.js")) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buffer = new byte[16384];
+                for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+                script = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            } catch (IOException ignored) {}
+            i18n = I18n.fromScript(script);
+        }
+        return i18n;
+    }
+    /** Native text (toasts, dialogs, tabs) in the interface language; Chinese is the source text. */
+    String tr(String text) { return I18n.stripRaw(text == null || !english() ? text : translator().t(text)); }
+    // Translate one piece of a longer message, keeping raw() values marked for the final tr().
+    String trLine(String text) { return text == null || !english() ? text : translator().t(text); }
+    private CharSequence trText(CharSequence text) { return text instanceof String ? tr((String) text) : text; }
+    private String languageJson() {
+        try { return new JSONObject().put("pref", languagePreference).put("system", systemLanguage()).toString(); }
+        catch (JSONException e) { return "{}"; }
+    }
+    private void applyWebLanguage(WebView view) {
+        try {
+            JSONObject language = new JSONObject(languageJson());
+            view.evaluateJavascript("window.applyAppLanguage && window.applyAppLanguage(" + JSONObject.quote(language.optString("pref")) +
+                "," + JSONObject.quote(language.optString("system")) + ")", null);
+        } catch (JSONException ignored) {}
+    }
+    private void refreshLanguage() {
+        if (home != null) applyWebLanguage(home);
+        for (DevicePanel panel : panels) applyWebLanguage(panel.web);
+        renderTabs();
+    }
     private class ThemeBridge {
+        @JavascriptInterface public String getLanguage() { return languageJson(); }
+        @JavascriptInterface public void setLanguage(String value) {
+            String next = I18n.normalizePreference(value);
+            runOnUiThread(() -> {
+                if (next.equals(languagePreference)) return;
+                languagePreference = next;
+                getPreferences(MODE_PRIVATE).edit().putString(LANGUAGE_PREFERENCE, next).apply();
+                refreshLanguage();
+            });
+        }
         @JavascriptInterface public String getTheme() { return themeMode; }
         @JavascriptInterface public void setTheme(String mode) {
             String next = "dark".equals(mode) || "light".equals(mode) ? mode : "auto";
@@ -176,6 +229,7 @@ public class MainActivity extends Activity {
         themeMode = getPreferences(MODE_PRIVATE).getString(THEME_PREFERENCE, "auto");
         themeAccent = ThemeColors.normalizeAccent(getPreferences(MODE_PRIVATE).getString(ACCENT_PREFERENCE, ThemeColors.DEFAULT_ACCENT));
         themeAppearance = ThemeColors.normalizeAppearance(getPreferences(MODE_PRIVATE).getString(APPEARANCE_PREFERENCE, null));
+        languagePreference = I18n.normalizePreference(getPreferences(MODE_PRIVATE).getString(LANGUAGE_PREFERENCE, I18n.AUTO));
         applyBarColors();
         rootLayout=new LinearLayout(this);rootLayout.setOrientation(LinearLayout.VERTICAL);
         rootLayout.setBackgroundColor(surfaceColor());
@@ -207,7 +261,7 @@ public class MainActivity extends Activity {
         showHome();
     }
     private void addChannel() {
-        if(configBusy){Toast.makeText(this,"请等待配置操作结束",Toast.LENGTH_SHORT).show();return;}
+        if(configBusy){Toast.makeText(this,tr("请等待配置操作结束"),Toast.LENGTH_SHORT).show();return;}
         if (panels.size() >= MAX_CHANNELS) return;
         int slot=1;
         while (true) { boolean used=false; for(DevicePanel p:panels) if(p.slot==slot) used=true; if(!used)break; slot++; }
@@ -233,11 +287,11 @@ public class MainActivity extends Activity {
         home.setWebViewClient(new WebViewClient(){
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();String asset=r.getUrl().getLastPathSegment();
-                if(url.equals("https://home.local/home.html")||url.equals("https://home.local/interface.css")||url.equals("https://home.local/home.js")||url.equals("https://home.local/select_sheet.js")||url.equals("https://home.local/config_io.js")||url.equals("https://home.local/motors.js"))try{return new WebResourceResponse(assetType(asset),"UTF-8",getAssets().open(asset));}catch(Exception ignored){}
+                if(url.equals("https://home.local/home.html")||url.equals("https://home.local/interface.css")||url.equals("https://home.local/home.js")||url.equals("https://home.local/select_sheet.js")||url.equals("https://home.local/config_io.js")||url.equals("https://home.local/motors.js")||url.equals("https://home.local/i18n.js")||url.equals("https://home.local/i18n_en.js"))try{return new WebResourceResponse(assetType(asset),"UTF-8",getAssets().open(asset));}catch(Exception ignored){}
                 return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",null,null);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
-            @Override public void onPageFinished(WebView v,String url){homeReady=true;applyWebTheme(v);updateHome();configNotice(configMessage,configBusy);appUpdater.republish();}
+            @Override public void onPageFinished(WebView v,String url){homeReady=true;applyWebTheme(v);applyWebLanguage(v);updateHome();configNotice(configMessage,configBusy);appUpdater.republish();}
         });
         content.addView(home,new FrameLayout.LayoutParams(-1,-1));home.loadUrl("https://home.local/home.html");
     }
@@ -322,26 +376,26 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void connectAll(){int epoch=connectionEpoch;runOnUiThread(()->{if(epoch!=connectionEpoch){publishReconnectStatus();return;}connectAllChannels();});}
         @JavascriptInterface public void openChannel(int slot){runOnUiThread(()->{for(DevicePanel p:panels)if(p.slot==slot){p.detailKey="";select(p);p.web.evaluateJavascript("showTab('motor');$('rosterPanel').scrollIntoView()",null);break;}});}
         @JavascriptInterface public void deleteMotor(int slot,String key){runOnUiThread(()->{
-            if(configBusy){Toast.makeText(MainActivity.this,"请等待配置操作结束",Toast.LENGTH_SHORT).show();return;}
+            if(configBusy){Toast.makeText(MainActivity.this,tr("请等待配置操作结束"),Toast.LENGTH_SHORT).show();return;}
             for(DevicePanel p:panels)if(p.slot==slot){
                 JSONObject motor=null;
                 for(int i=0;i<p.snapshot.length();i++){JSONObject candidate=p.snapshot.optJSONObject(i);if(candidate!=null&&key.equals(candidate.optString("key"))){motor=candidate;break;}}
                 if(motor==null)return;
                 int epoch=connectionEpoch;
                 showThemed(dialogBuilder().setTitle("删除电机？")
-                    .setMessage("设备 "+slot+" · "+motor.optString("name")+"\n电机 ID "+motor.optString("id")+" · 反馈 "+motor.optString("feedbackId")+"\n\n删除此电机的监控配置并停止持续查询。不会发送电机停机或失能指令。")
+                    .setMessage("设备 "+slot+" · "+I18n.raw(motor.optString("name"))+"\n电机 ID "+motor.optString("id")+" · 反馈 "+motor.optString("feedbackId")+"\n\n删除此电机的监控配置并停止持续查询。不会发送电机停机或失能指令。")
                     .setNegativeButton("取消",null).setPositiveButton("删除",(dialog,which)->{
-                        if(configBusy||epoch!=connectionEpoch||!panels.contains(p)){Toast.makeText(MainActivity.this,"设备配置已变化，请重试",Toast.LENGTH_SHORT).show();return;}
+                        if(configBusy||epoch!=connectionEpoch||!panels.contains(p)){Toast.makeText(MainActivity.this,tr("设备配置已变化，请重试"),Toast.LENGTH_SHORT).show();return;}
                         p.web.evaluateJavascript("window.dashboardDelete("+JSONObject.quote(key)+")",result->{
                             String message="删除未完成，请重试";
                             try{message=new JSONArray("["+result+"]").getString(0);}catch(JSONException ignored){}
-                            Toast.makeText(MainActivity.this,message,Toast.LENGTH_SHORT).show();
+                            Toast.makeText(MainActivity.this,tr(message),Toast.LENGTH_SHORT).show();
                         });
                     }),true);break;
             }
         });}
         @JavascriptInterface public void editMotor(int slot,String key){runOnUiThread(()->{
-            if(configBusy){Toast.makeText(MainActivity.this,"请等待配置操作结束",Toast.LENGTH_SHORT).show();return;}
+            if(configBusy){Toast.makeText(MainActivity.this,tr("请等待配置操作结束"),Toast.LENGTH_SHORT).show();return;}
             for(DevicePanel p:panels)if(p.slot==slot){p.detailKey="";select(p);p.web.evaluateJavascript("window.dashboardEdit("+JSONObject.quote(key)+")",null);break;}
         });}
         @JavascriptInterface public void openMotor(int slot,String key){runOnUiThread(()->{for(DevicePanel p:panels)if(p.slot==slot){p.detailKey=key;select(p);p.web.evaluateJavascript("window.dashboardOpen("+JSONObject.quote(key)+")",null);break;}});}
@@ -356,8 +410,16 @@ public class MainActivity extends Activity {
     }
     // Native confirmation dialogs follow the app theme (light/dark, dark surface, accent, corner radius)
     // instead of the system's white Material dialog.
+    // Titles, messages and button labels given as plain strings follow the interface language;
+    // pass another CharSequence (for example a SpannableString) to show text exactly as given.
     AlertDialog.Builder dialogBuilder() {
-        return new AlertDialog.Builder(this, darkTheme() ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert);
+        return new AlertDialog.Builder(this, darkTheme() ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert) {
+            @Override public AlertDialog.Builder setTitle(CharSequence text) { return super.setTitle(trText(text)); }
+            @Override public AlertDialog.Builder setMessage(CharSequence text) { return super.setMessage(trText(text)); }
+            @Override public AlertDialog.Builder setPositiveButton(CharSequence text, DialogInterface.OnClickListener listener) { return super.setPositiveButton(trText(text), listener); }
+            @Override public AlertDialog.Builder setNegativeButton(CharSequence text, DialogInterface.OnClickListener listener) { return super.setNegativeButton(trText(text), listener); }
+            @Override public AlertDialog.Builder setNeutralButton(CharSequence text, DialogInterface.OnClickListener listener) { return super.setNeutralButton(trText(text), listener); }
+        };
     }
     AlertDialog showThemed(AlertDialog.Builder builder, boolean destructive) {
         AlertDialog dialog = builder.create();
@@ -392,7 +454,7 @@ public class MainActivity extends Activity {
     }
     private Button channelButton(String label, boolean active) {
         Button button = new Button(this);
-        button.setText(label);
+        button.setText(tr(label));
         button.setAllCaps(false);
         button.setTextSize(13);
         button.setGravity(Gravity.CENTER);
@@ -424,8 +486,8 @@ public class MainActivity extends Activity {
             Button tab=channelButton("设备 "+p.slot+suffix+"\n"+p.label,p==selected);
             tab.setOnClickListener(v->select(p));
             tab.setOnLongClickListener(v->{
-                if(configBusy){Toast.makeText(this,"请等待配置操作结束",Toast.LENGTH_SHORT).show();return true;}
-                if(firmwareTarget.owns(p)){Toast.makeText(this,"该设备正在升级固件，请等待结果",Toast.LENGTH_SHORT).show();return true;}
+                if(configBusy){Toast.makeText(this,tr("请等待配置操作结束"),Toast.LENGTH_SHORT).show();return true;}
+                if(firmwareTarget.owns(p)){Toast.makeText(this,tr("该设备正在升级固件，请等待结果"),Toast.LENGTH_SHORT).show();return true;}
                 showThemed(dialogBuilder().setTitle("关闭设备 "+p.slot).setMessage("断开该设备并清除本次监控记录？其他设备继续连接。")
                     .setPositiveButton("关闭",(d,w)->{
                         if(permissionPanel==p)permissionPanel=null;
@@ -641,7 +703,7 @@ public class MainActivity extends Activity {
     private void setDeveloperMode(boolean enabled){
         developerMode=enabled;
         for(DevicePanel p:panels)p.developerModeChanged(enabled);
-        if(enabled)Toast.makeText(this,"开发者模式已开启：可在电机详情页「开发者模式」标签控制电机",Toast.LENGTH_SHORT).show();
+        if(enabled)Toast.makeText(this,tr("开发者模式已开启：可在电机详情页「开发者模式」标签控制电机"),Toast.LENGTH_SHORT).show();
     }
     void appUpdateNotice(String message,boolean busy){
         if(homeReady)home.evaluateJavascript("window.appUpdateStatus&&window.appUpdateStatus("+JSONObject.quote(message)+","+busy+")",null);
@@ -759,8 +821,14 @@ public class MainActivity extends Activity {
     private void confirmFirmware(int operation,DevicePanel p,String ip,String name,FirmwareOta.Image image,String running){
         if(!firmwareTarget.advance(operation,FirmwareTarget.Phase.CHECKING,FirmwareTarget.Phase.CONFIRMING))return;
         if(!panels.contains(p)){firmwareTarget.release(operation);return;}
-        String current=running.isEmpty()?"":"\n当前构建："+running.substring(0,16)+"…"+(running.equals(image.build)?"（与所选固件相同，不会重复写入）":"");
-        String message="将 "+name+" 安装到设备 "+p.slot+"（"+ip+"）？\n\n版本："+(image.version.isEmpty()?"未知":image.version)+"\n构建 SHA："+image.build.substring(0,16)+"…"+current+"\n大小："+image.bytes.length+" 字节\n\n采集会断开。传输期间请保持 App 在前台、手机与设备在同一 Wi-Fi；提交启动切换后会重新连接并核对完整构建标识。";
+        // Each line is translated on its own: the running build is only known after a reconnect,
+        // and the file name keeps its spelling (raw) in every language.
+        String current=running.isEmpty()?"":"\n"+trLine("当前构建："+running.substring(0,16)+"…")+(running.equals(image.build)?trLine("（与所选固件相同，不会重复写入）"):"");
+        String message=trLine("将 "+I18n.raw(name)+" 安装到设备 "+p.slot+"（"+ip+"）？")
+            +"\n\n"+trLine("版本："+(image.version.isEmpty()?"未知":image.version))
+            +"\n"+trLine("构建 SHA："+image.build.substring(0,16)+"…")+current
+            +"\n"+trLine("大小："+image.bytes.length+" 字节")
+            +"\n\n"+trLine("采集会断开。传输期间请保持 App 在前台、手机与设备在同一 Wi-Fi；提交启动切换后会重新连接并核对完整构建标识。");
         Runnable cancel=()->firmwareEnd(operation,p,"已取消，设备未改动");
         p.firmwareStatus("otaProgress","请确认升级",true,false,null);
         showThemed(dialogBuilder().setTitle("Wi-Fi 固件升级").setMessage(message)
@@ -821,7 +889,7 @@ public class MainActivity extends Activity {
             try{
                 JSONObject reply=jsResult(result);if(!reply.getBoolean("ok"))throw new IOException(reply.optString("error"));
                 JSONObject backup=reply.getJSONObject("data");JSONArray channels=backup.getJSONArray("channels");int motors=0;
-                StringBuilder lines=new StringBuilder();for(int i=0;i<channels.length();i++){JSONObject c=channels.getJSONObject(i);int n=c.getJSONArray("motors").length();motors+=n;ReconnectHistory saved=importedHistory(c);lines.append("设备 ").append(c.getInt("slot")).append(" · ").append(c.getString("name")).append("：").append(n).append(" 台电机\n");if(saved==null)lines.append("  无重连目标，需手动连接一次\n");else lines.append("  重连目标：").append(saved.name()).append(" · ").append(saved.address()).append("\n");}
+                StringBuilder lines=new StringBuilder();for(int i=0;i<channels.length();i++){JSONObject c=channels.getJSONObject(i);int n=c.getJSONArray("motors").length();motors+=n;ReconnectHistory saved=importedHistory(c);lines.append("设备 ").append(c.getInt("slot")).append(" · ").append(I18n.raw(c.getString("name"))).append("：").append(n).append(" 台电机\n");if(saved==null)lines.append("  无重连目标，需手动连接一次\n");else lines.append("  重连目标：").append(I18n.raw(saved.name())).append(" · ").append(saved.address()).append("\n");}
                 String message="将恢复 "+channels.length()+" 个设备、"+motors+" 台电机：\n\n"+lines+"\n将替换当前全部设备和电机列表，并清除本次报文记录。不会连接设备、发送控制指令或修改 ESP32 内部名称。建议先导出当前配置。";
                 configNotice("文件检查通过，请确认导入摘要",true);
                 showThemed(dialogBuilder().setTitle("确认恢复配置").setMessage(message).setNegativeButton("取消",(d,w)->configNotice("已取消，当前配置未改变",false)).setOnCancelListener(d->configNotice("已取消，当前配置未改变",false)).setPositiveButton("替换并导入",(d,w)->commitImport(backup)),true);
@@ -1475,7 +1543,7 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
-                if (url.equals(origin + "interface.css") || url.equals(origin + "uart.js") || url.equals(origin + "uart_waveform.js") || url.equals(origin + "index.html") || url.equals(origin + "motors.js") || url.equals(origin + "history.js") || url.equals(origin + "monitor.js") || url.equals(origin + "select_sheet.js") || url.equals(origin + "motor_roster.js") || url.equals(origin + "motor_detail.js") || url.equals(origin + "device_settings.js") || url.equals(origin + "network_settings.js") || url.equals(origin + "firmware_ota.js") || url.equals(origin + "config_io.js") || url.equals(origin + "developer_mode.js") || url.equals(origin + "motor_visual_control.js")) {
+                if (url.equals(origin + "interface.css") || url.equals(origin + "uart.js") || url.equals(origin + "uart_waveform.js") || url.equals(origin + "index.html") || url.equals(origin + "motors.js") || url.equals(origin + "history.js") || url.equals(origin + "monitor.js") || url.equals(origin + "select_sheet.js") || url.equals(origin + "motor_roster.js") || url.equals(origin + "motor_detail.js") || url.equals(origin + "device_settings.js") || url.equals(origin + "network_settings.js") || url.equals(origin + "firmware_ota.js") || url.equals(origin + "config_io.js") || url.equals(origin + "developer_mode.js") || url.equals(origin + "motor_visual_control.js") || url.equals(origin + "i18n.js") || url.equals(origin + "i18n_en.js")) {
                     String asset = request.getUrl().getLastPathSegment();
                     try { return new WebResourceResponse(assetType(asset), "UTF-8", getAssets().open(asset)); }
                     catch (Exception e) { return new WebResourceResponse("text/plain", "UTF-8", 500, "Error", null, null); }
@@ -1544,7 +1612,7 @@ public class MainActivity extends Activity {
         label = value.equals("ready") ? "已连接" : value.equals("connecting") ? "连接中" : value.equals("scanning") ? "扫描中" : "未连接";
         if(value.equals("ready")||value.equals("idle"))finishReconnectAttempt(this,value.equals("ready"),message);
         renderTabs();
-        emit("state", obj("value", value, "message", message, "transport",connectionMode,"name", deviceName + (connectionMode.equals("wifi")?" · "+networkIp:address.isEmpty()?"":" · "+address)));
+        emit("state", obj("value", value, "message", message, "transport",connectionMode,"name", deviceName + (connectionMode.equals("wifi")?" · "+networkIp:address.isEmpty()?"":" · "+address),"device",deviceName));
     }
     private void error(String message) { emit("error", obj("message", message)); }
     private void manualRejected(String code,String message) {
@@ -1922,7 +1990,7 @@ public class MainActivity extends Activity {
                 String reportedName=new String(data,4,data[3]&255,java.nio.charset.StandardCharsets.UTF_8);
                 if(!reportedName.equals(deviceName)){deviceName=reportedName;getPreferences(MODE_PRIVATE).edit().putString("name_"+slot,deviceName).apply();}
                 if(history.renamed(address,reportedName))saveReconnectHistory();
-                emit("deviceInfo",obj("name",deviceName+" · "+(lan!=null?networkIp:address)));updateHome();
+                emit("deviceInfo",obj("name",deviceName+" · "+(lan!=null?networkIp:address),"device",deviceName));updateHome();
             }
             // Old queued raw packets cannot enter a motor detail page.
             if(!HomeTelemetry.queuedRawAccept(data,selected!=null&&!selected.detailKey.isEmpty(),

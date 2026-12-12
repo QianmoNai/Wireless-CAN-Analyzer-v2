@@ -12,7 +12,7 @@ from .rendering import configure
 configure()
 from shiboken6 import delete, isValid
 
-from PySide6.QtCore import QObject, Signal, Slot, QTimer, QUrl, QFile, QSaveFile, QIODevice, QStandardPaths, QEvent, Qt
+from PySide6.QtCore import QObject, Signal, Slot, QTimer, QUrl, QFile, QSaveFile, QIODevice, QStandardPaths, QEvent, QLocale, Qt
 from PySide6.QtGui import QColor, QKeySequence
 from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QToolBar, QToolButton, QMenu, QWidget, QSizePolicy, QFileDialog, QMessageBox
 from PySide6.QtWebChannel import QWebChannel
@@ -22,6 +22,8 @@ from .engine import Channel
 from .connection_store import load_connection, save_connection
 from . import __version__
 from . import csv_export
+from . import i18n
+from .i18n import tr
 
 SOURCE = Path(__file__).resolve().parent
 ASSETS = Path(sys._MEIPASS)/'assets' if hasattr(sys, '_MEIPASS') else SOURCE.parents[1]/'android/app/src/main/assets'
@@ -280,6 +282,10 @@ class Bridge(QObject):
                 if len(args) != 1 or not isinstance(args[0], str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', args[0]):
                     raise ValueError('主题色无效')
                 self.window.set_theme_accent(args[0])
+            elif name == 'setLanguage':
+                if len(args) != 1 or args[0] not in i18n.PREFERENCES:
+                    raise ValueError('界面语言无效')
+                self.window.set_language(args[0])
             elif name == 'setThemeAppearance':
                 if len(args) != 1 or not isinstance(args[0], str) or len(args[0]) > 512:
                     raise ValueError('外观设置无效')
@@ -332,7 +338,37 @@ class HomeBridge(QObject):
                     raise ValueError('电机不在当前列表，请刷新后重试')
                 window.home_motor_action(name, args[0], args[1])
         except Exception as e:
-            window.statusBar().showMessage(str(e), 8000)
+            show_status(window, str(e), 8000)
+
+
+def show_status(window, message, timeout=0):
+    """Status bar text in the interface language; remembered so a language switch can redo it."""
+    message = str(message)
+    shown = tr(message)
+    window.status_source = (message, time.monotonic() + timeout/1000 if timeout else None, shown)
+    window.statusBar().showMessage(shown, timeout)
+
+
+def replay_status(window):
+    """Show the status text again in the new language, if it is still showing.
+
+    Only while the bar still holds what show_status() put there: a message that
+    has timed out, was cleared or was replaced (an export that finished, an
+    update check that ended) is not brought back.
+    """
+    source, window.status_source = getattr(window, 'status_source', None), None
+    if source is None or window.statusBar().currentMessage() != source[2]:
+        return
+    message, until, _ = source
+    remaining = 0 if until is None else round((until - time.monotonic())*1000)
+    if until is None or remaining > 1:
+        show_status(window, message, remaining)
+
+
+def set_tab_label(window, view, source):
+    """Tab text in the interface language; the Chinese source stays on the view."""
+    view.tab_source = source
+    window.tabs.setTabText(window.tabs.indexOf(view), tr(source))
 
 
 def script(name, source, point):
@@ -358,8 +394,18 @@ def dropped_firmware(mime):
 
 class Window(QMainWindow):
     csv_finished = Signal(int, object, str, str)
-    def __init__(self, folder, smoke=False, diagnostic_log=None):
+    def __init__(self, folder, smoke=False, diagnostic_log=None, system_language='zh'):
         super().__init__()
+        # Interface language: saved choice (auto / zh / en); auto follows the
+        # system language that main() detected (tests and the smoke run keep Chinese).
+        try:
+            saved_language = (folder/'language.txt').read_text(encoding='ascii').strip()
+        except (OSError, UnicodeError):
+            saved_language = 'auto'
+        self.language_preference = i18n.normalize_preference(saved_language)
+        self.system_language = 'en' if system_language == 'en' else 'zh'
+        i18n.set_language(i18n.resolve(self.language_preference, self.system_language))
+        self.i18n_items = []
         self.setWindowTitle(f'CAN Scope Desktop v2 · {__version__}')
         self.resize(1320, 920)
         self.setMinimumSize(900, 650)
@@ -401,43 +447,49 @@ class Window(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.currentChanged.connect(self.channel_changed)
         self.setCentralWidget(self.tabs)
-        toolbar = QToolBar('设备')
+        toolbar = QToolBar()
+        self.i18n_text(toolbar.setWindowTitle, '设备')
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
-        self.add_channel_action = toolbar.addAction('＋ 添加设备', self.add_and_select_channel)
-        self.reconnect_action = toolbar.addAction('重连当前设备', lambda: self.runtime.call(self.current_slot(), 'reconnect', []))
-        self.delete_channel_action = toolbar.addAction('删除当前设备', self.delete_current_channel)
-        self.delete_channel_action.setToolTip('断开并移除当前设备，保留本地配置')
+        self.add_channel_action = toolbar.addAction('', self.add_and_select_channel)
+        self.i18n_text(self.add_channel_action.setText, '＋ 添加设备')
+        self.reconnect_action = toolbar.addAction('', lambda: self.runtime.call(self.current_slot(), 'reconnect', []))
+        self.i18n_text(self.reconnect_action.setText, '重连当前设备')
+        self.delete_channel_action = toolbar.addAction('', self.delete_current_channel)
+        self.i18n_text(self.delete_channel_action.setText, '删除当前设备')
+        self.i18n_text(self.delete_channel_action.setToolTip, '断开并移除当前设备，保留本地配置')
         toolbar.widgetForAction(self.add_channel_action).setObjectName('primaryAction')
         toolbar.widgetForAction(self.delete_channel_action).setObjectName('dangerAction')
         space = QWidget()
         space.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(space)
-        smaller = toolbar.addAction('缩小', lambda: self.adjust_zoom(-1))
+        smaller = toolbar.addAction('', lambda: self.adjust_zoom(-1))
+        self.i18n_text(smaller.setText, '缩小')
         smaller.setShortcuts([QKeySequence('Ctrl+-')])
-        smaller.setToolTip('缩小当前设备显示（Ctrl+-）')
+        self.i18n_text(smaller.setToolTip, '缩小当前设备显示（Ctrl+-）')
         self.zoom_action = toolbar.addAction('100%', lambda: self.set_active_zoom(1.0))
         self.zoom_action.setShortcuts([QKeySequence('Ctrl+0')])
-        self.zoom_action.setToolTip('恢复当前设备 100% 显示（Ctrl+0）')
-        larger = toolbar.addAction('放大', lambda: self.adjust_zoom(1))
+        self.i18n_text(self.zoom_action.setToolTip, '恢复当前设备 100% 显示（Ctrl+0）')
+        larger = toolbar.addAction('', lambda: self.adjust_zoom(1))
+        self.i18n_text(larger.setText, '放大')
         larger.setShortcuts([QKeySequence('Ctrl++'), QKeySequence('Ctrl+=')])
-        larger.setToolTip('放大当前设备显示（Ctrl++ 或 Ctrl+=）')
+        self.i18n_text(larger.setToolTip, '放大当前设备显示（Ctrl++ 或 Ctrl+=）')
         menu_button = QToolButton(toolbar)
-        menu_button.setText('更多')
+        self.i18n_text(menu_button.setText, '更多')
         menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(menu_button)
-        menu.addAction('Wi-Fi 固件升级…', self.update_firmware)
-        menu.addAction('USB 有线烧录…', self.flash_usb)
-        menu.addAction('断开所有设备', self.disconnect_all_channels)
+        self.i18n_text(menu.addAction('', self.update_firmware).setText, 'Wi-Fi 固件升级…')
+        self.i18n_text(menu.addAction('', self.flash_usb).setText, 'USB 有线烧录…')
+        self.i18n_text(menu.addAction('', self.disconnect_all_channels).setText, '断开所有设备')
         menu.addSeparator()
         from .app_update_ui import AppUpdater
         self.app_updater = AppUpdater(self)
-        menu.addAction('检查软件更新…', self.app_updater.check)
-        menu.addAction('从本地安装包升级软件…', self.app_updater.install_local)
+        self.i18n_text(menu.addAction('', self.app_updater.check).setText, '检查软件更新…')
+        self.i18n_text(menu.addAction('', self.app_updater.install_local).setText, '从本地安装包升级软件…')
         menu_button.setMenu(menu)
         toolbar.addSeparator()
         toolbar.addWidget(menu_button)
-        self.statusBar().showMessage('就绪')
+        show_status(self, '就绪')
         # Dropped .bin files are handled natively before the web page sees
         # them, so the page never receives local file contents.
         self.setAcceptDrops(True)
@@ -537,10 +589,12 @@ class Window(QMainWindow):
         new QWebChannel(qt.webChannelTransport, channel=>{homeNative=channel.objects.desktop;for(const [name,args] of homeQueue)homeNative.call(name,JSON.stringify(args));homeQueue.length=0;});
         '''.replace('METHODS', json.dumps(list(HomeBridge.METHODS)))
         page.scripts().insert(script('native', bootstrap, QWebEngineScript.InjectionPoint.DocumentCreation))
+        self.language_script(page)
         page.scripts().insert(script('desktopHome', (SOURCE/'desktop_home.js').read_text('utf8'), QWebEngineScript.InjectionPoint.DocumentReady))
         self.home_view = view
         self.watch_drops(view)
-        self.tabs.insertTab(0, view, '首页')
+        self.tabs.insertTab(0, view, '')
+        set_tab_label(self, view, '首页')
         view.loadStarted.connect(lambda: setattr(self, 'home_ready', False))
         view.loadFinished.connect(self.home_loaded)
         view.setUrl(QUrl.fromLocalFile(str(ASSETS/'home.html')))
@@ -552,6 +606,8 @@ class Window(QMainWindow):
         self.home_ready = ok
         if ok:
             self.home_theme()
+            payload = json.dumps(self.language_payload())
+            self.home_view.page().runJavaScript(f'window.applyAppLanguage&&applyAppLanguage({payload}.pref,{payload}.system)')
             self.publish_reconnect()
             self.home_dirty = True
             self.flush_home()
@@ -624,15 +680,15 @@ class Window(QMainWindow):
         elif name == 'deleteMotor':
             motor = next(m for m in self.home_rows[slot][0] if m.get('key') == key)
             if not self.confirm_action('删除电机？',
-                    f'设备 {slot} · {motor.get("name", "")}\n电机 ID {motor.get("id", "")} · 反馈 {motor.get("feedbackId", "")}'
+                    f'设备 {slot} · {i18n.raw(motor.get("name", ""))}\n电机 ID {motor.get("id", "")} · 反馈 {motor.get("feedbackId", "")}'
                     '\n\n删除此电机的监控配置并停止持续查询。不会发送电机停机或失能指令。', '删除', destructive=True):
                 return
             view = self.views.get(slot)
             if view is None or self.removing_slot == slot:
-                self.statusBar().showMessage('设备配置已变化，请重试', 5000)
+                show_status(self, '设备配置已变化，请重试', 5000)
                 return
             view.page().runJavaScript(f'window.dashboardDelete({quoted})',
-                                      lambda message: self.statusBar().showMessage(str(message or '删除未完成，请重试'), 5000))
+                                      lambda message: show_status(self, str(message or '删除未完成，请重试'), 5000))
 
     RECONNECT_TIMEOUT_MS = 45000
 
@@ -884,30 +940,76 @@ class Window(QMainWindow):
         if choices:
             self.set_active_zoom(choices[0])
 
+    def i18n_text(self, setter, source):
+        """Set a native label now and again whenever the language changes."""
+        self.i18n_items.append((setter, source))
+        setter(tr(source))
+
+    def language_payload(self):
+        return {'pref': self.language_preference, 'system': self.system_language}
+
+    def language_script(self, page):
+        """(Re)install the page's language before its own scripts run."""
+        scripts = page.scripts()
+        for old in scripts.find('language'):
+            scripts.remove(old)
+        scripts.insert(script('language', 'window.CAN_SCOPE_LANGUAGE=' + json.dumps(self.language_payload()) + ';',
+                              QWebEngineScript.InjectionPoint.DocumentCreation))
+
+    def set_language(self, preference):
+        preference = i18n.normalize_preference(preference)
+        file = QSaveFile(str(self.folder/'language.txt'))
+        encoded = preference.encode('ascii')
+        if not file.open(QIODevice.OpenModeFlag.WriteOnly) or file.write(encoded) != len(encoded) or not file.commit():
+            for slot in self.ready:
+                self.deliver(slot, 'language', json.dumps(self.language_payload()))
+            raise OSError('无法保存界面语言设置')
+        self.language_preference = preference
+        i18n.set_language(i18n.resolve(preference, self.system_language))
+        self.retranslate()
+
+    def retranslate(self):
+        for setter, source in self.i18n_items:
+            setter(tr(source))
+        if self.home_view is not None:
+            set_tab_label(self, self.home_view, '首页')
+        for view in self.views.values():
+            set_tab_label(self, view, getattr(view, 'tab_source', ''))
+        replay_status(self)
+        payload = json.dumps(self.language_payload())
+        if self.home_view is not None:
+            self.language_script(self.home_view.page())
+            if self.home_ready:
+                self.home_view.page().runJavaScript(f'window.applyAppLanguage&&applyAppLanguage({payload}.pref,{payload}.system)')
+        for view in self.views.values():
+            self.language_script(view.page())
+        for slot in self.ready:
+            self.deliver(slot, 'language', payload)
+
     def refresh_connection_status(self):
         slot = self.current_slot()
         state = self.channel_states.get(slot)
         if state:
             mode = {'usb':'USB直连', 'ble':'蓝牙', 'wifi':'Wi-Fi'}.get(state.get('transport'), '')
-            self.statusBar().showMessage(f'设备 {slot} · {mode} · '+state.get('message', ''))
+            show_status(self, f'设备 {slot} · {mode} · '+state.get('message', ''))
         elif self.home_active():
             connected = sum(1 for slot in self.views if self.channel_states.get(slot, {}).get('value') == 'ready')
-            self.statusBar().showMessage(f'首页 · {connected} / {len(self.views)} 设备已连接')
+            show_status(self, f'首页 · {connected} / {len(self.views)} 设备已连接')
         else:
-            self.statusBar().showMessage('就绪')
+            show_status(self, '就绪')
 
     def disconnect_all_channels(self):
         self.runtime.disconnect_all()
 
     def confirm_action(self, title, text, accept_label, destructive=False):
-        """Ask with Chinese button labels; Qt's standard Yes/No ignore the UI language."""
-        box = QMessageBox(QMessageBox.Icon.Warning if destructive else QMessageBox.Icon.Question, title, text, parent=self)
-        accept = box.addButton(accept_label, QMessageBox.ButtonRole.DestructiveRole if destructive else QMessageBox.ButtonRole.AcceptRole)
+        """Ask with labels in the UI language; Qt's standard Yes/No ignore it."""
+        box = QMessageBox(QMessageBox.Icon.Warning if destructive else QMessageBox.Icon.Question, tr(title), tr(text), parent=self)
+        accept = box.addButton(tr(accept_label), QMessageBox.ButtonRole.DestructiveRole if destructive else QMessageBox.ButtonRole.AcceptRole)
         if destructive:
             accept.setObjectName('dangerButton')
             accept.style().unpolish(accept)  # re-apply the stylesheet now that the id selector matches
             accept.style().polish(accept)
-        cancel = box.addButton('取消', QMessageBox.ButtonRole.RejectRole)
+        cancel = box.addButton(tr('取消'), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(cancel)
         box.setEscapeButton(cancel)
         box.exec()
@@ -931,14 +1033,14 @@ class Window(QMainWindow):
             self.runtime.call(slot, 'developerMode', [enabled])
         for slot in self.ready:
             self.deliver(slot, 'developerMode', json.dumps({'enabled': enabled}))
-        self.statusBar().showMessage('开发者模式已开启：可在电机详情页「开发者模式」标签控制电机' if enabled else '开发者模式已关闭', 8000)
+        show_status(self, '开发者模式已开启：可在电机详情页「开发者模式」标签控制电机' if enabled else '开发者模式已关闭', 8000)
 
     def delete_current_channel(self):
         slot = self.current_slot()
         if slot is None or len(self.views) <= 1 or self.removing_slot is not None:
             return
         if slot in self.ota_requests:
-            self.statusBar().showMessage('请等待固件升级完成后再删除设备')
+            show_status(self, '请等待固件升级完成后再删除设备')
             return
         if self.confirm_action('删除当前设备',
                 f'断开连接并删除设备 {slot}？本地配置将保留，再次添加该编号时可恢复。', '删除', destructive=True):
@@ -966,14 +1068,14 @@ class Window(QMainWindow):
                 self.runtime.add(slot)
                 self.channel_states.pop(slot, None)
                 self.channel_modes.pop(slot, None)
-                self.tabs.setTabText(self.tabs.indexOf(view), f'设备 {slot}')
+                set_tab_label(self, view, f'设备 {slot}')
                 self.refresh_connection_status()
                 view.reload()
                 error = f'设备已断开，无法保存设备列表：{exc}'
         if error:
             view.setEnabled(True)
             self.update_channel_actions()
-            QMessageBox.warning(self, '删除当前设备', error)
+            QMessageBox.warning(self, tr('删除当前设备'), tr(error))
             return
         if self.chart_window_slot == slot:
             self.set_chart_fullscreen(slot, False)
@@ -1009,7 +1111,7 @@ class Window(QMainWindow):
         try:
             self.save_slots([*self.views, slot])
         except OSError as exc:
-            QMessageBox.warning(self, '添加设备', f'无法保存设备列表：{exc}')
+            QMessageBox.warning(self, tr('添加设备'), tr(f'无法保存设备列表：{exc}'))
             return None
         self.create_channel(slot)
         return slot
@@ -1047,12 +1149,14 @@ class Window(QMainWindow):
         new QWebChannel(qt.webChannelTransport, channel=>{desktopNative=channel.objects.desktop;for(const [name,args] of desktopQueue)desktopNative.call(name,JSON.stringify(args));desktopQueue.length=0;});
         '''
         page.scripts().insert(script('native', bootstrap, QWebEngineScript.InjectionPoint.DocumentCreation))
+        self.language_script(page)
         page.scripts().insert(script('desktop', (SOURCE/'desktop.js').read_text('utf8'), QWebEngineScript.InjectionPoint.DocumentReady))
         page.scripts().insert(script('motorControl', (SOURCE/'motor_control.js').read_text('utf8'), QWebEngineScript.InjectionPoint.DocumentReady))
         self.views[slot] = view
         self.watch_drops(view)
         tab_index = sorted(self.views).index(slot) + (self.home_view is not None)
-        self.tabs.insertTab(tab_index, view, f'设备 {slot}')
+        self.tabs.insertTab(tab_index, view, '')
+        set_tab_label(self, view, f'设备 {slot}')
         self.update_channel_actions()
         self.home_dirty = True
         self.runtime.call(slot, 'setHomeVisible', [self.home_active()])
@@ -1111,13 +1215,14 @@ class Window(QMainWindow):
             self.deliver(slot, 'theme', json.dumps({'mode': self._ios_theme_mode}))
             self.deliver(slot, 'themeAccent', json.dumps({'accent': self._ios_theme_accent}))
             self.deliver(slot, 'themeAppearance', json.dumps(self._ios_appearance))
+            self.deliver(slot, 'language', json.dumps(self.language_payload()))
             self.runtime.call(slot, 'networkState', [])
             self.runtime.call(slot, 'delivered', [])
             self.runtime.call(slot, 'developerMode', [self.developer_mode])
             self.deliver(slot, 'developerMode', json.dumps({'enabled': self.developer_mode}))
             self.views[slot].page().runJavaScript("CanAndroid.setMonitorVisible(!$('view-live').hidden||!$('view-uart').hidden)")
         else:
-            self.statusBar().showMessage('界面加载失败，请检查资源文件是否完整')
+            show_status(self, '界面加载失败，请检查资源文件是否完整')
 
     @Slot(int, str, str)
     def deliver(self, slot, kind, payload):
@@ -1128,10 +1233,10 @@ class Window(QMainWindow):
             if kind == 'otaResult':
                 self.ota_requests.pop(slot, None)
             message = f"设备 {slot} · {result['message']}"
-            self.statusBar().showMessage(message)
+            show_status(self, message)
             if kind == 'otaResult':
                 show = QMessageBox.information if result['ok'] else QMessageBox.warning
-                show(self, 'USB 有线烧录' if result.get('route') == 'usb' else 'Wi-Fi 固件升级', message)
+                show(self, tr('USB 有线烧录' if result.get('route') == 'usb' else 'Wi-Fi 固件升级'), tr(message))
             return
         if kind in ('networkMode', 'state') and slot in self.views:
             # networkMode is the only event after a restart or mode switch
@@ -1163,11 +1268,11 @@ class Window(QMainWindow):
             value = json.loads(payload)
             self.channel_states[slot] = value
             mode = {'usb':'USB', 'ble':'蓝牙', 'wifi':'Wi-Fi'}.get(value.get('transport'), '')
-            self.tabs.setTabText(self.tabs.indexOf(view), f'设备 {slot}'+(f' · {mode} · 已连接' if value['value'] == 'ready' else ''))
+            set_tab_label(self, view, f'设备 {slot}'+(f' · {mode} · 已连接' if value['value'] == 'ready' else ''))
             self.home_dirty = True
             self.refresh_connection_status()
         elif kind == 'error':
-            self.statusBar().showMessage(json.loads(payload)['message'], 8000)
+            show_status(self, json.loads(payload)['message'], 8000)
 
     DROP_EVENTS = (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop)
 
@@ -1196,7 +1301,7 @@ class Window(QMainWindow):
         event.setDropAction(Qt.DropAction.CopyAction)
         event.accept()
         if event.type() == QEvent.Type.DragEnter:
-            self.statusBar().showMessage('松开以烧录固件：' + Path(path).name, 3000)
+            show_status(self, '松开以烧录固件：' + i18n.raw(Path(path).name), 3000)
         elif event.type() == QEvent.Type.Drop:
             # Leave the drag-and-drop loop before opening dialogs.
             QTimer.singleShot(0, lambda: self.firmware_dropped(path))
@@ -1215,13 +1320,13 @@ class Window(QMainWindow):
         title = 'USB 有线烧录'
         slot = self.current_slot()
         if slot is None:
-            QMessageBox.information(self, title, '请先切换到要烧录的设备标签页。')
+            QMessageBox.information(self, tr(title), tr('请先切换到要烧录的设备标签页。'))
             return
         if slot not in self.views or self.removing_slot == slot or self.closing:
             return
         view = self.views[slot]
         if slot in self.ota_requests:
-            self.statusBar().showMessage('该设备正在升级，请等待结果')
+            show_status(self, '该设备正在升级，请等待结果')
             return
         def usb_mode():
             # A ready session is not required: after an interrupted flash the
@@ -1229,12 +1334,12 @@ class Window(QMainWindow):
             # the port this channel last connected to.
             return self.channel_modes.get(slot) == 'usb'
         if not usb_mode():
-            QMessageBox.information(self, title, '请先把该设备切换到 USB直连 并连接，再把 .bin 固件拖入窗口。')
+            QMessageBox.information(self, tr(title), tr('请先把该设备切换到 USB直连 并连接，再把 .bin 固件拖入窗口。'))
             return
         state = self.channel_states.get(slot, {})
         ready = state.get('transport') == 'usb' and state.get('value') == 'ready'
         if not path:
-            path, _ = QFileDialog.getOpenFileName(self, '选择 v2mini 应用固件', '', 'ESP32-C5 应用镜像 (*.bin)')
+            path, _ = QFileDialog.getOpenFileName(self, tr('选择 v2mini 应用固件'), '', tr('ESP32-C5 应用镜像 (*.bin)'))
             if not path:
                 return
         from .firmware_update import read_image, image_metadata
@@ -1242,10 +1347,10 @@ class Window(QMainWindow):
             image = read_image(path)
             metadata = image_metadata(image)
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, title, str(exc))
+            QMessageBox.warning(self, tr(title), tr(str(exc)))
             return
         if self.confirm_action(title,
-                f'通过 USB 将 {Path(path).name} 烧录到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
+                f'通过 USB 将 {i18n.raw(Path(path).name)} 烧录到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
                 f'\n构建 SHA：{metadata["build"][:16]}…\n大小：{metadata["size"]} 字节'
                 + ('\n采集会断开，设备将进入 ROM 下载模式；写入期间请勿拔线。' if ready else
                    '\n设备当前未连接：将按上次连接的 USB 设备身份进入 ROM 下载模式（可用于救回无法启动的设备）；写入期间请勿拔线。')
@@ -1261,20 +1366,20 @@ class Window(QMainWindow):
     def update_firmware(self, path=None):
         slot = self.current_slot()
         if slot is None:
-            QMessageBox.information(self, 'Wi-Fi 固件升级', '请先切换到要升级的设备标签页。')
+            QMessageBox.information(self, tr('Wi-Fi 固件升级'), tr('请先切换到要升级的设备标签页。'))
             return
         if slot not in self.views or self.removing_slot == slot or self.closing:
             return
         view = self.views[slot]
         if slot in self.ota_requests:
-            self.statusBar().showMessage('该设备正在升级，请等待结果')
+            show_status(self, '该设备正在升级，请等待结果')
             return
         state = self.channel_states.get(slot, {})
         if state.get('transport') != 'wifi' or state.get('value') != 'ready':
-            QMessageBox.information(self, 'Wi-Fi 固件升级', '请先通过 Wi-Fi 连接要升级的分析仪。')
+            QMessageBox.information(self, tr('Wi-Fi 固件升级'), tr('请先通过 Wi-Fi 连接要升级的分析仪。'))
             return
         if not path:
-            path, _ = QFileDialog.getOpenFileName(self, '选择 v2mini 应用固件', '', 'ESP32-C5 应用镜像 (*.bin)')
+            path, _ = QFileDialog.getOpenFileName(self, tr('选择 v2mini 应用固件'), '', tr('ESP32-C5 应用镜像 (*.bin)'))
             if not path:
                 return
         from .firmware_update import read_image, image_metadata
@@ -1282,10 +1387,10 @@ class Window(QMainWindow):
             image = read_image(path)
             metadata = image_metadata(image)
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, 'Wi-Fi 固件升级', str(exc))
+            QMessageBox.warning(self, tr('Wi-Fi 固件升级'), tr(str(exc)))
             return
         if self.confirm_action('Wi-Fi 固件升级',
-                f'将 {Path(path).name} 安装到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
+                f'将 {i18n.raw(Path(path).name)} 安装到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
                 f'\n构建 SHA：{metadata["build"][:16]}…\n大小：{metadata["size"]} 字节'
                 '\n采集会断开；提交启动切换后会核对完整构建标识。', '开始升级'):
             if (self.closing or self.views.get(slot) is not view or self.removing_slot == slot
@@ -1302,7 +1407,7 @@ class Window(QMainWindow):
 
     def file_action(self, slot, name, args):
         if name == 'importConfig':
-            path, _ = QFileDialog.getOpenFileName(self, '导入当前设备配置', '', 'CAN Scope 配置 (*.json)')
+            path, _ = QFileDialog.getOpenFileName(self, tr('导入当前设备配置'), '', tr('CAN Scope 配置 (*.json)'))
             if path:
                 if Path(path).stat().st_size > 1048576:
                     raise ValueError('配置文件超过 1 MB')
@@ -1315,7 +1420,7 @@ class Window(QMainWindow):
         if len(args) != 1 or (type(args[0]) not in (str, dict) if extension == 'csv' else type(args[0]) is not str):
             raise ValueError('导出参数无效')
         value = args[0] if extension == 'csv' else json.loads(args[0])
-        path, _ = QFileDialog.getSaveFileName(self, '导出当前设备', f'can-scope-channel-{slot}.{extension}', f'*.{extension}')
+        path, _ = QFileDialog.getSaveFileName(self, tr('导出当前设备'), f'can-scope-channel-{slot}.{extension}', f'*.{extension}')
         if not path:
             return
         if extension == 'json':
@@ -1323,15 +1428,15 @@ class Window(QMainWindow):
         else:
             view = self.views[slot]
             self.csv_worker.submit(path, value, lambda path, error: self.csv_finished.emit(slot, view, path, error))
-            self.statusBar().showMessage('正在导出 CSV…')
+            show_status(self, '正在导出 CSV…')
             return
-        self.statusBar().showMessage('已导出 '+path, 5000)
+        show_status(self, '已导出 ' + i18n.raw(path), 5000)
 
     @Slot(int, object, str, str)
     def csv_completed(self, slot, view, path, error):
         if self.closing or self.views.get(slot) is not view:
             return
-        self.statusBar().showMessage('CSV 导出失败：'+error if error else '已导出 '+path, 8000)
+        show_status(self, 'CSV 导出失败：' + error if error else '已导出 ' + i18n.raw(path), 8000)
 
     def closeEvent(self, event):
         self.closing = True
@@ -1380,7 +1485,9 @@ def main():
             parser.error('--wifi-diag-log 仅用于 Linux 真实 Wi-Fi 会话')
         from .wifi_diagnostics import NumericLog
         diagnostic_log = NumericLog(options.wifi_diag_log)
-    window = Window(folder, bool(options.smoke), diagnostic_log)
+    # The smoke run checks the Chinese interface, so it does not follow the system language.
+    system_language = 'zh' if options.smoke else i18n.system_language(QLocale.system().uiLanguages())
+    window = Window(folder, bool(options.smoke), diagnostic_log, system_language)
     window.show()
     if options.smoke:
         options.smoke.parent.mkdir(parents=True, exist_ok=True)
