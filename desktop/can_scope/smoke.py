@@ -98,7 +98,7 @@ def run(app, window, output):
           visible: !settingsView.hidden && $('view-settings').hidden,
           localControls: ['themeModeControl', 'accentControl', 'rxLimit', 'txLimit',
                           'desktopImport', 'desktopExport'].every(id => settingsView.contains($(id))),
-          deviceControls: ['remoteData', 'wifiSave', 'busBitrate', 'bleNameInput']
+          deviceControls: ['remoteData', 'remoteRate', 'wifiSave', 'bleNameInput']
                           .every(id => $('view-settings').contains($(id)))
         });
         """
@@ -146,7 +146,7 @@ def run(app, window, output):
         JSON.stringify({visible:!$('view-uart').hidden,canHidden:$('view-live').hidden,
          motorsHidden:document.querySelector('[data-tab="motor"]').hidden,uartTabVisible:!document.querySelector('[data-tab="uart"]').hidden,
          wiring:$('uartModeHint').textContent,binary:$('uartLog').textContent,sendEnabled:!$('uartSend').disabled,
-         bitrateDisabled:$('saveBitrate').disabled,csvDisabled:$('desktopCsv').disabled});
+         noLegacyBitrate:!$('saveBitrate'),csvDisabled:$('desktopCsv').disabled});
         """
         def done(value):
             checks['uart']=json.loads(value or '{}')
@@ -268,7 +268,7 @@ def run(app, window, output):
         ok=ok and checks.get('live',{}).get('dropRates','').startswith('近期监控丢弃')
         ok=ok and checks.get('detail',{}).get('ready') and checks.get('detail',{}).get('portIsolated')
         uart=checks.get('uart',{})
-        ok=ok and all(uart.get(k) for k in ('visible','canHidden','motorsHidden','uartTabVisible','sendEnabled','bitrateDisabled','csvDisabled')) and uart.get('binary')=='00 FF 41 E4 B8 AD' and '中' in checks.get('uart_text','') and all(checks.get('uart_restored',{}).get(k) for k in ('can','motorsVisible','uartTabHidden'))
+        ok=ok and all(uart.get(k) for k in ('visible','canHidden','motorsHidden','uartTabVisible','sendEnabled','noLegacyBitrate','csvDisabled')) and uart.get('binary')=='00 FF 41 E4 B8 AD' and '中' in checks.get('uart_text','') and all(checks.get('uart_restored',{}).get(k) for k in ('can','motorsVisible','uartTabHidden'))
         info=checks.get('identity',{})
         ok=ok and info.get('authenticationHints') is False and info.get('pairingControls')==0
         ok=ok and 'ESP32-C5' in info.get('identity','') and '2.0.4' in info.get('identity','') and 'CAN2 · CN5' in info.get('port','') and 'v2 C5' in info.get('compatibility','')

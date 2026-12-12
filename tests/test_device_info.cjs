@@ -103,7 +103,7 @@ const {chromium}=require('playwright');
    assert((await page.locator('#deviceCanPort').innerText()).includes('端口未知'));
    // Old devices need no new command or packet to retain capability-based UI.
    await page.evaluate(()=>{onNative('state',{value:'ready'});const a=new Uint8Array(20);a.set([1,5,0,255]);put32(a,4,500000);processPacket(hexOf(a));});
-   assert(await page.locator('#saveBitrate').isEnabled());
+   assert.equal(await page.locator('#busBitrate,#saveBitrate').count(),0); // CAN rate now lives only in remote settings
    assert((await page.locator('#deviceCompatibility').innerText()).includes('身份未知'));
    assert.deepEqual(errors,[]);await page.close();
   }

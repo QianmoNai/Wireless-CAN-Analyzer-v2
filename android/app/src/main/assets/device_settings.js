@@ -5,9 +5,9 @@ const REMOTE_UART_BAUDS=[9600,19200,38400,57600,115200,230400,460800,921600],REM
 // Remote settings keep one choice per data mode; the right-hand list follows the selected mode.
 let remoteChoice={uart:115200,can:0},remoteEdited={uart:false,can:false},remoteAutoRead=false,pendingCanRate=null;
 let capabilities=0,currentBleName='',settingsRequest=null,nameEdited=false,settingsToken=1,hasConfigPacket=false;
-function watchSettings(){window.deviceSettingsBusy=!!settingsRequest;window.nameSaving=!!settingsRequest&&settingsRequest.kind==='name';$('saveBleName').disabled=!connected||!(capabilities&4)||!!settingsRequest;$('saveBitrate').disabled=!!window.uartMode||!connected||!(capabilities&1)||!!settingsRequest;$('busBitrate').disabled=!!window.uartMode||!!settingsRequest;
+function watchSettings(){window.deviceSettingsBusy=!!settingsRequest;window.nameSaving=!!settingsRequest&&settingsRequest.kind==='name';$('saveBleName').disabled=!connected||!(capabilities&4)||!!settingsRequest;
  if(pendingCanRate&&connected&&!settingsRequest&&!window.uartMode)applyPendingCanRate()}
-function settingsResultId(kind){return kind==='name'?'bleNameResult':kind==='remote'||kind==='remoteRate'?'remoteResult':'rateResult'}
+function settingsResultId(kind){return kind==='name'?'bleNameResult':'remoteResult'}
 function finishSettings(message){if(!settingsRequest)return;const kind=settingsRequest.kind;clearTimeout(settingsRequest.timer);settingsRequest=null;$(settingsResultId(kind)).textContent=message;watchSettings()}
 function deviceWriteFailed(message){finishSettings(message)}
 function nameInputChanged(){nameEdited=true;$('bleNameResult').textContent=new TextEncoder().encode($('bleNameInput').value.trim()).length+' / 16 字节'}
@@ -17,9 +17,6 @@ function saveBleName(){try{
  if(!bytes.length||bytes.length>16||/[\u0000-\u001f\u007f-\u009f]/.test(name))throw Error('名称须为 1–16 个 UTF-8 字节，不能包含控制字符');
  const a=new Uint8Array(20);a[0]=1;a[1]=0x13;a[2]=bytes.length;a.set(bytes,4);startSettings('name',{name},a);
  }catch(e){$('bleNameResult').textContent=e.message}}
-function saveBitrate(){try{if(window.uartMode)throw Error('请先在远程设置切回 CAN 数据');if(!(capabilities&1))throw Error('固件不支持设置波特率');const rate=Number($('busBitrate').value);if(![125000,250000,500000,1000000].includes(rate))throw Error('无效波特率');
- const a=new Uint8Array(20);a[0]=1;a[1]=0x12;put32(a,4,rate);const seq=settingsToken++;put32(a,16,seq);startSettings('rate',{seq,rate},a);
- }catch(e){$('rateResult').textContent=e.message}}
 function remoteRateText(uart,value){return uart?String(value):value>=1000000?value/1000000+' Mbit/s':value/1000+' kbit/s'}
 function renderRemoteRate(){
  const uart=$('remoteData').value==='1',list=uart?REMOTE_UART_BAUDS:REMOTE_CAN_RATES,select=$('remoteRate');
@@ -74,15 +71,14 @@ function devicePacket(a){
  if(a[1]===28){receiveDeviceIdentity(a);return;}
  if(a[1]===5){
   const reportedRate=u32(a,4),caps=a[3];
-  if(hasConfigPacket&&reportedRate===bridgeBitrate&&caps===capabilities&&window.cleanTxCounters===!!(caps&32)&&window.devicePollingSupported===!!(caps&8)&&!(settingsRequest&&(settingsRequest.kind==='rate'||settingsRequest.kind==='remoteRate')))return;
+  if(hasConfigPacket&&reportedRate===bridgeBitrate&&caps===capabilities&&window.cleanTxCounters===!!(caps&32)&&window.devicePollingSupported===!!(caps&8)&&!(settingsRequest&&settingsRequest.kind==='remoteRate'))return;
   if(bridgeBitrate&&bridgeBitrate!==reportedRate){resetChannelLoads();clearDeviceRates();}
   bridgeBitrate=reportedRate;capabilities=caps;hasConfigPacket=true;
   window.cleanTxCounters=!!(capabilities&32);renderFailureCount();window.devicePollingSupported=!!(capabilities&8);
-  $('bitrateValue').textContent=bridgeBitrate/1000;$('settingsBitrate').textContent=bridgeBitrate/1000+' kbit/s';$('rateCurrent').textContent='当前速率：'+bridgeBitrate/1000+' kbit/s';
+  $('bitrateValue').textContent=bridgeBitrate/1000;$('settingsBitrate').textContent=bridgeBitrate/1000+' kbit/s';
   if(!(capabilities&4))$('bleNameResult').textContent='当前 ESP32 固件需更新后才能永久保存蓝牙名称';
   if(!remoteEdited.can){remoteChoice.can=bridgeBitrate;if($('remoteData').value==='0'&&!(settingsRequest&&settingsRequest.kind==='remote'))renderRemoteRate();}
-  if(settingsRequest&&settingsRequest.kind==='rate'&&u32(a,16)===settingsRequest.seq)finishSettings(a[2]===0?'波特率已应用':'修改失败，请检查设备状态');
-  else if(settingsRequest&&settingsRequest.kind==='remoteRate'&&u32(a,16)===settingsRequest.seq)finishSettings(a[2]===0?'已保存到设备 · CAN 波特率已应用（重启后恢复固件默认值）':'已切换为 CAN，但 CAN 波特率修改失败，请检查设备状态');
+  if(settingsRequest&&settingsRequest.kind==='remoteRate'&&u32(a,16)===settingsRequest.seq)finishSettings(a[2]===0?'已保存到设备 · CAN 波特率已应用（重启后恢复固件默认值）':'已切换为 CAN，但 CAN 波特率修改失败，请检查设备状态');
   watchSettings();return;
  }
  if(a[1]!==7||a[3]<1||a[3]>16||a[2]>2)return;let name;try{name=(bleNameDecoder||new TextDecoder('utf-8',{fatal:true})).decode(a.subarray(4,4+a[3]))}catch(e){return}
@@ -98,7 +94,7 @@ function deviceConnection(){
  if(settingsRequest)finishSettings('连接变化，设置结果未知；重连后确认');
  resetDeviceIdentity();
  cancelPendingCanRate();remoteAutoRead=false;remoteChoice={uart:115200,can:0};remoteEdited={uart:false,can:false};$('remoteData').value=window.uartMode?'1':'0';
- hasConfigPacket=false;window.dualMotorBus=false;window.devicePollingSupported=false;bridgeBitrate=0;capabilities=0;currentBleName='';nameEdited=false;$('bleNameInput').value='';$('bleNameCurrent').textContent='连接后读取设备名称';$('bitrateValue').textContent='—';$('settingsBitrate').textContent='等待报告';$('rateCurrent').textContent='等待设备报告';renderRemoteRate();watchSettings();
+ hasConfigPacket=false;window.dualMotorBus=false;window.devicePollingSupported=false;bridgeBitrate=0;capabilities=0;currentBleName='';nameEdited=false;$('bleNameInput').value='';$('bleNameCurrent').textContent='连接后读取设备名称';$('bitrateValue').textContent='—';$('settingsBitrate').textContent='等待报告';renderRemoteRate();watchSettings();
  if(connected&&!$('view-settings').hidden)setTimeout(remoteSettingsShown,0);
 }
 renderRemoteRate();watchSettings();

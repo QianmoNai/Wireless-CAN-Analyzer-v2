@@ -17,7 +17,7 @@ const assets=resolve(__dirname,'../android/app/src/main/assets');
  await status();
  assert(await page.locator('#view-uart').isVisible());
  assert(await page.locator('[data-tab="motor"]').isHidden());
- assert(await page.locator('#saveBitrate').isDisabled());
+ assert.equal(await page.locator('#saveBitrate').count(),0);
  await page.evaluate(()=>{for(const [seq,data] of [[1,[0,255,65]],[3,[228,184]],[4,[173]]]){const p=new Uint8Array(20);p.set([1,19,data.length,0,...data]);put32(p,16,seq);processPacket(hexOf(p));}});
  await page.waitForFunction(()=>document.getElementById('uartLog').textContent.includes('00 FF 41 E4 B8 AD'));
  assert((await page.locator('#uartLoss').textContent()).includes('缺失 1 个'));
