@@ -1,7 +1,8 @@
 """Developer-mode motor commands and the device-side motor guard (watchdog).
 
 Frame layouts follow docs/MOTOR_PROTOCOLS.md sources: DM MIT / position-speed /
-speed control and FF×7 special commands from the Damiao motor-sdk; DJI group
+speed / force-position (hybrid) control and FF×7 special commands from the
+Damiao motor-sdk; DJI group
 current/voltage frames from the C620 / C610 / GM6020 manuals. No GUI imports.
 """
 import math
@@ -24,9 +25,13 @@ GUARD_REASONS = {
 GUARD_OK, GUARD_TRIPPED, GUARD_REJECTED, GUARD_DONE = 0, 1, 2, 3
 GUARD_REASON_BUSY = 5
 
-DM_MODE_OFFSETS = {'mit': 0, 'posvel': 0x100, 'velocity': 0x200}
-DM_MODE_NAMES = {'mit': 'MIT', 'posvel': '位置速度', 'velocity': '速度'}
+DM_MODE_OFFSETS = {'mit': 0, 'posvel': 0x100, 'velocity': 0x200, 'forcepos': 0x300}
+DM_MODE_NAMES = {'mit': 'MIT', 'posvel': '位置速度', 'velocity': '速度', 'forcepos': '力位混合'}
 DM_KP_MAX, DM_KD_MAX = 500.0, 5.0
+# Force-position frame (motor-sdk control_pos_force): float position, then
+# u16 speed limit ×100 and u16 current limit (per unit of the drive's maximum)
+# ×10000, both 0–10000; so the speed limit is at most 100 rad/s.
+DM_FORCEPOS_V_MAX, DM_FORCEPOS_SCALE_V, DM_FORCEPOS_SCALE_I = 100.0, 100, 10000
 DM_SPECIAL = {'enable': 0xFC, 'disable': 0xFD, 'setZero': 0xFE, 'clearError': 0xFB}
 # Group IDs for motor IDs 1–4 and 5–8 (GM6020: 1–4 and 5–7).
 DJI_PROFILES = {
@@ -135,7 +140,7 @@ class Target:
             self.family = 'dm'
             self.mode = raw.get('mode')
             if self.mode not in DM_MODE_OFFSETS:
-                raise ValueError('该达妙模式暂不支持开发者控制（支持 MIT、位置速度、速度）')
+                raise ValueError('该达妙模式暂不支持开发者控制（支持 MIT、位置速度、速度、力位混合）')
             if not 1 <= self.id <= 0x7FE or self.id + DM_MODE_OFFSETS[self.mode] > 0x7FE:
                 raise ValueError('达妙电机 ID 超出范围')
             limits = raw.get('limits') or {}
@@ -173,6 +178,13 @@ class Target:
             position = _number(values, 'p', -self.p_max, self.p_max, '位置')
             speed = _number(values, 'v', 0, self.v_max, '速度上限')
             return self.command_id, struct.pack('<ff', position, speed)
+        if self.mode == 'forcepos':
+            position = _number(values, 'p', -self.p_max, self.p_max, '位置')
+            speed = _number(values, 'v', 0, min(self.v_max, DM_FORCEPOS_V_MAX), '速度上限')
+            current = _number(values, 'i', 0, 1, '电流上限（标幺值）')
+            # Half up, like Math.round on the Android side (both values are >= 0).
+            return self.command_id, struct.pack('<fHH', position, math.floor(speed * DM_FORCEPOS_SCALE_V + 0.5),
+                                                math.floor(current * DM_FORCEPOS_SCALE_I + 0.5))
         p = _to_uint(_number(values, 'p', -self.p_max, self.p_max, '位置'), -self.p_max, self.p_max, 16)
         v = _to_uint(_number(values, 'v', -self.v_max, self.v_max, '速度'), -self.v_max, self.v_max, 12)
         kp = _to_uint(_number(values, 'kp', 0, DM_KP_MAX, 'Kp'), 0, DM_KP_MAX, 12)

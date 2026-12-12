@@ -13,12 +13,13 @@ const IO=require('../android/app/src/main/assets/config_io.js');
  const base={slot:1,name:'x',address:'',historyLimits:{rx:300,tx:300},motors};
  const dji=IO.motorRateKey(motors[0]),dm=IO.motorRateKey(motors[1]);
  const tuning={[dji]:{dji:{kind:'speed',outLimit:2000,speedLimit:900,travel:720,rate:100,speed:pid,position:pid,command:{current:16384}},mit:{kind:'torque'}},
-  [dm]:{mit:{kind:'position',outLimit:2,speedLimit:4,travel:3,speed:pid,position:pid},velocity:{kind:'speed',speedLimit:5},forcepos:{kind:'torque'}},
+  [dm]:{mit:{kind:'position',outLimit:2,speedLimit:4,travel:3,speed:pid,position:pid},velocity:{kind:'speed',speedLimit:5},forcepos:{kind:'position',outLimit:.2,speedLimit:2},hybrid:{kind:'torque'}},
   'c620:9:521':{dji:{kind:'torque'}}};
  const c=IO.channel({...base,controlTuning:tuning});
  assert.deepEqual(Object.keys(c.controlTuning).sort(),[dji,dm].sort(),'tuning of motors not in the roster is dropped');
  assert.deepEqual(Object.keys(c.controlTuning[dji]),['dji'],'only the modes of the motor family are kept');
- assert.deepEqual(Object.keys(c.controlTuning[dm]).sort(),['mit','velocity']);
+ assert.deepEqual(Object.keys(c.controlTuning[dm]).sort(),['forcepos','mit','velocity']);
+ assert.deepEqual(c.controlTuning[dm].forcepos,{kind:'position',outLimit:.2,speedLimit:2},'force-position tuning is kept');
  assert.equal(c.controlTuning[dji].dji.command,undefined,'unknown fields are dropped');
  assert.equal(c.controlTuning[dji].dji.rate,100);
  assert.equal(IO.channel(base).controlTuning,undefined,'files without tuning stay valid');

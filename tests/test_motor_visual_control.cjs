@@ -24,7 +24,15 @@ const V=require('../android/app/src/main/assets/motor_visual_control.js');
  assert.deepEqual(mit.kinds,['torque','speed','position']);assert(mit.host);
  assert.deepEqual(V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},'posvel').kinds,['position'],'position mode: position only');
  assert.deepEqual(V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},'velocity').kinds,['speed'],'velocity mode: speed only');
- assert(V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},'forcepos').error);
+ const fp=V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},'forcepos');
+ assert.deepEqual(fp.kinds,['position'],'force-position mode: position only');assert(!fp.host&&fp.currentLimit);
+ assert.equal(fp.outMax,1,'current limit is per unit of the drive maximum');assert.equal(fp.speedMax,30);
+ assert.equal(V.spec({profile:'dm4310',limits:{p:12.5,v:200,t:10}},'forcepos').speedMax,100,'u16 speed field: ≤ 100 rad/s');
+ const fpState={start:12,ref:0};
+ assert.deepEqual(V.step(fp,{kind:'position',target:3,outLimit:5,speedLimit:2,travel:3.14,speed:{},position:{}},fpState,{pos:0,speed:0},10),
+  {p:12.5,v:2,i:1},'force-position: absolute target inside ±P_MAX, current limit clamped to 1');
+ assert.deepEqual(V.step(fp,{kind:'position',target:.1,outLimit:.2,speedLimit:50,travel:3.14,speed:{},position:{}},{start:0,ref:0},{pos:0,speed:0},.02),
+  {p:.1,v:30,i:.2},'force-position: speed limit clamped to V_MAX, current limit sent as set');
  assert(V.spec({profile:'dm4310',limits:{p:12.5,v:30,t:10}},null).needMode);
  assert(V.spec({profile:'gm3510'},null).error);assert(V.spec({profile:'dm_imu_l1'},null).error);
  const c620=V.spec({profile:'c620'},null);assert.deepEqual(c620.kinds,['torque','speed','position']);assert.equal(c620.outMax,16384);
@@ -306,6 +314,40 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.click('#mvcEstop');
   await page.evaluate(()=>{clearInterval(window.feedTimer);closeMotorDetail()});
 
+  // Force-position mode (CTRL_MODE 4): position only, frames carry position + speed limit + current limit.
+  await page.evaluate(()=>{calls.length=0;openMotorDetail(watchedMotors[0]);onNative('telemetryMode',{mode:0,quiet:false,hz:0})});
+  await page.waitForTimeout(400);
+  await feed(frame(2,0x7ff,[1,0,0x33,0x0a],4000),frame(1,0x11,[1,0,0x33,0x0a,4,0,0,0],4005));
+  await page.waitForTimeout(150);
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/力位混合（已读取）/);
+  assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['位置控制']);
+  assert(await page.locator('#mvcPidBox').isHidden(),'drive closes the loop: no host PID');
+  assert.match(await page.locator('#mvcLimits').textContent(),/电流限幅 · 标幺值（上限 1）/);
+  assert.equal(await page.locator('#mvcOutLimit').inputValue(),'0.2','conservative default current limit');
+  await startFeed();await page.waitForTimeout(250);
+  assert.equal(Number(await page.locator('#mvcTargetNumber').inputValue()).toFixed(3),'0.500','pre-arm target = current position');
+  await page.evaluate(()=>{const t=document.getElementById('mvcOutLimit');t.value='1.5';t.dispatchEvent(new Event('change'))});
+  assert.equal(await page.locator('#mvcOutLimit').inputValue(),'0.2','current limit above 1 is refused');
+  await page.evaluate(()=>{const t=document.getElementById('mvcOutLimit');t.value='0.3';t.dispatchEvent(new Event('change'))});
+  await page.evaluate(()=>clearInterval(window.feedTimer));
+  await page.click('#mvcArm');
+  const fpArm=(await motorCalls()).at(-1);
+  assert.equal(fpArm.target.mode,'forcepos');
+  await page.evaluate(k=>onNative('motorControl',{armed:true,key:k,message:'已接管'}),fpArm.key);
+  await startFeed();await page.waitForTimeout(200);
+  assert.equal(Number(await page.locator('#mvcTargetNumber').inputValue()).toFixed(3),'0.500','holds the takeover position');
+  const hold=(await motorCalls()).filter(c=>c.op==='setpoint').at(-1);
+  assert.deepEqual(hold.values,{p:hold.values.p,v:3,i:.3});assert(Math.abs(hold.values.p-.5)<.01,'first frames hold the takeover position');
+  assert.equal(hold.ttl,300);
+  await page.evaluate(()=>{const t=document.getElementById('mvcTargetNumber');t.value='0.12';t.dispatchEvent(new Event('change'))});
+  await page.waitForTimeout(400);
+  const fp=(await motorCalls()).filter(c=>c.op==='setpoint').at(-1).values;
+  assert.deepEqual(Object.keys(fp),['p','v','i']);assert(Math.abs(fp.p-.12)<1e-9,'reaches 0.12 rad (absolute)');
+  assert.match(await page.locator('#mvcOutputValue').textContent(),/位置 \+ 速度 \/ 电流上限/);
+  await page.click('#mvcEstop');
+  assert((await motorCalls()).at(-1).op==='stop','e-stop stops force-position control');
+  await page.evaluate(()=>{clearInterval(window.feedTimer);closeMotorDetail()});
+
   // No reply: retried once, then a manual choice.
   await page.evaluate(()=>{calls.length=0;openMotorDetail(watchedMotors[0]);onNative('telemetryMode',{mode:0,quiet:false,hz:0})});
   await page.waitForTimeout(3200);
@@ -441,6 +483,6 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   assert.equal(await desk.locator('#mvcPhase').textContent(),'未接管');
   assert((await deskCalls()).some(c=>c.op==='stop'));
   assert.deepEqual(deskErrors,[]);
-  console.log('Motor visual control: PID / unwrap / mode specs, CTRL_MODE read via raw feed, MIT / position-speed / velocity / DJI controls, TTL setpoints, limits and every stop path PASS');
+  console.log('Motor visual control: PID / unwrap / mode specs, CTRL_MODE read via raw feed, MIT / position-speed / velocity / force-position / DJI controls, TTL setpoints, limits and every stop path PASS');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});

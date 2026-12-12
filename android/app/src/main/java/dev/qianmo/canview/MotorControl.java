@@ -19,6 +19,11 @@ final class MotorControl {
     static final int GUARD_REASON_BUSY = 5;
     static final int STREAM_MIN_HZ = 1, STREAM_MAX_HZ = 100;
     static final double DM_KP_MAX = 500, DM_KD_MAX = 5;
+    // Force-position frame (motor-sdk control_pos_force): float position, then u16
+    // speed limit ×100 and u16 current limit (per unit of the drive's maximum) ×10000,
+    // both 0–10000; so the speed limit is at most 100 rad/s.
+    static final double DM_FORCEPOS_V_MAX = 100;
+    static final int DM_FORCEPOS_SCALE_V = 100, DM_FORCEPOS_SCALE_I = 10000;
     // Host control loops send setpoints with a TTL; see MotorSession.setpoint.
     static final int SETPOINT_TTL_MIN_MS = 50, SETPOINT_TTL_MAX_MS = 2000;
     static final int DM_CTRL_MODE_RID = 0x0A, DM_PARAMETER_ID = 0x7FF;
@@ -107,6 +112,7 @@ final class MotorControl {
         if ("mit".equals(mode)) return 0;
         if ("posvel".equals(mode)) return 0x100;
         if ("velocity".equals(mode)) return 0x200;
+        if ("forcepos".equals(mode)) return 0x300;
         return -1;
     }
 
@@ -166,7 +172,7 @@ final class MotorControl {
             family = "dm";
             group = slot = 0;
             int offset = dmModeOffset(mode);
-            if (offset < 0) throw new IllegalArgumentException("该达妙模式暂不支持开发者控制（支持 MIT、位置速度、速度）");
+            if (offset < 0) throw new IllegalArgumentException("该达妙模式暂不支持开发者控制（支持 MIT、位置速度、速度、力位混合）");
             this.mode = mode;
             if (id < 1 || id > 0x7FE || id + offset > 0x7FE) throw new IllegalArgumentException("达妙电机 ID 超出范围");
             this.pMax = limitValue(pMax, "P_MAX");
@@ -216,6 +222,13 @@ final class MotorControl {
                 float position = (float) number(values, "p", -pMax, pMax, "位置");
                 float speed = (float) number(values, "v", 0, vMax, "速度上限");
                 return new Frame(commandId(), ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putFloat(position).putFloat(speed).array());
+            }
+            if ("forcepos".equals(mode)) {
+                float position = (float) number(values, "p", -pMax, pMax, "位置");
+                double speed = number(values, "v", 0, Math.min(vMax, DM_FORCEPOS_V_MAX), "速度上限");
+                double current = number(values, "i", 0, 1, "电流上限（标幺值）");
+                return new Frame(commandId(), ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putFloat(position)
+                    .putShort((short) Math.round(speed * DM_FORCEPOS_SCALE_V)).putShort((short) Math.round(current * DM_FORCEPOS_SCALE_I)).array());
             }
             int p = toUint(number(values, "p", -pMax, pMax, "位置"), -pMax, pMax, 16);
             int v = toUint(number(values, "v", -vMax, vMax, "速度"), -vMax, vMax, 12);

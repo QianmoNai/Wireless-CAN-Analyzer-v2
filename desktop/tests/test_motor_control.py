@@ -151,10 +151,31 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(t.setpoint(dict(p=1.0, v=2.0)), (0x103, struct.pack('<ff', 1.0, 2.0)))
         with self.assertRaises(ValueError):
             t.setpoint(dict(p=1.0, v=-1))
-        for bad in (dict(DM, mode='forcepos'), dict(DM, profile='dm_imu_l1'), dict(DM, profile='gm3510'),
+        for bad in (dict(DM, mode='hybrid'), dict(DM, profile='dm_imu_l1'), dict(DM, profile='gm3510'),
                     dict(DM, canPort=3), dict(DM, id=0x7ff), dict(DM, limits=None)):
             with self.assertRaises(ValueError):
                 mc.Target(bad)
+
+    def test_dm_force_position_frame(self):
+        # motor-sdk control_pos_force: float position, u16 speed ×100, u16 current per unit ×10000.
+        t = mc.Target(dict(DM, mode='forcepos', id=3))
+        self.assertEqual(t.setpoint(dict(p=0.12, v=1.5, i=0.2)), (0x303, struct.pack('<fHH', 0.12, 150, 2000)))
+        self.assertEqual(t.stop_frame(), (0x303, b'\xff' * 7 + b'\xfd'))
+        self.assertEqual(t.enable_frame(), (0x303, b'\xff' * 7 + b'\xfc'))
+        # Half up, like Math.round on Android.
+        self.assertEqual(t.setpoint(dict(p=0, v=0.125, i=0.00005))[1][4:], struct.pack('<HH', 13, 1))
+        self.assertEqual(t.setpoint(dict(p=-12.5, v=30, i=1))[1][4:], struct.pack('<HH', 3000, 10000))
+        for bad in (dict(p=0, v=-0.1, i=0.1), dict(p=0, v=30.1, i=0.1), dict(p=0, v=1, i=1.01), dict(p=0, v=1, i=-0.1),
+                    dict(p=12.6, v=1, i=0.1), dict(p=0, v=1)):
+            with self.assertRaises(ValueError):
+                t.setpoint(bad)
+        # The u16 speed field caps the limit at 100 rad/s even when V_MAX is larger.
+        wide = mc.Target(dict(DM, mode='forcepos', id=3, limits=dict(p=12.5, v=200, t=10)))
+        self.assertEqual(wide.setpoint(dict(p=0, v=100, i=0))[1][4:6], struct.pack('<H', 10000))
+        with self.assertRaises(ValueError):
+            wide.setpoint(dict(p=0, v=100.01, i=0))
+        with self.assertRaises(ValueError):
+            mc.Target(dict(DM, mode='forcepos', id=0x4FF))
 
     def test_dji_group_frames(self):
         t = mc.Target(dict(profile='c620', id=6, canPort=1))

@@ -21,7 +21,7 @@ function motor(raw){
  }
  return m;
 }
-const TUNING_MODES={dm:['mit','velocity','posvel'],dji:['dji']},TUNING_KINDS=['torque','speed','position'],TUNING_MAX=1e6;
+const TUNING_MODES={dm:['mit','velocity','posvel','forcepos'],dji:['dji']},TUNING_KINDS=['torque','speed','position'],TUNING_MAX=1e6;
 // One motor's tuning for one drive mode. Unknown fields are dropped.
 function tuningEntry(raw){
  obj(raw,'控制参数');const t={};

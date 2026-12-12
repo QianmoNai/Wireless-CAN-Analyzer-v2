@@ -65,6 +65,19 @@ public final class MotorControlTest {
         check(f.id == 0x103 && hex(f.data).equals("0000c03f00000040"), "position-speed float pair");
         check(posvel.stopFrame().id == 0x103, "special commands use the mode-offset ID");
         refused(() -> posvel.setpoint(values("p", 1, "v", -1)), "negative speed limit");
+        MotorControl.Target forcepos = new MotorControl.Target("dm4310", 1, 3, "forcepos", 12.5, 30, 10);
+        f = forcepos.setpoint(values("p", 0.12, "v", 1.5, "i", 0.2));
+        check(f.id == 0x303 && hex(f.data).equals("8fc2f53d9600d007"), "force-position: float position, u16 speed x100, u16 current x10000");
+        check(forcepos.stopFrame().id == 0x303 && hex(forcepos.enableFrame().data).equals("fffffffffffffffc"), "force-position specials at 0x300 + ID");
+        f = forcepos.setpoint(values("p", 0, "v", 0.125, "i", 0.00005));
+        check(hex(f.data).equals("000000000d000100"), "force-position rounds half up like desktop");
+        refused(() -> forcepos.setpoint(values("p", 0, "v", 30.1, "i", 0.1)), "force-position speed above V_MAX");
+        refused(() -> forcepos.setpoint(values("p", 0, "v", 1, "i", 1.01)), "force-position current above 1");
+        refused(() -> forcepos.setpoint(values("p", 0, "v", 1)), "force-position missing current");
+        MotorControl.Target wide = new MotorControl.Target("dm4310", 1, 3, "forcepos", 12.5, 200, 10);
+        check(hex(wide.setpoint(values("p", 0, "v", 100, "i", 0)).data).substring(8, 12).equals("1027"), "force-position speed field tops out at 100 rad/s");
+        refused(() -> wide.setpoint(values("p", 0, "v", 100.01, "i", 0)), "force-position speed above 100 rad/s");
+        refused(() -> new MotorControl.Target("dm4310", 1, 0x4FF, "forcepos", 12.5, 30, 10), "force-position ID beyond 0x7FE");
         MotorControl.Target velocity = new MotorControl.Target("dm4310", 1, 3, "velocity", 12.5, 30, 10);
         f = velocity.setpoint(values("v", -3.25));
         check(f.id == 0x203 && hex(f.data).equals("000050c0"), "velocity float");
@@ -81,7 +94,7 @@ public final class MotorControlTest {
 
         refused(() -> new MotorControl.Target("gm3510", 1, 1, null, 0, 0, 0), "GM3510 not controllable");
         refused(() -> new MotorControl.Target("dm_imu_l1", 1, 1, "mit", 1, 1, 1), "IMU not controllable");
-        refused(() -> new MotorControl.Target("dm4310", 1, 1, "forcepos", 1, 1, 1), "force-position not supported");
+        refused(() -> new MotorControl.Target("dm4310", 1, 1, "hybrid", 1, 1, 1), "unknown DM mode not supported");
         refused(() -> new MotorControl.Target("dm4310", 1, 0x700, "velocity", 1, 1, 1), "offset ID beyond 0x7FE");
         refused(() -> new MotorControl.Target("dm_custom", 1, 1, "mit", Double.NaN, 1, 1), "custom limits required");
         refused(() -> new MotorControl.Target("c610", 3, 1, null, 0, 0, 0), "channel");
