@@ -19,7 +19,7 @@ app = shell.QApplication([])
 app.setOrganizationName('Qianmo'); app.setApplicationName('CAN Scope Desktop')
 profile = tempfile.TemporaryDirectory(prefix='can-csv-offline-')
 folder = Path(profile.name)
-window = shell.Window(folder); window.show()
+window = shell.Window(folder); window.tabs.setCurrentWidget(window.views[1]); window.show()
 target = folder/'history.csv'
 errors = []; dialogs = []; finished = False
 report = {'scope': 'offline real Qt WebChannel; synthetic 20000 CAN frames; no hardware'}

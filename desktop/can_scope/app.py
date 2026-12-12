@@ -7,6 +7,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 from .rendering import configure
 configure()
 from shiboken6 import delete, isValid
@@ -222,8 +223,12 @@ class LocalOnly(QWebEngineUrlRequestInterceptor):
 
 
 class Page(QWebEnginePage):
+    def __init__(self, profile, parent, entry='index.html'):
+        super().__init__(profile, parent)
+        self.entry = entry
+
     def acceptNavigationRequest(self, url, kind, main):
-        return url.scheme() == 'file' and Path(url.toLocalFile()).resolve() == (ASSETS/'index.html').resolve()
+        return url.scheme() == 'file' and Path(url.toLocalFile()).resolve() == (ASSETS/self.entry).resolve()
 
     def javaScriptConsoleMessage(self, level, message, line, source):
         # No payloads or credentials are printed to the terminal.
@@ -255,6 +260,10 @@ class Bridge(QObject):
             elif name == 'home':
                 self.window.views[self.slot].page().runJavaScript("showTab('motor')")
                 self.window.runtime.call(self.slot, 'leaveDetail', [])
+                self.window.show_home()
+            elif name == 'dashboard':
+                self.window.home_snapshot(self.slot, args)
+                self.window.runtime.call(self.slot, name, args)
             elif name == 'setDeveloperMode':
                 if len(args) != 1 or type(args[0]) is not bool:
                     raise ValueError('开发者模式参数无效')
@@ -279,10 +288,51 @@ class Bridge(QObject):
                 if args:
                     raise ValueError('Wi-Fi 扫描参数无效')
                 self.window.runtime.call(self.slot, name, args)
-            elif name in ('setMonitorVisible', 'connectionMode', 'networkState', 'wifiConfigure', 'connectLan', 'showDetail', 'leaveDetail', 'dashboard', 'scan', 'connect', 'disconnect', 'setPolling', 'send', 'manual', 'delivered', 'reconnect', 'deviceSettings', 'blePair', 'uartSend', 'uartCancel', 'motorControl'):
+            elif name in ('setMonitorVisible', 'connectionMode', 'networkState', 'wifiConfigure', 'connectLan', 'showDetail', 'leaveDetail', 'scan', 'connect', 'disconnect', 'setPolling', 'send', 'manual', 'delivered', 'reconnect', 'deviceSettings', 'blePair', 'uartSend', 'uartCancel', 'motorControl'):
                 self.window.runtime.call(self.slot, name, args)
         except Exception as e:
             self.window.deliver(self.slot, 'error', json.dumps(dict(message=str(e))))
+
+
+class HomeBridge(QObject):
+    """Native side of the shared home.html (Android's HomeAndroid interface)."""
+    METHODS = ('addChannel', 'connectAll', 'openChannel', 'openMotor', 'editMotor', 'deleteMotor',
+               'checkAppUpdate', 'installLocalApk')
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+
+    @Slot(str, str)
+    def call(self, name, payload):
+        window = self.window
+        if window.closing or window.home_view is None or window.home_view.bridge is not self:
+            return
+        try:
+            if len(payload) > 4096:
+                raise ValueError('操作数据过大')
+            args = json.loads(payload)
+            if not isinstance(args, list) or name not in self.METHODS:
+                raise ValueError('首页操作无效')
+            if name == 'addChannel':
+                window.add_and_select_channel()
+            elif name == 'connectAll':
+                window.connect_all_channels()
+            elif name == 'checkAppUpdate':
+                window.app_updater.check()
+            elif name == 'installLocalApk':
+                window.app_updater.install_local()
+            elif name == 'openChannel':
+                if len(args) != 1 or type(args[0]) is not int or args[0] not in window.views:
+                    raise ValueError('设备不存在')
+                window.open_channel(args[0])
+            else:
+                if (len(args) != 2 or type(args[0]) is not int or not isinstance(args[1], str)
+                        or args[1] not in [m.get('key') for m in window.home_rows.get(args[0], ([], 0))[0]]):
+                    raise ValueError('电机不在当前列表，请刷新后重试')
+                window.home_motor_action(name, args[0], args[1])
+        except Exception as e:
+            window.statusBar().showMessage(str(e), 8000)
 
 
 def script(name, source, point):
@@ -332,6 +382,11 @@ class Window(QMainWindow):
         self.chart_restore_generation = 0
         self.chart_restore_pending = None
         self.views = {}
+        # Cross-device home tab (shared android home.html), always first.
+        self.home_view = None
+        self.home_ready = False
+        self.home_rows = {}
+        self.home_dirty = False
         self.removing_slot = None
         self.profiles = []
         self.folder = folder
@@ -346,7 +401,7 @@ class Window(QMainWindow):
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
         self.add_channel_action = toolbar.addAction('＋ 添加设备', self.add_and_select_channel)
-        toolbar.addAction('重连当前设备', lambda: self.runtime.call(self.current_slot(), 'reconnect', []))
+        self.reconnect_action = toolbar.addAction('重连当前设备', lambda: self.runtime.call(self.current_slot(), 'reconnect', []))
         self.delete_channel_action = toolbar.addAction('删除当前设备', self.delete_current_channel)
         self.delete_channel_action.setToolTip('断开并移除当前设备，保留本地配置')
         toolbar.widgetForAction(self.add_channel_action).setObjectName('primaryAction')
@@ -404,6 +459,11 @@ class Window(QMainWindow):
         hints = app_instance.styleHints() if app_instance is not None else None
         if hints is not None and hasattr(hints, 'colorSchemeChanged'):
             hints.colorSchemeChanged.connect(self._on_system_theme_changed)
+        self.create_home()
+        self.home_timer = QTimer(self)
+        self.home_timer.setInterval(250)
+        self.home_timer.timeout.connect(self.flush_home)
+        self.home_timer.start()
         for slot in self.saved_slots():
             self.create_channel(slot)
 
@@ -428,12 +488,155 @@ class Window(QMainWindow):
 
     def current_slot(self):
         view = self.tabs.currentWidget()
-        return view.bridge.slot if view is not None else None
+        return view.bridge.slot if view is not None and view is not self.home_view else None
+
+    def home_active(self):
+        return self.home_view is not None and self.tabs.currentWidget() is self.home_view
 
     def update_channel_actions(self):
         available = self.removing_slot is None
+        device = not self.home_active()
         self.add_channel_action.setEnabled(available and len(self.views) < 4)
-        self.delete_channel_action.setEnabled(available and len(self.views) > 1)
+        self.delete_channel_action.setEnabled(available and device and len(self.views) > 1)
+        self.reconnect_action.setEnabled(device)
+
+    def create_home(self):
+        profile = QWebEngineProfile('can-scope-home', self)
+        profile.setPersistentStoragePath(str(self.folder/'web-home'))
+        profile.setCachePath(str(self.folder/'cache-home'))
+        profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
+        interceptor = LocalOnly(profile)
+        profile.setUrlRequestInterceptor(interceptor)
+        profile.interceptor = interceptor
+        profile.downloadRequested.connect(lambda download: download.cancel())
+        self.profiles.append(profile)
+        view = QWebEngineView(self)
+        page = Page(profile, self, 'home.html')
+        view.setPage(page)
+        page.setBackgroundColor(QColor(getattr(self, '_ios_theme_bg', None) or IOS_PALETTES[self._ios_theme_name or 'light']['bg']))
+        page.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+        page.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
+        page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
+        channel = QWebChannel(page)
+        bridge = HomeBridge(self)
+        channel.registerObject('desktop', bridge)
+        page.setWebChannel(channel)
+        view.channel, view.bridge = channel, bridge
+        resource = QFile(':/qtwebchannel/qwebchannel.js')
+        resource.open(QIODevice.OpenModeFlag.ReadOnly)
+        bootstrap = bytes(resource.readAll()).decode()
+        bootstrap += '\nwindow.CAN_SCOPE_VERSION=' + json.dumps(__version__) + ';\n'
+        bootstrap += '''
+        const homeQueue=[];let homeNative=null;
+        const homeSend=(name,args)=>{if(homeNative)homeNative.call(name,JSON.stringify(args));else if(homeQueue.length<64)homeQueue.push([name,args]);};
+        window.HomeAndroid=Object.freeze(Object.fromEntries(METHODS.map(name=>[name,(...args)=>homeSend(name,args)])));
+        new QWebChannel(qt.webChannelTransport, channel=>{homeNative=channel.objects.desktop;for(const [name,args] of homeQueue)homeNative.call(name,JSON.stringify(args));homeQueue.length=0;});
+        '''.replace('METHODS', json.dumps(list(HomeBridge.METHODS)))
+        page.scripts().insert(script('native', bootstrap, QWebEngineScript.InjectionPoint.DocumentCreation))
+        page.scripts().insert(script('desktopHome', (SOURCE/'desktop_home.js').read_text('utf8'), QWebEngineScript.InjectionPoint.DocumentReady))
+        self.home_view = view
+        self.watch_drops(view)
+        self.tabs.insertTab(0, view, '首页')
+        view.loadStarted.connect(lambda: setattr(self, 'home_ready', False))
+        view.loadFinished.connect(self.home_loaded)
+        view.setUrl(QUrl.fromLocalFile(str(ASSETS/'home.html')))
+
+    def home_loaded(self, ok):
+        if self.home_view is None:
+            return
+        self.watch_drops(self.home_view)
+        self.home_ready = ok
+        if ok:
+            self.home_theme()
+            self.home_dirty = True
+            self.flush_home()
+
+    def home_theme(self):
+        if self.home_ready and self.home_view is not None:
+            self.home_view.page().runJavaScript(
+                f'applyAppTheme({json.dumps(self._ios_theme_mode)},{{force:true,persist:false}});'
+                f'applyAppAccent({json.dumps(self._ios_theme_accent)},{{persist:false}});'
+                f'applyAppAppearance({json.dumps(self._ios_appearance)});')
+
+    def home_snapshot(self, slot, args):
+        if len(args) != 1 or not isinstance(args[0], str):
+            raise ValueError('电机列表无效')
+        rows = json.loads(args[0])
+        if not isinstance(rows, list) or len(rows) > 32 or any(not isinstance(m, dict) or not isinstance(m.get('key'), str) for m in rows):
+            raise ValueError('电机列表无效')
+        self.home_rows[slot] = (rows, time.monotonic())
+        self.home_dirty = True
+
+    def home_channels(self):
+        now = time.monotonic()
+        labels = {'ready': '已连接', 'connecting': '连接中', 'scanning': '扫描中'}
+        modes = {'usb': 'USB', 'ble': '蓝牙', 'wifi': 'Wi-Fi'}
+        channels = []
+        for slot in sorted(self.views):
+            state = self.channel_states.get(slot, {})
+            value = state.get('value', 'idle')
+            rows, received = self.home_rows.get(slot, ([], now))
+            mode = modes.get(state.get('transport') or self.channel_modes.get(slot), '')
+            label = labels.get(value, '未连接')
+            channels.append(dict(slot=slot, name=state.get('name') or 'ESP32-CAN', connected=value == 'ready',
+                                 connecting=value == 'connecting', label=(mode+' · ' if mode else '')+label,
+                                 connectionMessage=state.get('message', ''), motors=rows,
+                                 age=max(0, round((now-received)*1000))))
+        return channels
+
+    def flush_home(self):
+        if self.closing or not self.home_ready or not self.home_active():
+            return
+        now = time.monotonic()
+        if now - getattr(self, 'home_polled', 0) >= 1:
+            # Device pages are hidden while home is shown and Chromium may
+            # throttle their own 1 s publish timer; ask from the native side.
+            self.home_polled = now
+            for slot in self.ready:
+                self.views[slot].page().runJavaScript('window.publishDashboard&&publishDashboard()')
+        if not self.home_dirty:
+            return
+        self.home_dirty = False
+        self.home_view.page().runJavaScript(f'window.updateHome({json.dumps(self.home_channels(), ensure_ascii=False)})')
+
+    def show_home(self):
+        if self.home_view is not None:
+            self.tabs.setCurrentWidget(self.home_view)
+
+    def open_channel(self, slot, source="showTab('motor');window.scrollTo(0,0)"):
+        view = self.views.get(slot)
+        if view is None:
+            return
+        self.tabs.setCurrentWidget(view)
+        view.page().runJavaScript(source)
+
+    def home_motor_action(self, name, slot, key):
+        quoted = json.dumps(key)
+        if name == 'openMotor':
+            self.open_channel(slot, f'window.dashboardOpen({quoted})')
+        elif name == 'editMotor':
+            self.open_channel(slot, f'window.dashboardEdit({quoted})')
+        elif name == 'deleteMotor':
+            motor = next(m for m in self.home_rows[slot][0] if m.get('key') == key)
+            if not self.confirm_action('删除电机？',
+                    f'设备 {slot} · {motor.get("name", "")}\n电机 ID {motor.get("id", "")} · 反馈 {motor.get("feedbackId", "")}'
+                    '\n\n删除此电机的监控配置并停止持续查询。不会发送电机停机或失能指令。', '删除', destructive=True):
+                return
+            view = self.views.get(slot)
+            if view is None or self.removing_slot == slot:
+                self.statusBar().showMessage('设备配置已变化，请重试', 5000)
+                return
+            view.page().runJavaScript(f'window.dashboardDelete({quoted})',
+                                      lambda message: self.statusBar().showMessage(str(message or '删除未完成，请重试'), 5000))
+
+    def connect_all_channels(self):
+        targets = [slot for slot in sorted(self.views)
+                   if self.channel_states.get(slot, {}).get('value') not in ('ready', 'connecting') and slot != self.removing_slot]
+        for slot in targets:
+            self.runtime.call(slot, 'reconnect', [])
+        message = ('正在连接设备 '+'、'.join(map(str, targets))+' 上次成功连接的分析仪…') if targets else '所有设备均已连接或正在连接'
+        if self.home_ready:
+            self.home_view.page().runJavaScript(f'window.reconnectStatus({json.dumps(dict(busy=False, message=message), ensure_ascii=False)})')
 
     def set_chart_fullscreen(self, slot, enabled):
         if enabled:
@@ -542,8 +745,8 @@ class Window(QMainWindow):
         """)
         bg_color = QColor(t['bg'])
         self._ios_theme_bg = t['bg']
-        for view in getattr(self, 'views', {}).values():
-            if isValid(view):
+        for view in (*getattr(self, 'views', {}).values(), getattr(self, 'home_view', None)):
+            if view is not None and isValid(view):
                 view.page().setBackgroundColor(bg_color)
         return resolved_mode
 
@@ -568,24 +771,38 @@ class Window(QMainWindow):
             # The native tab change owns this transition. A hidden page's
             # later visibility callback cannot close another tab's fullscreen.
             self.views[previous].page().runJavaScript('closeDetailChartFullscreen(false)')
-        for slot in self.views:
+        home = self.home_active()
+        for slot, view in self.views.items():
+            if home:
+                # Like Android's showHome: no channel keeps a detail stream.
+                view.page().runJavaScript('window.closeMotorDetail&&closeMotorDetail(false)')
+                self.runtime.call(slot, 'leaveDetail', [])
+            self.runtime.call(slot, 'setHomeVisible', [home])
             self.runtime.call(slot, 'setChannelVisible', [slot == active])
+        if home:
+            self.home_dirty = True
+            self.flush_home()
+        if hasattr(self, 'reconnect_action'):
+            self.update_channel_actions()
         self.refresh_connection_status()
         self.refresh_zoom()
 
+    def active_view(self):
+        return self.home_view if self.home_active() else self.views.get(self.current_slot())
+
     def refresh_zoom(self):
-        view = self.views.get(self.current_slot())
+        view = self.active_view()
         if view is not None:
             self.zoom_action.setText(f'{round(view.zoomFactor()*100)}%')
 
     def set_active_zoom(self, factor):
-        view = self.views.get(self.current_slot())
+        view = self.active_view()
         if view is not None:
             view.setZoomFactor(max(.75, min(2.0, factor)))
             self.refresh_zoom()
 
     def adjust_zoom(self, direction):
-        view = self.views.get(self.current_slot())
+        view = self.active_view()
         if view is None:
             return
         current = view.zoomFactor()
@@ -600,6 +817,9 @@ class Window(QMainWindow):
         if state:
             mode = {'usb':'USB直连', 'ble':'蓝牙', 'wifi':'Wi-Fi'}.get(state.get('transport'), '')
             self.statusBar().showMessage(f'设备 {slot} · {mode} · '+state.get('message', ''))
+        elif self.home_active():
+            connected = sum(1 for slot in self.views if self.channel_states.get(slot, {}).get('value') == 'ready')
+            self.statusBar().showMessage(f'首页 · {connected} / {len(self.views)} 设备已连接')
         else:
             self.statusBar().showMessage('就绪')
 
@@ -641,9 +861,9 @@ class Window(QMainWindow):
         self.statusBar().showMessage('开发者模式已开启：可在电机详情页「开发者模式」标签控制电机' if enabled else '开发者模式已关闭', 8000)
 
     def delete_current_channel(self):
-        if len(self.views) <= 1 or self.removing_slot is not None:
-            return
         slot = self.current_slot()
+        if slot is None or len(self.views) <= 1 or self.removing_slot is not None:
+            return
         if slot in self.ota_requests:
             self.statusBar().showMessage('请等待固件升级完成后再删除设备')
             return
@@ -687,6 +907,8 @@ class Window(QMainWindow):
         page = view.page()
         profile = page.profile()
         del self.views[slot]
+        self.home_rows.pop(slot, None)
+        self.home_dirty = True
         self.ready.discard(slot)
         self.channel_states.pop(slot, None)
         self.channel_modes.pop(slot, None)
@@ -754,9 +976,11 @@ class Window(QMainWindow):
         page.scripts().insert(script('motorControl', (SOURCE/'motor_control.js').read_text('utf8'), QWebEngineScript.InjectionPoint.DocumentReady))
         self.views[slot] = view
         self.watch_drops(view)
-        tab_index = sorted(self.views).index(slot)
+        tab_index = sorted(self.views).index(slot) + (self.home_view is not None)
         self.tabs.insertTab(tab_index, view, f'设备 {slot}')
         self.update_channel_actions()
+        self.home_dirty = True
+        self.runtime.call(slot, 'setHomeVisible', [self.home_active()])
         self.runtime.call(slot, 'setChannelVisible', [slot == self.current_slot()])
         view.loadStarted.connect(lambda: self.ready.discard(slot) if self.views.get(slot) is view else None)
         view.loadFinished.connect(lambda ok: self.loaded(slot, ok) if self.views.get(slot) is view else None)
@@ -770,6 +994,7 @@ class Window(QMainWindow):
                 self.deliver(slot, 'theme', json.dumps({'mode': self._ios_theme_mode}))
             raise OSError('无法保存主题设置')
         self.apply_ios_theme(mode)
+        self.home_theme()
         for slot in self.ready:
             self.deliver(slot, 'theme', json.dumps({'mode': mode}))
 
@@ -781,6 +1006,7 @@ class Window(QMainWindow):
             raise OSError('无法保存主题色设置')
         self._ios_theme_accent = accent
         self.apply_ios_theme()
+        self.home_theme()
         for slot in self.ready:
             self.deliver(slot, 'themeAccent', json.dumps({'accent': accent}))
 
@@ -792,6 +1018,7 @@ class Window(QMainWindow):
             raise OSError('无法保存外观设置')
         self._ios_appearance = appearance
         self.apply_ios_theme()
+        self.home_theme()
         for slot in self.ready:
             self.deliver(slot, 'themeAppearance', json.dumps(appearance))
 
@@ -854,6 +1081,7 @@ class Window(QMainWindow):
             self.channel_states[slot] = value
             mode = {'usb':'USB', 'ble':'蓝牙', 'wifi':'Wi-Fi'}.get(value.get('transport'), '')
             self.tabs.setTabText(self.tabs.indexOf(view), f'设备 {slot}'+(f' · {mode} · 已连接' if value['value'] == 'ready' else ''))
+            self.home_dirty = True
             self.refresh_connection_status()
         elif kind == 'error':
             self.statusBar().showMessage(json.loads(payload)['message'], 8000)
@@ -903,6 +1131,9 @@ class Window(QMainWindow):
     def flash_usb(self, path=None):
         title = 'USB 有线烧录'
         slot = self.current_slot()
+        if slot is None:
+            QMessageBox.information(self, title, '请先切换到要烧录的设备标签页。')
+            return
         if slot not in self.views or self.removing_slot == slot or self.closing:
             return
         view = self.views[slot]
@@ -946,6 +1177,9 @@ class Window(QMainWindow):
 
     def update_firmware(self, path=None):
         slot = self.current_slot()
+        if slot is None:
+            QMessageBox.information(self, 'Wi-Fi 固件升级', '请先切换到要升级的设备标签页。')
+            return
         if slot not in self.views or self.removing_slot == slot or self.closing:
             return
         view = self.views[slot]
@@ -1025,9 +1259,11 @@ class Window(QMainWindow):
         self.chart_restore_generation += 1
         self.chart_restore_pending = None
         # Stop WebChannel callbacks before joining workers or destroying Chromium.
-        for view in self.views.values():
-            view.page().setWebChannel(None)
-            view.stop()
+        self.home_timer.stop()
+        for view in (*self.views.values(), self.home_view):
+            if view is not None:
+                view.page().setWebChannel(None)
+                view.stop()
         self.runtime.message.disconnect(self.deliver)
         self.runtime.removed.disconnect(self.channel_removed)
         try:
@@ -1071,9 +1307,9 @@ def main():
     if options.smoke:
         print("Smoke event loop exited", flush=True)
     # Destroy pages before profiles so Chromium releases its storage handles.
-    for view in window.views.values():
-        page = view.page()
-        if isValid(page):
+    for view in (*window.views.values(), window.home_view):
+        page = view.page() if view is not None else None
+        if page is not None and isValid(page):
             delete(page)
     for profile in window.profiles:
         if isValid(profile):

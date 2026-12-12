@@ -18,7 +18,7 @@ options.output.parent.mkdir(parents=True, exist_ok=True)
 app = QApplication([])
 app.setOrganizationName('Qianmo'); app.setApplicationName('CAN Scope Desktop')
 profile = tempfile.TemporaryDirectory(prefix='can-zoom-offline-')
-window = Window(Path(profile.name)); window.add_channel(); window.show()
+window = Window(Path(profile.name)); window.tabs.setCurrentWidget(window.views[1]); window.add_channel(); window.show()
 report = {'scope': 'offline real Qt shortcuts, synthetic samples; no hardware', 'checks': {}}
 finished = False
 
@@ -47,7 +47,7 @@ def begin():
 
 def key(keycode, after):
     window.activateWindow()
-    view = window.views[window.tabs.currentIndex()+1]
+    view = window.views[window.current_slot()]
     view.setFocus()
     QTest.keyClick(view.focusProxy() or view, keycode, Qt.KeyboardModifier.ControlModifier)
     QTimer.singleShot(150, after)
@@ -65,9 +65,9 @@ def enlarged():
 
 def enlarged_width(width):
     report['checks']['viewport_scaled'] = width < report['width_before']
-    window.tabs.setCurrentIndex(1)
+    window.tabs.setCurrentWidget(window.views[2])
     report['checks']['second_channel_independent'] = window.views[2].zoomFactor() == 1 and window.zoom_action.text() == '100%'
-    window.tabs.setCurrentIndex(0)
+    window.tabs.setCurrentWidget(window.views[1])
     report['checks']['first_channel_retained'] = window.zoom_action.text() == '110%'
     key(Qt.Key.Key_Minus, reduced)
 

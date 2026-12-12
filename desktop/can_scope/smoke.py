@@ -23,6 +23,8 @@ def run(app, window, output):
         if 1 not in window.ready:
             QTimer.singleShot(200, begin)
             return
+        checks['homeFirst'] = window.tabs.currentWidget() is window.home_view and window.tabs.tabText(0) == '首页'
+        window.tabs.setCurrentWidget(window.views[1])
         window.add_channel()
         frame=bytearray(can_command(0x201,bytes([0x10,0,0,0x60,0,0x20,42,0])))
         frame[1]=1
@@ -208,8 +210,24 @@ def run(app, window, output):
         })()'''
         def done(value):
             checks['manual_results']=json.loads(value or '{}')
-            isolation()
+            home()
         js(code,done)
+    def home():
+        # The detail page's 「← 首页」 returns to the cross-device home tab.
+        js("showTab('motor');document.querySelector('#desktopMotors button').click();true;",
+           lambda _: QTimer.singleShot(300, lambda: js("detailHome();true;", lambda _: QTimer.singleShot(1500, home_checked))))
+    def home_checked():
+        code = """JSON.stringify({cards:document.querySelectorAll('#cards .motor').length,
+          channels:document.querySelectorAll('#channels .channel').length,
+          source:(document.querySelector('#cards .source')||{}).textContent||'',
+          backupHidden:document.getElementById('exportConfig').closest('details').hidden})"""
+        def done(value):
+            checks['home']=dict(json.loads(value or '{}'), active=window.home_active(),
+                                deleteDisabled=not window.delete_channel_action.isEnabled())
+            capture('-home')
+            window.tabs.setCurrentWidget(window.views[1])
+            isolation()
+        window.home_view.page().runJavaScript(code, done)
     def isolation():
         if 2 not in window.ready:
             failure('second channel did not load')
@@ -247,7 +265,7 @@ def run(app, window, output):
             if 3 in window.views:
                 QTimer.singleShot(50, removed)
                 return
-            checks['channelDeletion'] = sorted(window.views) == [1, 2] and window.tabs.count() == 2
+            checks['channelDeletion'] = sorted(window.views) == [1, 2] and window.tabs.count() == 3
             finish()
         removed()
     def finish():
@@ -261,6 +279,8 @@ def run(app, window, output):
         output.with_suffix('.json').write_text(json.dumps(report,ensure_ascii=False,indent=2), encoding='utf-8')
         ok=(not window.js_errors and checks.get('isolated') and checks.get('overview',{}).get('cards')==1 and checks.get('detail',{}).get('samples')==50 and checks.get('detail',{}).get('connectionHidden') and checks.get('detail',{}).get('toolsHidden') and checks.get('detail',{}).get('sampleCompact') and checks.get('live',{}).get('visible'))
         ok=ok and checks.get('usbFlasher') is True
+        home=checks.get('home',{})
+        ok=ok and checks.get('homeFirst') and home.get('active') and home.get('deleteDisabled') and home.get('cards')==1 and home.get('channels')==2 and home.get('backupHidden') and home.get('source','').startswith('设备 1 ·')
         ok=ok and checks.get('overview',{}).get('version')==__version__ and ('Desktop '+__version__+' ·') in checks.get('overview',{}).get('versionLabel','')
         settings = checks.get('appSettings', {})
         ok=ok and all(settings.get(key) for key in ('visible', 'localControls', 'deviceControls'))

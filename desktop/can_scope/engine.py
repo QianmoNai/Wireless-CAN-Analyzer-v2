@@ -94,6 +94,9 @@ class Channel:
         self.applied_mode = 0
         self.monitor_visible = True
         self.channel_visible = True
+        # The cross-device home tab shows every channel's online/temperature
+        # summary, so each channel keeps its full roster in quiet mode there.
+        self.home_visible = False
         self.subscription = None
         self.applied_roster = []
         self.capabilities = 0
@@ -166,7 +169,7 @@ class Channel:
         state.finish('cancelled_before_commit', message+('；本次未写入设备' if name == 'usbFlash' else '；本次未提交启动切换'))
         self.emit('otaResult', dict(state.payload(), operation=args[1] if len(args)>1 else 0))
 
-    UI_NOTIFICATIONS = ('dashboard', 'setMonitorVisible', 'setChannelVisible', 'showDetail', 'leaveDetail')
+    UI_NOTIFICATIONS = ('dashboard', 'setMonitorVisible', 'setChannelVisible', 'setHomeVisible', 'showDetail', 'leaveDetail')
 
     def update_ui_state(self, name, args):
         """Validate and retain desired state without writing to the device."""
@@ -191,10 +194,11 @@ class Channel:
             if self.detail and self.detail not in keys:
                 self.detail = ''
                 changed = True
-        elif name in ('setMonitorVisible', 'setChannelVisible'):
+        elif name in ('setMonitorVisible', 'setChannelVisible', 'setHomeVisible'):
             if len(args) != 1 or type(args[0]) is not bool:
                 raise ValueError('页面状态无效')
-            field = 'monitor_visible' if name == 'setMonitorVisible' else 'channel_visible'
+            field = {'setMonitorVisible': 'monitor_visible', 'setChannelVisible': 'channel_visible',
+                     'setHomeVisible': 'home_visible'}[name]
             changed = getattr(self, field) != args[0]
             setattr(self, field, args[0])
         elif name == 'showDetail':
@@ -833,7 +837,11 @@ class Channel:
         if not self.capabilities & 64:
             return
         detail_rows = [m for m in self.roster if m['key'] == self.detail] if self.detail else []
-        if port_feedback and self.channel_visible:
+        if self.home_visible:
+            # Same as Android's home page: quiet summaries for the full roster,
+            # or the raw feed when the roster needs per-port feedback.
+            mode, rows = (0, []) if port_feedback else (1, self.roster)
+        elif port_feedback and self.channel_visible:
             mode, rows = 0, []
         elif not self.channel_visible:
             mode, rows = (3 if supported else 1), []

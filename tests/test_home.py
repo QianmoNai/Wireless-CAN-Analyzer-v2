@@ -61,7 +61,7 @@ with sync_playwright() as p:
  channels[0]['motors'][0]['connectionStatus']='offline';channels[1]['connected']=False;channels[1]['label']='未连接'
  home.evaluate('updateHome',channels)
  assert '超时' in home.locator('.motor').first.locator('.status').inner_text()
- assert '蓝牙未连接' in home.locator('.motor').nth(2).locator('.status').inner_text()
+ assert '设备未连接' in home.locator('.motor').nth(2).locator('.status').inner_text()
  home.screenshot(path=str(ROOT/'android/dist/preview-home.png'),full_page=True)
  assert home.evaluate('document.documentElement.scrollWidth<=innerWidth')
  # Missing snapshots never claim a live motor, even if native BLE remains connected.
