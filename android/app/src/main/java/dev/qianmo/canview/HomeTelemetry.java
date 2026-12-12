@@ -34,6 +34,10 @@ final class HomeTelemetry {
  }
  boolean accept(int rev){return rev==revision&&!dirty&&index>sent.length;}
  void acknowledge(int rev){if(accept(rev))awaiting=false;}
+ /** True only after the device acknowledged the current subscription in mode m
+  *  and nothing newer is pending. A re-requested but unchanged subscription is
+  *  not resent, so callers use this instead of waiting for a fresh ACK. */
+ boolean confirmed(int m){return !dirty&&!awaiting&&index>sent.length&&sentMode==m;}
  void failed(){reset();}
  int revision(){return revision;}
  boolean quiet(){return sentMode==1;}

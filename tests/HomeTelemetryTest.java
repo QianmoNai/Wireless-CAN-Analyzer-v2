@@ -52,5 +52,12 @@ public class HomeTelemetryTest {
  context[1]=2;FeedbackQueries.Request.put(context,4,0x7ff);
  check(HomeTelemetry.queuedRawAccept(context,true,true,true,1,17));
  check(!HomeTelemetry.queuedRawAccept(context,true,true,true,2,17));
+ // Monitor reopened while the raw motor view already holds mode 0: an unchanged
+ // subscription is not resent, so the existing ACK must count as confirmation.
+ HomeTelemetry raw=new HomeTelemetry();check(!raw.confirmed(0));raw.configure(0,0,new int[0][]);check(!raw.confirmed(0));
+ p=raw.poll(20000,true);check(p[1]==0x17&&p[2]==0);check(!raw.confirmed(0));raw.acknowledge(raw.revision());check(raw.confirmed(0)&&!raw.confirmed(1));
+ raw.configure(0,0,new int[0][]);check(raw.confirmed(0)&&raw.poll(20100,true)==null);
+ raw.configure(1,0,new int[0][]);check(!raw.confirmed(0)&&!raw.confirmed(1));raw.poll(20200,true);check(!raw.confirmed(1));raw.acknowledge(raw.revision());check(raw.confirmed(1));
+ raw.reset();check(!raw.confirmed(1));raw.poll(20300,true);check(raw.poll(22400,true)!=null&&!raw.confirmed(1));
  System.out.println("PASS: home/detail subscriptions, ordered writes, capability gating, stale ACK, timeout retry, zero motors and strict allowlist.");}
 }
