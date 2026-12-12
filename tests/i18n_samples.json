@@ -1,0 +1,21 @@
+{
+ "保存": "Save",
+ "  保存到设备 ": "  Save to device ",
+ "设备 3": "Device 3",
+ "设备 2 · Wi-Fi · 已连接": "Device 2 · Wi-Fi · Connected",
+ "连接完成：成功 2，失败 1；设备 1：已连接；设备 2：连接失败：超时": "Connection complete: 2 succeeded, 1 failed; Device 1: Connected; Device 2: Connection failed: Timeout",
+ "正在连接设备 1、2 上次成功连接的分析仪…": "Connecting device 1, 2 to the analyzer it last connected to…",
+ "发现新版本 2.1.0（当前 2.0.9）。": "New version 2.1.0 available (current 2.0.9).",
+ "安装包：x.zip，未知大小": "Package: x.zip, Unknown size",
+ "首页 · 1 / 2 设备已连接": "Home · 1 / 2 devices connected",
+ "断开连接并删除设备 3？本地配置将保留，再次添加该编号时可恢复。": "Disconnect and remove device 3? Its local configuration is kept and comes back when you add this number again.",
+ "等待完整帧…": "Waiting for a complete frame…",
+ "Already English": "Already English",
+ "CAN 500 kbps": "CAN 500 kbps",
+ "TX功率上限=20 dBm；BLE实际间隔=7.5 ms": "TX power limit=20 dBm; BLE actual interval=7.5 ms",
+ "设备配网失败，错误码：5": "Device Wi-Fi provisioning failed, error code: 5",
+ "确认操作": "Confirm action",
+ "取消": "Cancel",
+ "语言 · Language": "Language",
+ "跟随系统": "System"
+}

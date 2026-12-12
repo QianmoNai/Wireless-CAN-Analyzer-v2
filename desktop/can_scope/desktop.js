@@ -298,6 +298,10 @@ function desktopCsvPayload(frames){
    if(typeof window.applyAppAppearance==='function')window.applyAppAppearance(d,{persist:false});
    return;
   }
+  if(type==='language'){
+   if(typeof window.applyAppLanguage==='function'&&d)window.applyAppLanguage(d.pref,d.system);
+   return;
+  }
   if(type==='queryMetrics'){
    const m=watchedMotors.find(m=>JSON.stringify(m.config)===d.key);
    if(connected&&m&&m.polling&&!m.queryPending&&m.config.pollHz===d.requested){m.queryMessage=d.message;refreshWatchedMotors()}
