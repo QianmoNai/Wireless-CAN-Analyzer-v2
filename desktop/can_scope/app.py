@@ -683,6 +683,13 @@ class Window(QMainWindow):
         elif kind == 'error' and slot in self.home_reconnect_refine:
             self.home_reconnect_refine.discard(slot)
             self.home_reconnect[slot] = '连接失败：' + str(value.get('message', ''))
+        elif self.home_reconnect_busy():
+            # Other devices are still connecting: keep their progress, busy
+            # state and timeout; only note a finished device that dropped.
+            if kind == 'state' and progress == '已连接' and value.get('value') != 'ready':
+                self.home_reconnect[slot] = '连接后又断开'
+            else:
+                return
         elif kind == 'state' and (self.home_reconnect or self.home_reconnect_notice):
             # A later connect / drop makes the finished round's summary stale.
             self.home_reconnect = {}

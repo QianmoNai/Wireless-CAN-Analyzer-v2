@@ -71,6 +71,10 @@ class Channel:
         self.ready = False
         self.epoch = 0
         self.name = self.saved.get('name', 'ESP32-CAN')
+        # Which analyzer the cached name belongs to, and the connection epoch
+        # in which the current connection reported its own name.
+        self.name_target = self.saved.get('name_target', '')
+        self.name_epoch = -1
         self.address = self.saved.get('address', '')
         self.devices = {}
         self.commands = asyncio.Queue(32)
@@ -152,7 +156,7 @@ class Channel:
         return self.token
 
     def persist(self):
-        self.saved.update(mode=self.mode, name=self.name, address=self.address)
+        self.saved.update(mode=self.mode, name=self.name, name_target=self.name_target, address=self.address)
         self.save(dict(self.saved))
 
     def state(self, value, message):
@@ -426,6 +430,7 @@ class Channel:
                     self.submit('disconnect', [])
                     self.emit('error', dict(message=message))
             self.state('connecting', '正在连接设备…')
+            name_key = target
             try:
                 if target.startswith('usb:'):
                     self.mode = 'usb'
@@ -434,6 +439,8 @@ class Channel:
                     identity = await usb_identity(target[4:])
                     if expected_usb_identity is not None and identity != expected_usb_identity:
                         raise ConnectionError('USB 设备在连接过程中发生变化，请重新扫描')
+                    if identity is not None:
+                        name_key = 'usb-id:' + json.dumps(identity, sort_keys=True)
                     self.saved['usb_port'] = target[4:]
                     if identity is not None:
                         self.saved['usb_identity'] = identity
@@ -463,6 +470,7 @@ class Channel:
                             await asyncio.sleep(1)
                     self.saved['ip'] = target[5:]
                     if identity:
+                        name_key = 'wifi-id:' + identity
                         self.saved['id'] = identity
                     else:
                         self.saved.pop('id', None)
@@ -474,6 +482,13 @@ class Channel:
                         for key in ('id', 'fp', 'token', 'ip'):
                             self.saved.pop(key, None)
                     self.address = target
+                if name_key != self.name_target and self.name_epoch != generation:
+                    # Another analyzer that has not reported its name yet:
+                    # never carry over the previous analyzer's name.
+                    found = self.devices.get(target)
+                    scanned = found.get('name') if isinstance(found, dict) else getattr(found, 'name', None)
+                    self.name = scanned if isinstance(scanned, str) and 0 < len(scanned) <= 32 else 'ESP32-CAN'
+                self.name_target = name_key
                 self.ready = True
                 self.persist()
                 self.state('ready', '已连接')
@@ -922,9 +937,11 @@ class Channel:
             # Same rule as Android: a confirmed name report renames this
             # channel (home tab rows and cards) and is kept for next launch.
             reported = bytes(p[4:4+p[3]]).decode('utf-8', 'replace')
+            self.name_epoch = self.epoch
             if reported != self.name:
                 self.name = reported
-                self.persist()
+                if self.ready:
+                    self.persist()  # Before ready, the connect step persists it with its target.
                 self.emit('deviceName', dict(name=reported))
         waiter = self.waiters.get((kind, u32(p, 16)))
         if waiter and not waiter.done():

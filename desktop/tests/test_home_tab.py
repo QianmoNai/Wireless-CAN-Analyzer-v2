@@ -11,6 +11,11 @@ from can_scope import app
 from can_scope.engine import Channel
 
 
+def name_packet(name, result=0):
+    data = name.encode()
+    return bytes([1, 7, result, len(data)]) + data.ljust(16, b'\0')
+
+
 class HomeReconnectTests(unittest.TestCase):
     def setUp(self):
         self.calls, self.scripts, self.timers = [], [], []
@@ -83,12 +88,74 @@ class HomeReconnectTests(unittest.TestCase):
         self.assertEqual((w.channel_states[1]['name'], w.channel_states[2]['name']), ('Scope-A', 'Scope-B'))
         self.assertTrue(w.home_dirty)
 
+    def test_drop_during_round_keeps_other_progress(self):
+        self.window.connect_all_channels()
+        self.event(1, 'state', value='connecting', message='正在连接设备…')
+        self.event(1, 'state', value='ready', message='已连接')
+        self.event(2, 'state', value='connecting', message='正在连接设备…')
+        # Device 1 drops while device 2 is still connecting.
+        self.event(1, 'state', value='idle', message='已断开连接')
+        status = self.status()
+        self.assertTrue(status['busy'])
+        self.assertEqual(status['message'], '正在连接设备 2 上次成功连接的分析仪…')
+        self.event(2, 'state', value='ready', message='已连接')
+        self.assertEqual(self.status(), dict(busy=False, message='设备 1 连接后又断开；设备 2 已连接'))
+
+    def test_drop_during_round_then_timeout(self):
+        self.window.connect_all_channels()
+        self.event(1, 'state', value='connecting', message='正在连接设备…')
+        self.event(1, 'state', value='ready', message='已连接')
+        self.event(1, 'state', value='idle', message='已断开连接')
+        self.assertTrue(self.status()['busy'])
+        self.timers[-1]()
+        self.assertEqual(self.status(), dict(busy=False, message='设备 1 连接后又断开；设备 2 连接超时'))
+
+
+class ConnectNameTests(unittest.IsolatedAsyncioTestCase):
+    async def connect(self, channel, address, report=None):
+        class Link:
+            def __init__(self, received, lost):
+                self.received = received
+            async def connect(self, *_):
+                if report:
+                    self.received(name_packet(report))
+            async def close(self):
+                pass
+        with patch('can_scope.engine.BleTransport', Link):
+            await channel.handle('connect', [address])
+
+    async def test_cached_name_follows_the_analyzer(self):
+        events, saved = [], []
+        c = Channel(lambda *x: events.append(x), {}, saved.append)
+        await self.connect(c, 'AA', 'Scope-A')
+        self.assertEqual(c.name, 'Scope-A')
+        self.assertEqual(saved[-1]['name'], 'Scope-A')
+        await c.disconnect()
+        # Same analyzer again, no report yet: keep its name.
+        await self.connect(c, 'AA')
+        self.assertEqual(c.name, 'Scope-A')
+        await c.disconnect()
+        # Another analyzer without a report: never show or persist Scope-A.
+        await self.connect(c, 'BB')
+        self.assertEqual(c.name, 'ESP32-CAN')
+        self.assertEqual(saved[-1]['name'], 'ESP32-CAN')
+        self.assertEqual(events[-1][0], 'networkMode')
+        self.assertEqual([v['name'] for k, v in events if k == 'state' and v['value'] == 'ready'][-1], 'ESP32-CAN')
+        c.receive(name_packet('Scope-B'))
+        self.assertEqual((c.name, saved[-1]['name']), ('Scope-B', 'Scope-B'))
+        await c.disconnect()
+        # A report that arrives before ready on another analyzer is kept.
+        await self.connect(c, 'CC', 'Scope-C')
+        self.assertEqual((c.name, saved[-1]['name']), ('Scope-C', 'Scope-C'))
+        await c.close()
+
 
 class ReportedNameTests(unittest.TestCase):
     def test_name_report_renames_and_persists(self):
         events, saved = [], []
         c = Channel(lambda *x: events.append(x), {}, saved.append)
         name = 'Scope-A'.encode()
+        c.ready = True
         c.receive(bytes([1, 7, 0, len(name)]) + name.ljust(16, b'\0'))
         self.assertEqual(c.name, 'Scope-A')
         self.assertEqual(saved[-1]['name'], 'Scope-A')
