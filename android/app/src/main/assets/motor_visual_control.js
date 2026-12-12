@@ -6,7 +6,8 @@
 // Which controls appear depends on the model and, for Damiao, on the drive's
 // current control mode read from CTRL_MODE (RID 0x0A): MIT gets torque, speed
 // and position (speed and position through the host PID, output as MIT torque),
-// velocity mode only speed, position-speed mode only position. DJI C620 / C610
+// velocity mode only speed, position-speed and force-position modes only
+// position (force-position also sends a current limit with every frame). DJI C620 / C610
 // (current) and GM6020 (voltage) get open-loop output, speed and position
 // through the host PID.
 //
@@ -20,6 +21,7 @@
 const KIND_NAMES={torque:'力矩',speed:'转速',position:'位置'};
 const DM_MODES={1:'mit',2:'posvel',3:'velocity',4:'forcepos'};
 const DM_MODE_NAMES={mit:'MIT',posvel:'位置速度',velocity:'速度',forcepos:'力位混合'};
+const ABSOLUTE_POSITION_MODES=['posvel','forcepos'];
 const DJI_MAX={c620:16384,c610:10000,gm6020:25000};
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 
@@ -53,6 +55,12 @@ function spec(config,driveMode){
   defaults:{outLimit:l.t,speedLimit,travel,...pid},note:'速度模式：转速由驱动器闭环，上位机只发送限幅、斜坡后的目标转速。'};
  if(driveMode==='posvel')return{...base,kinds:['position'],host:false,
   defaults:{outLimit:l.t,speedLimit:Math.min(l.v*.2,3),travel:3.14,...pid},note:'位置速度模式：位置由驱动器闭环，速度限幅作为帧内速度上限发送。'};
+ // Force-position frames carry the speed limit ×100 and the current limit (per
+ // unit of the drive's maximum current) ×10000 as u16 0–10000: ≤ 100 rad/s, ≤ 1.
+ if(driveMode==='forcepos'){const vMax=Math.min(l.v,100);return{...base,kinds:['position'],host:false,speedMax:vMax,currentLimit:true,
+  outMax:1,outUnit:'标幺值',outLabel:'电流',
+  defaults:{outLimit:.2,speedLimit:+Math.min(vMax*.2,3).toFixed(3),travel:+Math.min(2*l.p,3.14).toFixed(3),...pid},
+  note:'力位混合模式：位置由驱动器闭环；速度限幅作为帧内速度上限（≤ 100 rad/s）发送，电流上限按驱动器最大电流的标幺值（0–1）发送，限制输出力。'}}
  return{error:'驱动器处于'+(DM_MODE_NAMES[driveMode]||'未知')+'模式，暂不支持可视化控制'};
 }
 
@@ -89,13 +97,18 @@ function step(s,c,st,m,dt){
  if(Math.abs(m.speed)>speedLimit*1.5+(s.family==='dji'?50:.5))st.trip='超速保护：实际转速 '+m.speed.toFixed(1)+' '+s.speedUnit+'，超过限幅 '+speedLimit+' 的 1.5 倍';
  else if(Math.abs(m.pos)>c.travel*1.1+(s.family==='dji'?10:.05))st.trip='行程保护：偏离接管位置 '+m.pos.toFixed(2)+' '+s.posUnit+'，超过 ±'+c.travel;
  let output=0;
+ // The reference itself (not only the target) is clamped into the present
+ // limits before it ramps: narrowing a limit while running takes effect from
+ // the next frame instead of ramping back from outside it.
  if(c.kind==='torque'){
-  st.ref=ramp(st.ref||0,clamp(c.target,-outLimit,outLimit),outLimit*4,dt);output=st.ref;
+  st.ref=ramp(clamp(st.ref||0,-outLimit,outLimit),clamp(c.target,-outLimit,outLimit),outLimit*4,dt);output=st.ref;
  }else if(c.kind==='speed'){
-  st.ref=ramp(Number.isFinite(st.ref)?st.ref:m.speed,clamp(c.target,-speedLimit,speedLimit),Math.max(speedLimit,1e-6)*2,dt);
+  st.ref=ramp(clamp(Number.isFinite(st.ref)?st.ref:m.speed,-speedLimit,speedLimit),clamp(c.target,-speedLimit,speedLimit),Math.max(speedLimit,1e-6)*2,dt);
   if(s.host)output=pidStep(st.speedPid||(st.speedPid={}),c.speed,st.ref-m.speed,m.speed,dt,outLimit);
  }else{
-  st.ref=ramp(Number.isFinite(st.ref)?st.ref:m.pos,clamp(c.target,-c.travel,c.travel),speedLimit*s.degPerUnit,dt);
+  const [lo,hi]=positionWindow(s,c,st);
+  if(!(lo<=hi)){st.trip='行程保护：接管位置 ±行程与 ±P_MAX 没有交集';return null}
+  st.ref=ramp(clamp(Number.isFinite(st.ref)?st.ref:m.pos,lo,hi),clamp(c.target,lo,hi),speedLimit*s.degPerUnit,dt);
   if(s.host){
    st.speedRef=pidStep(st.posPid||(st.posPid={}),c.position,st.ref-m.pos,m.pos,dt,speedLimit);
    output=pidStep(st.speedPid||(st.speedPid={}),c.speed,st.speedRef-m.speed,m.speed,dt,outLimit);
@@ -105,7 +118,15 @@ function step(s,c,st,m,dt){
  if(s.family==='dji')return{raw:Math.round(clamp(output,-outLimit,outLimit))};
  if(s.driveMode==='velocity')return{v:clamp(st.ref,-s.speedMax,s.speedMax)};
  if(s.driveMode==='posvel')return{p:clamp(st.start+st.ref,-s.pMax,s.pMax),v:clamp(speedLimit,0,s.speedMax)};
+ if(s.driveMode==='forcepos')return{p:clamp(st.start+st.ref,-s.pMax,s.pMax),v:clamp(speedLimit,0,s.speedMax),i:outLimit};
  return{p:0,v:0,kp:0,kd:0,t:clamp(output,-outLimit,outLimit)};
+}
+// Position reference window relative to the takeover position: ±travel, and
+// for modes whose frames carry an absolute position also inside ±P_MAX.
+function positionWindow(s,c,st){
+ let lo=-c.travel,hi=c.travel;
+ if(ABSOLUTE_POSITION_MODES.includes(s.driveMode)&&Number.isFinite(st.start)){lo=Math.max(lo,-s.pMax-st.start);hi=Math.min(hi,s.pMax-st.start)}
+ return[lo,hi];
 }
 // +/- step: a power of ten near 1 % of the target span (fine / medium / coarse
 // = ×0.1 / ×1 / ×10), so each press moves the target by a round, small amount.
@@ -134,7 +155,7 @@ const panel=document.createElement('section');panel.className='panel mvc-panel';
 panel.innerHTML='<div class="section-row"><h3>可视化控制 · 开发者模式</h3><span class="chip" id="mvcPhase">未接管</span></div>'+
  '<p class="hint mvc-warning">电机可能突然转动：请固定电机与负载、远离人员，并确保可随时断电。真实电机上的停转尚未验证，请先用小限幅试运行。</p>'+
  '<div class="mvc-mode"><span>驱动器模式</span><b id="mvcDriveMode">—</b><button type="button" class="secondary" id="mvcReadMode">重新读取</button></div>'+
- '<div class="field" id="mvcManualMode" hidden><label for="mvcManualSelect">未读到模式，手动指定驱动器当前模式</label><select id="mvcManualSelect"><option value="">请选择</option><option value="mit">MIT</option><option value="posvel">位置速度</option><option value="velocity">速度</option></select><p class="hint">指定的模式必须与驱动器内一致；不一致时驱动器会忽略给定帧。</p></div>'+
+ '<div class="field" id="mvcManualMode" hidden><label for="mvcManualSelect">未读到模式，手动指定驱动器当前模式</label><select id="mvcManualSelect"><option value="">请选择</option><option value="mit">MIT</option><option value="posvel">位置速度</option><option value="velocity">速度</option><option value="forcepos">力位混合</option></select><p class="hint">指定的模式必须与驱动器内一致；不一致时驱动器会忽略给定帧。</p></div>'+
  '<p class="hint" id="mvcNote"></p><p class="hint mvc-warning" id="mvcBlock" role="status"></p>'+
  '<div class="ios-segmented mvc-kinds" id="mvcKinds" role="group" aria-label="控制方式"></div>'+
  '<div class="mvc-readouts"><div><span>目标</span><b id="mvcTargetValue">—</b></div><div><span>实际</span><b id="mvcActualValue">—</b></div><div><span id="mvcOutputLabel">输出</span><b id="mvcOutputValue">—</b></div></div>'+
@@ -263,7 +284,7 @@ function rebuild(){
  el('mvcNote').textContent=sp.note;
  el('mvcKinds').replaceChildren(...sp.kinds.map(kind=>{const b=document.createElement('button');b.type='button';b.dataset.kind=kind;b.textContent=kind==='torque'?sp.torqueLabel:KIND_NAMES[kind]+'控制';b.onclick=()=>selectKind(kind);return b}));
  el('mvcLimits').innerHTML=
-  (sp.host||settings.kind==='torque'?limitField('mvcOutLimit',sp.outLabel+'限幅 · '+sp.outUnit,settings.outLimit,sp.outMax):'')+
+  (sp.host||sp.currentLimit||settings.kind==='torque'?limitField('mvcOutLimit',sp.outLabel+'限幅 · '+sp.outUnit,settings.outLimit,sp.outMax):'')+
   limitField('mvcSpeedLimit','转速限幅 · '+sp.speedUnit,settings.speedLimit,sp.speedMax)+
   limitField('mvcTravel','行程 ± · '+sp.posUnit+'（相对接管位置）',settings.travel,sp.travelMax);
  el('mvcPidBox').hidden=!sp.host;
@@ -291,8 +312,8 @@ function targetRange(k=settings.kind){
  // within ±travel of the takeover position; before takeover, of the present one.
  const o=posOrigin();
  if(!Number.isFinite(o))return[0,0,sp.posUnit,'目标位置（等待电机位置反馈）'];
- // Position-speed frames carry an absolute position: stay inside ±P_MAX.
- if(sp.driveMode==='posvel'){
+ // Position-speed and force-position frames carry an absolute position: stay inside ±P_MAX.
+ if(ABSOLUTE_POSITION_MODES.includes(sp.driveMode)){
   const lo=Math.max(o-settings.travel,-sp.pMax),hi=Math.min(o+settings.travel,sp.pMax);
   if(lo>o-settings.travel||hi<o+settings.travel)return[lo,hi,sp.posUnit,'目标位置（接管位置 ±行程，受 ±P_MAX '+sp.pMax+' 限制）'];
  }
@@ -403,6 +424,7 @@ function sync(){
  el('mvcArm').textContent=active()?'控制中…':isDm()?'接管、使能并开始控制':'接管并开始控制';
  el('mvcClear').disabled=phase!=='running';
  el('mvcReadMode').disabled=!connected||active()||!!modeWaitSince;
+ el('mvcManualSelect').disabled=active();
  for(const b of el('mvcKinds').children)b.disabled=!ready;
  el('mvcTarget').disabled=el('mvcTargetNumber').disabled=!ready;
  for(const b of panel.querySelectorAll('.mvc-nudges button,#mvcSteps button'))b.disabled=!ready;
@@ -509,7 +531,7 @@ function paint(){
  const v=motor.feedback&&motor.feedback.values;
  const actual=k==='torque'?v&&v.effort:k==='speed'?v&&v.speed:running?st.pos:k==='position'?posOrigin():null;
  el('mvcActualValue').textContent=(Number.isFinite(actual)?number(actual)+' '+(k==='torque'&&sp.family==='dji'?'raw':unit):'—')+(k==='torque'&&sp&&sp.family==='dji'?' · 反馈电流':'');
- el('mvcOutputValue').textContent=running&&sp.host?number(st.output,sp.family==='dji'?0:3):running?(sp.driveMode==='posvel'?'位置 + 速度上限':'目标转速'):'—';
+ el('mvcOutputValue').textContent=running&&sp.host?number(st.output,sp.family==='dji'?0:3):running?(sp.driveMode==='posvel'?'位置 + 速度上限':sp.driveMode==='forcepos'?'位置 + 速度 / 电流上限':'目标转速'):'—';
  // Trend: target and actual over the last 10 s, one shared scale.
  const now=Date.now(),W=400,H=90;let lo=Infinity,hi=-Infinity;
  for(const p of history){for(const x of [p.target,p.actual])if(Number.isFinite(x)){lo=Math.min(lo,x);hi=Math.max(hi,x)}}
@@ -559,7 +581,12 @@ el('mvcArm').onclick=arm;
 el('mvcZero').onclick=()=>setTarget(settings&&settings.kind==='position'?posOrigin():0);
 el('mvcClear').onclick=()=>send({op:'action',action:'clearError'});
 el('mvcReadMode').onclick=()=>{modeTries=0;readMode()};
-el('mvcManualSelect').onchange=e=>{if(!e.target.value)return;driveMode=e.target.value;modeSource='manual';status('已手动指定驱动器模式：'+DM_MODE_NAMES[driveMode],'unknown');rebuild()};
+// The session was armed with the drive mode in force then: changing it while
+// arming or running would send another mode's setpoints to that session.
+// Locked in sync(); a late event is refused and the choice restored.
+el('mvcManualSelect').onchange=e=>{
+ if(active()){e.target.value=modeSource==='manual'&&driveMode||'';const msg='控制中不能切换驱动器模式，请先急停 / 停止后再指定';status(msg,'failed');toast(msg);return}
+ if(!e.target.value)return;driveMode=e.target.value;modeSource='manual';status('已手动指定驱动器模式：'+DM_MODE_NAMES[driveMode],'unknown');rebuild()};
 estop.onclick=()=>stopMotor('已按急停','unknown');
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&active()){e.preventDefault();stopMotor('已按 Esc 急停','unknown')}},true);
 window.addEventListener('pagehide',()=>{if(active())stopMotor('页面关闭')});

@@ -1394,7 +1394,7 @@ public class MainActivity extends Activity {
                     if(!(ttl instanceof Integer))throw new IllegalArgumentException("给定有效期须为 50–2000 ms");
                     JSONObject values=request.optJSONObject("values");
                     Map<String,Double> numbers=new HashMap<>();
-                    if(values!=null)for(String key:new String[]{"raw","p","v","kp","kd","t"})if(values.has(key)){
+                    if(values!=null)for(String key:new String[]{"raw","p","v","kp","kd","t","i"})if(values.has(key)){
                         Double value=motorNumber(values,key);
                         if(value==null)throw new IllegalArgumentException("请输入有效数字");
                         numbers.put(key,value);
