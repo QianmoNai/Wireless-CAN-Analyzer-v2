@@ -66,16 +66,24 @@ for(const profile of ['c620','c610','gm6020','gm3510']){
  dispatch([255,255,0,0,0,0,40,0],{id});assert.equal(value('watchedMotors[0].feedback.rawPosition'),65535);
  assert.equal(value('watchedMotors[0].feedback.values.position'),profile==='gm3510'?65535:null);
 }
-// 100 Hz local sampling thins curves but never drops a state change (使能 → 失能).
+// 100 Hz local sampling thins curves; a state change (使能 → 失能) shows at
+// once but adds no curve point, rate count or stream record.
 detail=localDetail=true;
-run("watchedMotors.splice(0,watchedMotors.length,{config:{profile:'dm4310',id:1,master:17,feedbackId:17,canPort:1,limits:Motors.profiles.dm4310.limits},feedback:null,time:0,mode:null});detailMotor=watchedMotors[0];detailReady=true;detailAppliedHz=100;detailSamples=[];detailSampleHead=0;portSampleDue.clear()");
+run("watchedMotors.splice(0,watchedMotors.length,{config:{profile:'dm4310',id:1,master:17,feedbackId:17,canPort:1,limits:Motors.profiles.dm4310.limits},feedback:null,time:0,mode:null});detailMotor=watchedMotors[0];detailReady=true;detailAppliedHz=100;detailSamples=[];detailSampleHead=0;detailAppCount=0;portSampleDue.clear()");
 const enabled=[0x11,0x80,0,0x80,0x08,0,30,31],disabled=[0x01,0x80,0,0x80,0x08,0,30,31];
-now+=5000;const base=now;
-dispatch(enabled,{stamp:base});assert.equal(value('detailMotor.feedback.state'),'使能');assert.equal(value('detailSamples.length'),1);
-dispatch(enabled,{stamp:base+3});assert.equal(value('detailSamples.length'),1,'same-state frame inside the period is thinned');
-dispatch(disabled,{stamp:base+6});assert.equal(value('detailMotor.feedback.state'),'失能','state change bypasses sampling');
-assert.equal(value('detailSamples.length'),2);
-dispatch(disabled,{stamp:base+8});assert.equal(value('detailSamples.length'),2,'sampling grid unchanged after state change');
-dispatch(disabled,{stamp:base+10});assert.equal(value('detailSamples.length'),3);
-dispatch(enabled,{stamp:base+12});assert.equal(value('detailMotor.feedback.state'),'使能');
+const counts=()=>[value('detailSamples.length'),value('detailAppCount'),records.length];
+now+=5000;const base=now,startRecords=records.length;
+dispatch(enabled,{stamp:base});assert.equal(value('detailMotor.feedback.state'),'使能');
+assert.deepEqual(counts(),[1,1,startRecords+1]);
+dispatch(enabled,{stamp:base+3});assert.deepEqual(counts(),[1,1,startRecords+1],'same-state frame inside the period is thinned');
+now+=6;dispatch(disabled,{stamp:base+6});assert.equal(value('detailMotor.feedback.state'),'失能','state change bypasses sampling');
+assert.equal(value('detailMotor.time'),now,'state change refreshes feedback age');
+assert.deepEqual(counts(),[1,1,startRecords+1],'state change is not a sample');
+dispatch(disabled,{stamp:base+8});assert.deepEqual(counts(),[1,1,startRecords+1]);
+dispatch(disabled,{stamp:base+10});assert.deepEqual(counts(),[2,2,startRecords+2],'sampling grid unchanged after state change');
+dispatch(enabled,{stamp:base+12});assert.equal(value('detailMotor.feedback.state'),'使能');assert.deepEqual(counts(),[2,2,startRecords+2]);
+// Alternating states at 1 kHz for one second still yield exactly 100 samples.
+run('detailSamples=[];detailSampleHead=0;detailAppCount=0;portSampleDue.clear()');now+=1000;const alt=now;
+for(let k=0;k<1000;k++)dispatch(k%2?disabled:enabled,{stamp:alt+k});
+assert.equal(value('detailSamples.length'),100);assert.equal(value('detailAppCount'),100);assert.equal(value('detailMotor.feedback.state'),'失能');
 console.log('PASS: production raw dispatch, state changes bypass detail sampling, roster, port/legacy detail, notices, query correlation, mode bounds, unchanged physical caches/curves, reset, DJI DLC/raw and retained raw stream');
