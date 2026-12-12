@@ -66,4 +66,16 @@ for(const profile of ['c620','c610','gm6020','gm3510']){
  dispatch([255,255,0,0,0,0,40,0],{id});assert.equal(value('watchedMotors[0].feedback.rawPosition'),65535);
  assert.equal(value('watchedMotors[0].feedback.values.position'),profile==='gm3510'?65535:null);
 }
-console.log('PASS: production raw dispatch, roster, port/legacy detail, notices, query correlation, mode bounds, unchanged physical caches/curves, reset, DJI DLC/raw and retained raw stream');
+// 100 Hz local sampling thins curves but never drops a state change (使能 → 失能).
+detail=localDetail=true;
+run("watchedMotors.splice(0,watchedMotors.length,{config:{profile:'dm4310',id:1,master:17,feedbackId:17,canPort:1,limits:Motors.profiles.dm4310.limits},feedback:null,time:0,mode:null});detailMotor=watchedMotors[0];detailReady=true;detailAppliedHz=100;detailSamples=[];detailSampleHead=0;portSampleDue.clear()");
+const enabled=[0x11,0x80,0,0x80,0x08,0,30,31],disabled=[0x01,0x80,0,0x80,0x08,0,30,31];
+now+=5000;const base=now;
+dispatch(enabled,{stamp:base});assert.equal(value('detailMotor.feedback.state'),'使能');assert.equal(value('detailSamples.length'),1);
+dispatch(enabled,{stamp:base+3});assert.equal(value('detailSamples.length'),1,'same-state frame inside the period is thinned');
+dispatch(disabled,{stamp:base+6});assert.equal(value('detailMotor.feedback.state'),'失能','state change bypasses sampling');
+assert.equal(value('detailSamples.length'),2);
+dispatch(disabled,{stamp:base+8});assert.equal(value('detailSamples.length'),2,'sampling grid unchanged after state change');
+dispatch(disabled,{stamp:base+10});assert.equal(value('detailSamples.length'),3);
+dispatch(enabled,{stamp:base+12});assert.equal(value('detailMotor.feedback.state'),'使能');
+console.log('PASS: production raw dispatch, state changes bypass detail sampling, roster, port/legacy detail, notices, query correlation, mode bounds, unchanged physical caches/curves, reset, DJI DLC/raw and retained raw stream');
