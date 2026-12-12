@@ -16,6 +16,20 @@ const {chromium}=require('playwright');
    assert((await page.locator('#deviceCompatibility').innerText()).includes('身份未知'));
    const identity=[1,28,2,3,2,0,1,2,2,0,2,1,3,7,1,3,0xe8,3,0x88,0x13];
    const send=async bytes=>page.evaluate(a=>processPacket(hexOf(new Uint8Array(a))),bytes);
+   const lastSent=()=>page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
+   const remoteState=()=>page.evaluate(()=>({data:$('remoteData').value,rate:$('remoteRate').value,label:$('remoteRateLabel').textContent,options:Array.from($('remoteRate').options,o=>o.value),text:document.querySelector('#view-settings').innerText}));
+   // Opening device settings reads the device's current mode and baud as the defaults; no "keep unchanged" choice exists.
+   const autoQuery=await lastSent();
+   assert.deepEqual(autoQuery.slice(0,16),[1,0x19,...Array(14).fill(0)]);
+   assert((await page.locator('#remoteResult').innerText()).includes('正在读取'));
+   const autoReply=[...autoQuery];autoReply[1]=22;autoReply[3]=0;autoReply[4]=1;autoReply.splice(8,4,0x00,0xe1,0,0);await send(autoReply);
+   let remote=await remoteState();
+   assert.equal(remote.data,'1');assert.equal(remote.rate,'57600');assert.equal(remote.label,'UART 波特率');
+   assert(!remote.text.includes('保持不变'));assert.deepEqual(remote.options,['9600','19200','38400','57600','115200','230400','460800','921600']);
+   await page.selectOption('#remoteData','0');remote=await remoteState();
+   assert.equal(remote.label,'CAN 波特率');assert.deepEqual(remote.options,['1000000','500000','250000','125000']);
+   await page.selectOption('#remoteData','1');assert.equal((await remoteState()).rate,'57600');
+   await page.evaluate(()=>showTab('settings'));assert.equal(await page.evaluate(()=>window.sentSettings.length),1); // one read per connection
    // UART status can precede the optional identity on any transport.
    await page.evaluate(()=>{const a=new Uint8Array(20);a.set([1,21,1,0]);put32(a,4,115200);processPacket(hexOf(a));showTab('settings');});
    assert(!(await page.locator('#uartModeHint').innerText()).includes('GPIO43'));
@@ -37,8 +51,8 @@ const {chromium}=require('playwright');
    assert((await page.locator('#uartModeHint').innerText()).includes('TX=GPIO11，RX=GPIO12'));
    assert((await page.locator('#deviceWiring').innerText()).includes('K1 GPIO0 / K2 GPIO1'));
    assert.equal(await page.locator('#remoteNetwork').count(),0);
-   await page.evaluate(()=>{ $('remoteData').value='1';$('remoteBaud').value='230400';remoteDeviceSettings(true); });
-   const command=await page.evaluate(()=>Array.from(parsePacket(window.sentSettings.at(-1))));
+   await page.selectOption('#remoteRate','230400');await page.evaluate(()=>remoteDeviceSettings(true));
+   const command=await lastSent();
    assert.deepEqual(command.slice(0,8),[1,0x19,1,6,0,1,0,0]);
    const reply=[...command];reply[1]=22;reply[2]=1;reply[3]=0;reply[4]=1;reply[5]=0;
    const stale=[...reply];stale[16]++;await send(stale);
@@ -49,6 +63,21 @@ const {chromium}=require('playwright');
    assert.deepEqual(query.slice(2,16),Array(14).fill(0));
    reply[2]=0;reply.splice(16,4,...query.slice(16));await send(reply);
    assert((await page.locator('#remoteResult').innerText()).includes('已读取设备设置'));
+   // UART -> CAN: save the mode, then apply the CAN rate once the device reports it has left UART.
+   await page.evaluate(()=>{const a=new Uint8Array(20);a.set([1,5,0,1]);put32(a,4,500000);processPacket(hexOf(a));});
+   await page.selectOption('#remoteData','0');assert.equal((await remoteState()).rate,'500000');
+   await page.selectOption('#remoteRate','250000');await page.evaluate(()=>remoteDeviceSettings(true));
+   const canSave=await lastSent();assert.deepEqual(canSave.slice(0,16),[1,0x19,1,2,0,0,...Array(10).fill(0)]);
+   const canReply=[...canSave];canReply[1]=22;canReply[2]=1;canReply[4]=0;canReply.splice(8,4,0,0xc2,1,0);await send(canReply);
+   const sentBefore=await page.evaluate(()=>window.sentSettings.length);
+   assert.equal((await lastSent())[1],0x19); // still UART: no CAN bitrate command yet
+   await page.evaluate(()=>{const a=new Uint8Array(20);a.set([1,21,0,0]);put32(a,4,115200);processPacket(hexOf(a));});
+   const rateCommand=await lastSent();assert.equal(await page.evaluate(()=>window.sentSettings.length),sentBefore+1);
+   assert.deepEqual(rateCommand.slice(0,8),[1,0x12,0,0,0x90,0xd0,0x03,0]);
+   await page.evaluate(seq=>{const a=new Uint8Array(20);a.set([1,5,0,1]);put32(a,4,250000);put32(a,16,seq);processPacket(hexOf(a));},rateCommand[16]|rateCommand[17]<<8);
+   assert((await page.locator('#remoteResult').innerText()).includes('CAN 波特率已应用'));
+   remote=await remoteState();assert.equal(remote.data,'0');assert.equal(remote.rate,'250000');
+   await page.evaluate(()=>{const a=new Uint8Array(20);a.set([1,21,1,0]);put32(a,4,115200);processPacket(hexOf(a));});
    await page.screenshot({path:desktop?'/tmp/v2mini-desktop-settings.png':'/tmp/v2mini-android-settings.png',fullPage:true});
    identity[5]=0;identity[10]=0;await send(identity);
    // Invalid schema, reserved bytes and impossible port never overwrite identity.
