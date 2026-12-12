@@ -1337,12 +1337,14 @@ body:not(.desktop-app) .toast { bottom: calc(70px + env(safe-area-inset-bottom))
 .send-status[data-state="success"] { color: var(--ios-green); font-weight: 600; }
 .send-status[data-state="unknown"] { color: var(--ios-orange); font-weight: 600; }
 .send-status[data-state="failed"] { color: var(--ios-red); font-weight: 600; }
+.send-status[data-state="cancelled"] { color: var(--ios-muted); font-weight: 600; }
 .manual-result { padding: 4px 0; border-bottom: 0.5px solid var(--ios-separator); }
 .manual-result:last-child { border-bottom: 0; }
 .manual-result[data-state="pending"] { color: var(--ios-blue); }
 .manual-result[data-state="success"] { color: var(--ios-green); }
 .manual-result[data-state="unknown"] { color: var(--ios-orange); }
 .manual-result[data-state="failed"] { color: var(--ios-red); }
+.manual-result[data-state="cancelled"] { color: var(--ios-muted); }
 .frame-actions { margin: 6px 0 12px; }
 
 /* Desktop motor overview cards */

@@ -141,6 +141,7 @@ node tests/test_motor_curve.cjs
 node tests/test_motor_samples.cjs
 node tests/test_motor_query.cjs
 node tests/test_desktop_query_metrics.cjs
+node tests/test_desktop_manual_result.cjs
 node tests/test_desktop_motor_control.cjs
 node tests/test_desktop_motor_sort.cjs
 node tests/test_android_developer_mode.cjs

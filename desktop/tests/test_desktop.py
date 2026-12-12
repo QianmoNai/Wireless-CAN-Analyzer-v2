@@ -226,6 +226,17 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         c.flush_once()
         self.assertEqual([row['txChannel'] for row in self.events[-1][1]['items']], [2, 1])
 
+    async def test_manual_cancelled_by_stop_is_not_a_failure(self):
+        # The device flushed the queued frame on a motor-guard stop (bits 6+7).
+        c = self.channel
+        await c.handle('manual', [dict(identifier=0x123, data=[1])])
+        token = c.token
+        c.receive(packet(3, a=0xc0, token=token))
+        self.assertNotIn(token, c.pending_tx)
+        status = self.events[-1][1]['status']
+        self.assertIn('已取消', status)
+        self.assertNotIn('失败', status)
+
     async def test_fd_completion_burst_flushes_before_eviction(self):
         c = self.channel
         events = []

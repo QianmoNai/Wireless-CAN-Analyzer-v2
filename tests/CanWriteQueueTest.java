@@ -53,6 +53,9 @@ public final class CanWriteQueueTest {
         check(modern.outcome()==CanTxResult.Outcome.WAITING,"wrong token or ID");
         legacy[1]=3;legacy[2]=0x40;modern.receive(legacy);
         check(modern.outcome()==CanTxResult.Outcome.FAILED,"type3 uses original channel");
+        CanTxResult flushed = new CanTxResult(new byte[][]{request},false);flushed.submitted(100);
+        legacy[2]=(byte)0xc0;flushed.receive(legacy);
+        check(flushed.outcome()==CanTxResult.Outcome.CANCELLED,"type3 bits 6+7: dropped before the bus, not a failure");
         byte[] first = packet(0x1e, 13);first[2]=4;first[3]=8;first[9]=2;first[10]=8;first[11]=1;
         byte[] second=first.clone();second[8]=1;second[12]=99;
         CanTxResult fdResult=new CanTxResult(new byte[][]{first,second},false);fdResult.submitted(100);

@@ -25,6 +25,10 @@ BLE_PAIR_EVENT = 25
 FRAME_CHANNEL_SHIFT = 5
 FRAME_CHANNEL_MASK = 0x60
 CAN_FD_COMMAND = 0x1e
+# Type 3 byte2 bits 6+7: the device dropped a queued frame before it reached
+# the bus (motor-guard stop or switch to UART). No real failure sets both.
+TX_CANCELLED_FLAGS = 0xc0
+TX_CANCELLED_STATUS = '已取消：设备在电机停机或切换 UART 时清空了发送队列，此帧未发送到总线'
 CAN_FD_EVENT = 0x1d
 CAN_FD_LENGTHS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
 CAN_FD_MAX_DATA = 64
@@ -32,6 +36,11 @@ CAN_FD_MAX_DATA = 64
 
 def u32(p, offset):
     return struct.unpack_from('<I', p, offset)[0]
+
+
+def tx_cancelled(p):
+    """A type 3 completion for a frame the device cancelled before sending."""
+    return (p[2] & 0xfc) == TX_CANCELLED_FLAGS
 
 
 def packet(kind, a=0, b=0, x=0, y=0, z=0, token=0):

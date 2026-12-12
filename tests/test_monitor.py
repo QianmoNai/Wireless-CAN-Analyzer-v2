@@ -225,7 +225,8 @@ with sync_playwright() as p:
  page.evaluate("""() => {
  clearFrames();$('filter').value='201';$('rxLimit').value=30;$('txLimit').value=30;applyHistoryLimits();
  for(const flags of [0,32])processPacket(hexOf(Uint8Array.from([1,1,flags,0,1,2,...Array(14).fill(0)])));
- for(const flags of [0x80,0xa0])processPacket(hexOf(Uint8Array.from([1,3,flags,0,1,2,...Array(14).fill(0)])));
+ // Pure arbitration (0x80/0xa0) and frames cancelled before the bus (0xc0) are not failure events.
+ for(const flags of [0x80,0xa0,0xc0,0xc1])processPacket(hexOf(Uint8Array.from([1,3,flags,0,1,2,...Array(14).fill(0)])));
  renderFrames();togglePause();
  }""")
  assert page.evaluate('frames.length')==2
