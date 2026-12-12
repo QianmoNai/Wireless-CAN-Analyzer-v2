@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import json
 import re
 import time
-from .protocol import WriteRefused, packet, u32, setting_command, can_command, ipv4, device_settings_command, device_settings_status, ble_pairing_command, ble_pairing_status, wifi_commands
+from .protocol import TX_CANCELLED_STATUS, tx_cancelled, WriteRefused, packet, u32, setting_command, can_command, ipv4, device_settings_command, device_settings_status, ble_pairing_command, ble_pairing_status, wifi_commands
 from .transports import BleTransport, LanTransport, scan_ble, discover
 from .usb_transport import UsbTransport, scan_usb, usb_identity, resolve_usb
 from .polling_status import message as polling_message
@@ -1006,6 +1006,7 @@ class Channel:
                     tx_channel = pending.channel
                     arbitration = (p[2] & 0xfc) in (0x80, 0xa0)
                     pending.status = ('CAN 发送成功（已收到 ACK）' if kind == 2 else
+                                      TX_CANCELLED_STATUS if kind == 3 and tx_cancelled(p) else
                                       'CAN 仲裁丢失；本次未发送成功，未自动重发' if arbitration else
                                       'CAN 发送失败，错误标志 0x%02X'%p[2])
                 self.finish_manual(token, pending)

@@ -72,6 +72,8 @@ static can_port_rx_load_t port_rx_load[CAN_NODE_COUNT];
 static unsigned can_fd_len(uint16_t dlc){return dlc<=8?dlc:dlc<=12?(dlc-8)*4+8:dlc==13?32:dlc==14?48:64;}
 static _Atomic uint32_t inflight_frame_bits;
 static uint32_t tx_count, tx_failed, tx_arbitration;
+// Type 3 byte2 marker: queued frame cancelled before it reached the bus.
+#define TX_CANCELLED_FLAGS 0xC0
 // Only pure arbitration loss is excluded. Mixed/unknown errors remain failures.
 static void count_tx(bool success, uint8_t errors)
 {
@@ -263,6 +265,18 @@ static void report_tx(const bridge_packet_t *command, bool success, uint8_t erro
         ESP_LOGI(TAG, "TX %s ID=0x%" PRIX32 " request=%" PRIu32,
                  success ? "OK" : "FAILED", wire_u32(packet->bytes + 4), wire_u32(packet->bytes + 16));
 }
+/* A classic frame still queued when a motor-guard trip or the switch to
+ * UART flushed the command queue never reached the bus. Its completion is
+ * type 3 with byte2 bits 6 and 7 both set (TX_CANCELLED_FLAGS), a pattern no
+ * real failure produces: pure arbitration sets bit 7 alone and communication
+ * errors never set bit 7. It is not a TX attempt, so no counter changes. */
+static void report_tx_cancelled(const bridge_packet_t *command)
+{
+    bridge_packet_t completion = *command;
+    completion.bytes[1] = 3;
+    completion.bytes[2] = (uint8_t)((command->bytes[2] & 0x03) | TX_CANCELLED_FLAGS);
+    publish_local_and_ble(&completion);
+}
 static void publish_config(uint32_t bitrate, uint8_t result, uint32_t token)
 {
     bridge_packet_t features={.bytes={1,15,1,0}}; // protocol extensions: IMU family 2
@@ -423,7 +437,7 @@ void app_main(void)
             bridge_packet_t discarded;fd_count=0;
             while(xQueueReceive(command_queue,&discarded,0)==pdTRUE){
                 if(discarded.bytes[1]==0x12)publish_config(bitrate,1,wire_u32(discarded.bytes+16));
-                else if(discarded.bytes[1]==0x10)report_tx(&discarded,false,POLL_ERR_DRIVER,true);
+                else if(discarded.bytes[1]==0x10)report_tx_cancelled(&discarded);
             }
             if(pulse)ending=3;
         }
@@ -444,7 +458,7 @@ void app_main(void)
             while(xQueueReceive(query_command_queue,&discarded,0)==pdTRUE)poll_cancel_command(&discarded);
             while(xQueueReceive(command_queue,&discarded,0)==pdTRUE){
                 if(discarded.bytes[1]==0x12)publish_config(bitrate,1,wire_u32(discarded.bytes+16));
-                else if(discarded.bytes[1]==0x10)report_tx(&discarded,false,POLL_ERR_DRIVER,true);
+                else if(discarded.bytes[1]==0x10)report_tx_cancelled(&discarded);
             }
             if(timer_running){ESP_ERROR_CHECK(esp_timer_stop(poll_timer));timer_running=false;}
             uart_bridge_stats_t serial;uart_bridge_stats(&serial);

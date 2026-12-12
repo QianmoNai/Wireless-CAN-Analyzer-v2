@@ -2,7 +2,7 @@ package dev.qianmo.canview;
 
 /** An echoed device result can arrive before Android completes its last ATT write. */
 final class CanTxResult {
-    enum Outcome { WAITING, SENT, FAILED }
+    enum Outcome { WAITING, SENT, FAILED, CANCELLED }
 
     final int token, channel;
     final byte[][] request;
@@ -40,7 +40,9 @@ final class CanTxResult {
             if (kind == 2 && !legacyChannel && (event[2] & 0x20) != (first[2] & 0x20)) return;
             if ((event[2] & 3) != (first[2] & 3)) return;
             for (int i = 3; i < 16; i++) if (event[i] != first[i]) return;
-            result = kind == 2 ? Outcome.SENT : Outcome.FAILED;
+            // Byte2 bits 6+7: the device dropped the queued frame before it
+            // reached the bus (motor stop or UART switch); not a TX failure.
+            result = kind == 2 ? Outcome.SENT : (event[2] & 0xfc) == 0xc0 ? Outcome.CANCELLED : Outcome.FAILED;
             return;
         }
         int index = event[8] & 255;

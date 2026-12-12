@@ -130,6 +130,9 @@ function processPacket(hex,age=0,txChannel,batchNow){
  if(kind===0x22){receiveChannelLoad(a,age);return}
  if(kind===14){receiveDeviceRates(a,age);return}
  if(kind===3&&((a[2]&0xfc)===0x80||(a[2]&0xfc)===0xa0))return; // pure arbitration is diagnostic only
+ // Bits 6+7: queued before a motor stop or UART switch and dropped by the
+ // device without reaching the bus. Not a TX attempt, so not a failure event.
+ if(kind===3&&(a[2]&0xfc)===0xc0)return;
  if(kind===0x1d){
   const now=batchNow||Date.now(),receivedAt=now-(age>0?age:0);
   if(fdFragments.size>=64){
@@ -731,6 +734,7 @@ window.createIosSegmented=function(selectEl,ariaLabel){
  const txCodeLabels={
   CAN_TX_OK:'设备完成事件已确认',
   CAN_TX_FAILED:'设备报告 CAN 发送失败',
+  CAN_TX_CANCELLED:'设备在电机停机或切换 UART 时清空了发送队列，此帧未发送到总线',
   CAN_WRITE_FAILED:'蓝牙分片写入失败',
   CAN_WRITE_REJECTED:'蓝牙忙，无法提交 CAN 分片',
   CAN_WRITE_TIMEOUT:'蓝牙分片写入超时',
@@ -906,7 +910,9 @@ window.createIosSegmented=function(selectEl,ariaLabel){
   // Record the companion message even when this writeDone is filtered out so its paired
   // generic error does not terminate an unrelated pending request.
   expectCompanionError(message);
-  const state=(code==='CAN_RESULT_UNKNOWN'||code==='CAN_WRITE_CANCELLED')?'unknown':'failed';
+  // A cancelled frame never reached the bus: neither sent nor a bus failure.
+  const state=(code==='CAN_RESULT_UNKNOWN'||code==='CAN_WRITE_CANCELLED'||code==='CAN_TX_CANCELLED')?'unknown':'failed';
+  const verdict=code==='CAN_TX_CANCELLED'?'已取消':state==='unknown'?'结果未知':'发送失败';
   const reason=formatReason(code,message);
   if(tok){
    const entry=pendingTx.get(tok);
@@ -920,7 +926,7 @@ window.createIosSegmented=function(selectEl,ariaLabel){
     }
     pendingTx.delete(tok);rememberSettled(tok,state);
     const ch=validChannel||entry.channel;
-    const text='CH'+ch+' · '+entry.proto+' · #'+tok+'：'+(state==='unknown'?'结果未知':'发送失败')+' — '+reason;
+    const text='CH'+ch+' · '+entry.proto+' · #'+tok+'：'+verdict+' — '+reason;
     setStatus(state,text,tok,ch);upsertHistory(tok,ch,state,text);
     return;
    }
@@ -931,11 +937,11 @@ window.createIosSegmented=function(selectEl,ariaLabel){
    if(!targets.length)return;
    for(const entry of targets){
     pendingTx.delete(entry.token);rememberSettled(entry.token,state);
-    const text='CH'+entry.channel+' · '+entry.proto+' · #'+entry.token+'：'+(state==='unknown'?'结果未知':'发送失败')+' — '+reason;
+    const text='CH'+entry.channel+' · '+entry.proto+' · #'+entry.token+'：'+verdict+' — '+reason;
     setStatus(state,text,entry.token,entry.channel);upsertHistory(entry.token,entry.channel,state,text);
    }
   }else if(!validChannel){
-   setStatus(state,(state==='unknown'?'结果未知':'发送失败')+' — '+reason,0,0);
+   setStatus(state,verdict+' — '+reason,0,0);
   }
  };
  window.androidManualError=function(d){

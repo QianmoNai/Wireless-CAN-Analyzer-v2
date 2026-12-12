@@ -1105,9 +1105,9 @@ public class MainActivity extends Activity {
         CanTxResult.Outcome outcome=pending.outcome();
         if(outcome==CanTxResult.Outcome.WAITING)return;
         manualPending.remove(pending.token);
-        boolean success=outcome==CanTxResult.Outcome.SENT;
-        emit("writeDone",obj("success",success,"code",success?"CAN_TX_OK":"CAN_TX_FAILED",
-            "message",success?"CAN 已发送并收到设备完成事件":"设备报告 CAN 发送失败",
+        boolean success=outcome==CanTxResult.Outcome.SENT,cancelled=outcome==CanTxResult.Outcome.CANCELLED;
+        emit("writeDone",obj("success",success,"code",success?"CAN_TX_OK":cancelled?"CAN_TX_CANCELLED":"CAN_TX_FAILED",
+            "message",success?"CAN 已发送并收到设备完成事件":cancelled?"设备在电机停机或切换 UART 时清空了发送队列，此帧未发送到总线":"设备报告 CAN 发送失败",
             "token",Integer.toUnsignedLong(pending.token),"channel",pending.channel));
     }
     private void rejectTx(String code,String message,int token,int channel){

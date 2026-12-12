@@ -88,7 +88,7 @@ static uint32_t completed_tx_bits;
 static bool receive_ready;
 static twai_frame_header_t receive_header;
 static bridge_packet_t emitted_load[8];
-static unsigned emitted_load_count, raw_tx_events,raw_tx_success_events,raw_tx_failure_events,raw_tx_arbitration_events,raw_query_events,tx_uart_logs;
+static unsigned emitted_load_count, raw_tx_events,raw_tx_success_events,raw_tx_failure_events,raw_tx_arbitration_events,raw_tx_cancelled_events,raw_query_events,tx_uart_logs;
 static bridge_packet_t last_query_tx;
 static bridge_packet_t query_acks[16];
 static unsigned query_ack_count;
@@ -217,6 +217,8 @@ void ble_bridge_publish(const bridge_packet_t*p){
  if(p->bytes[1]==14){rate_events++;assert(p->bytes[2]==0&&p->bytes[3]==0);assert(wire_u32(p->bytes+12)>=1000000);assert(wire_u32(p->bytes+16)==500000||wire_u32(p->bytes+16)==1000000);}
  if(p->bytes[1]==13){assert(emitted_load_count<8);emitted_load[emitted_load_count++]=*p;}
  if(p->bytes[1]==2||p->bytes[1]==3){
+  // Cancelled (bits 6+7) never reached the bus: neither a failure nor arbitration.
+  if(p->bytes[1]==3&&(p->bytes[2]&0xfc)==0xc0){raw_tx_cancelled_events++;assert(!(p->bytes[2]&0x20));return;}
   raw_tx_events++;if(p->bytes[1]==2)raw_tx_success_events++;else raw_tx_failure_events++;
   if(p->bytes[1]==3&&(p->bytes[2]&0x80))raw_tx_arbitration_events++;
   if(wire_u32(p->bytes+4)==0x7ff){
@@ -600,7 +602,7 @@ int main(void){
  for(scenario=35;scenario<=41;scenario++){
   link_up=true;timer_active=false;busy=false;stop_flag=false;inflight=NULL;receive_ready=false;simulated_uart=false;guard_report_ms=-1;
   now_ms=tx_num=rate_changes=driver_state=0;completed_tx_bits=emitted_load_count=raw_tx_events=query_ack_count=0;guard_reports=guard_flushes=guard_done_reports=0;
-  tx_count=tx_failed=tx_arbitration=raw_tx_success_events=raw_tx_failure_events=raw_tx_arbitration_events=raw_query_events=tx_uart_logs=0;
+  tx_count=tx_failed=tx_arbitration=raw_tx_success_events=raw_tx_failure_events=raw_tx_arbitration_events=raw_tx_cancelled_events=raw_query_events=tx_uart_logs=0;
   node_creates=0;if(setjmp(done)==0)app_main();
   // 40: lease expires while an unrelated TX is held until 600 ms. 41: CAN2 bus-off while UART is selected.
   const unsigned expected_ms[]={300,500,200,200,200,600,200},reasons[]={MOTOR_GUARD_REASON_TIMEOUT,MOTOR_GUARD_REASON_LINK,MOTOR_GUARD_REASON_STOP,MOTOR_GUARD_REASON_STOP,MOTOR_GUARD_REASON_UART,MOTOR_GUARD_REASON_TIMEOUT,MOTOR_GUARD_REASON_UART};
@@ -615,7 +617,10 @@ int main(void){
   if(scenario==38)assert(tx_failed==2&&tx_count==1);
   assert(guard_flushes==1);
   if(scenario==41)assert(can2_recoveries>=(CONFIG_IDF_TARGET_ESP32C5_VALUE?1:0));
-  if(scenario==35)assert(raw_tx_failure_events==3); // queued setpoints discarded, never sent after the stop
+  // Queued setpoints are discarded, never sent after the stop, and reported
+  // as cancelled: not TX failures, not counted in the failure counter.
+  if(scenario==35)assert(raw_tx_cancelled_events==3&&raw_tx_failure_events==0&&tx_failed==0&&tx_count==1);
+  else assert(raw_tx_cancelled_events==0);
   for(unsigned i=0;i<allocated_count;i++)free(allocated[i]);allocated_count=0;
  }
  // 42: a session-reset stop consumed late by the owner never trips a guard

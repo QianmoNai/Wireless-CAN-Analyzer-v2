@@ -85,6 +85,16 @@ const {chromium} = require('playwright');
             assert.equal(state,code==='CAN_RESULT_UNKNOWN'?'unknown':'failed');
             assert.ok(text.includes(code),code);
         }
-        console.log('PASS: absent FD capability, 3 fragments with full headers/data, unmatched success ignored, invalid-channel failure handled');
+        const cancelled = await page.evaluate(() => {
+            const status = $('androidSendResult');
+            $('androidSendOnce').click();
+            const token = Number(status.dataset.token);
+            onNative('writeDone',{success:false,token,channel:2,code:'CAN_TX_CANCELLED',message:'flushed'});
+            return {state:status.dataset.state,text:status.textContent};
+        });
+        // Flushed by a motor stop before the bus: neutral, never "发送失败".
+        assert.equal(cancelled.state,'unknown');
+        assert.match(cancelled.text,/已取消/);assert.doesNotMatch(cancelled.text,/发送失败/);
+        console.log('PASS: absent FD capability, 3 fragments with full headers/data, unmatched success ignored, invalid-channel failure handled, stop-flushed frame shown as cancelled');
     } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1});
