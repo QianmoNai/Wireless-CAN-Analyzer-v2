@@ -104,6 +104,7 @@ window.uartMode=false;
   if(a[1]===21){
    lastStatusAt=Date.now();
    const nextBaud=u32(a,4),nextRx=u32(a,8),nextTx=u32(a,12),nextDrops=u32(a,16),nextReady=a[3]===0,nextMode=a[2]===1;
+   if(window.remoteDataModeReported)remoteDataModeReported(nextMode);
    if(reported&&nextBaud===baud&&nextRx===totalRx&&nextTx===totalTx&&nextDrops===deviceDrops&&nextReady===portReady&&nextMode===window.uartMode)return true;
    reported=true;baud=nextBaud;totalRx=nextRx;totalTx=nextTx;deviceDrops=nextDrops;portReady=nextReady;mode(nextMode);stats();controls();return true;
   }

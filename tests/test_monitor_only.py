@@ -50,6 +50,13 @@ with sync_playwright() as p:
    page.locator('.tab[data-tab="'+current+'"]').click()
    assert page.locator('.tabs .tab.active').get_attribute('data-tab')==current
    assert page.locator('.view:visible').evaluate_all('(nodes)=>nodes.map(n=>n.id)')==['view-'+current]
+   if current=='settings':
+    # The first visit to device settings reads the remote settings exactly once per connection.
+    assert page.evaluate('sent.length')==1
+    query=bytes.fromhex(page.evaluate('sent[0]'));assert query[:16]==bytes([1,0x19])+bytes(14) and query[16:20]!=bytes(4)
+    if page.evaluate('deviceSettingsBusy'):
+     reply=bytearray(query);reply[1]=22;reply[4]=0;reply[8:12]=struct.pack('<I',115200);page.evaluate('h=>processPacket(h)',reply.hex())
+     assert not page.evaluate('deviceSettingsBusy') and page.locator('#remoteData').input_value()=='0'
   page.evaluate('dashboardOpen(JSON.stringify(watchedMotors[1].config))')
   page.evaluate("showTab('unknown')")
   assert page.locator('#view-detail').is_visible()
@@ -66,7 +73,7 @@ with sync_playwright() as p:
  assert page.locator('#detailName').inner_text()=='关节'
  assert page.locator('#view-detail').is_visible()
  page.evaluate("showTab('motor')")
- assert page.evaluate('sent.length')==0
+ assert page.evaluate('sent.length')==1  # only the remote-settings read; no control writes
  page.select_option('#watchSelect','0');page.locator('#watchEditSelected').click();page.fill('#watchFeedback','321');page.locator('#watchSave').click()
  assert page.evaluate('watchedMotors[0].feedback') is None
  page.evaluate('h=>processPacket(h)',packet(0x201,bytes(8)));assert page.evaluate('watchedMotors[0].feedback') is None
@@ -82,13 +89,10 @@ with sync_playwright() as p:
  app_settings.locator('#rxLimit').fill('0')
  app_settings.locator('#txLimit').fill('15')
  app_settings.get_by_role('button',name='保存上限设置').click()
- assert page.evaluate('sent.length')==0
+ assert page.evaluate('sent.length')==1  # only the remote-settings read; no control writes
  assert page.evaluate('frames.filter(f=>f.kind===1).length')==0
  # Only bridge settings create writes, and results still await device notifications.
- page.locator('.tab[data-tab="settings"]').click()
- # Opening device settings reads the remote settings once; answer it as CAN.
- cmd=bytes.fromhex(page.evaluate('sent[0]'));assert cmd[1]==0x19 and cmd[2]==0
- reply=bytearray(cmd);reply[1]=22;reply[4]=0;reply[8:12]=struct.pack('<I',115200);page.evaluate('h=>processPacket(h)',reply.hex())
+ page.locator('.tab[data-tab="settings"]').click();assert page.evaluate('sent.length')==1  # already read on this connection
  page.select_option('#remoteData','0');page.select_option('#remoteRate','500000');page.get_by_role('button',name='保存到设备').first.click()
  cmd=bytes.fromhex(page.evaluate('sent[1]'));assert cmd[1]==0x19 and cmd[3]==2 and cmd[5]==0
  reply=bytearray(cmd);reply[1]=22;reply[2]=1;reply[4]=0;reply[8:12]=struct.pack('<I',115200);page.evaluate('h=>processPacket(h)',reply.hex())
