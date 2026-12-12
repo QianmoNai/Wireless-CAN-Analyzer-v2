@@ -128,8 +128,13 @@ function appendDetailSample(m,a,age,fromPort=false){
   const group=p.family==='imu'?a[8]:0;
   const period=(p.family==='imu'?4000:1000)/detailAppliedHz;
   const due=portSampleDue.get(group);
-  if(due!==undefined&&stamp<due&&due-stamp<=period)return;
-  portSampleDue.set(group,due!==undefined&&stamp>=due&&stamp-due<period?due+period:stamp+period);
+  if(due!==undefined&&stamp<due&&due-stamp<=period){
+   // Rate limiting thins curves only. A state change (e.g. 使能 → 失能) must
+   // reach the display immediately, but it is not a sample: no curve point,
+   // count or stream record, and the sampling grid stays put.
+   if(p.family!=='imu'&&m.feedback&&m.feedback.state!==f.state){m.feedback=f;m.time=Date.now()-Math.max(0,Number(age)||0);watchedDirty=true;requestDetailPaint();}
+   return;
+  }else portSampleDue.set(group,due!==undefined&&stamp>=due&&stamp-due<period?due+period:stamp+period);
  }
  const now=Date.now()-Math.max(0,Number(age)||0);if(detailLastStamp!==null){const delta=(stamp-detailLastStamp)>>>0;if(delta>0x7fffffff){clearDetail();resetDetailStream();}else detailClock+=delta;}
  detailLastStamp=stamp;detailLastArrival=now;detailAppCount++;recordDetailFrame(c.feedbackId,data,stamp);if(p.family==='imu'){const old=m.feedback;const times={...(old&&old.times)};for(const k of Object.keys(f.values))times[k]=now;m.feedback={...f,values:{...(old&&old.values),...f.values},times};}else m.feedback=f;m.time=now;watchedDirty=true;
