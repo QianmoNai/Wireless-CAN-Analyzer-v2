@@ -1,4 +1,5 @@
 import hashlib
+import http.client
 import io
 from pathlib import Path
 import struct
@@ -53,9 +54,18 @@ def release(*names, tag='v2.0.11', **extra):
 
 
 class Response(io.BytesIO):
-    def __init__(self, data):
+    def __init__(self, data, length=None):
         super().__init__(data)
-        self.headers = {'Content-Length': str(len(data))}
+        self.headers = {'Content-Length': str(len(data)) if length is None else length}
+
+
+class Broken(Response):
+    """The connection drops after the first chunk."""
+    def read(self, size=-1):
+        # A read for everything, or a later chunk, hits the dropped connection.
+        if self.tell() or size is None or size < 0 or size > len(self.getvalue()):
+            raise http.client.IncompleteRead(b'', 100)
+        return super().read(10)
 
 
 def opener_for(mapping):
@@ -63,7 +73,7 @@ def opener_for(mapping):
         value = mapping[url]
         if isinstance(value, Exception):
             raise value
-        return Response(value)
+        return value if isinstance(value, Response) else Response(value)
     return opener
 
 
@@ -100,15 +110,30 @@ class FindTests(unittest.TestCase):
                     release(ZIP, 'SHA256SUMS', tag='v2.0.11'),
                     release('CAN-Scope-v2-firmware-esp32c5-2.0.21.zip', 'SHA256SUMS', tag='v2.0.13'),
                     release('CAN-Scope-v2-firmware-esp32c5-2.0.19.zip', tag='v2.0.10')]  # no checksum
-        listed = fr.list_firmware(releases)
+        listed, skipped = fr.list_firmware(releases)
         self.assertEqual([item['version'] for item in listed], ['2.0.21', '2.0.20'])
-        with self.assertRaises(fr.UpdateError):
+        self.assertEqual([item['version'] for item in skipped], ['2.0.19'])
+        with self.assertRaisesRegex(fr.UpdateError, '2.0.19'):
             fr.list_firmware([release('CAN-Scope-v2-firmware-esp32c5-2.0.19.zip')])
         with self.assertRaisesRegex(fr.UpdateError, '还没有'):
             fr.list_firmware([])
         with self.assertRaises(fr.UpdateError):
             fr.list_firmware({'message': 'Not Found'})
 
+
+    def test_newer_release_without_checksum_is_reported_not_hidden(self):
+        releases = [release(ZIP, tag='v2.0.11'),   # checksum files removed
+                    release('CAN-Scope-v2-firmware-esp32c5-2.0.19.zip', 'SHA256SUMS', tag='v2.0.9'),
+                    release('CAN-Scope-v2-firmware-esp32c5-2.0.18.zip', 'SHA256SUMS', tag='v2.0.5')]
+        listed, skipped = fr.list_firmware(releases)
+        self.assertEqual([item['version'] for item in listed], ['2.0.19', '2.0.18'])
+        self.assertEqual(len(skipped), 1)
+        self.assertEqual(skipped[0]['version'], '2.0.20')
+        self.assertIn('SHA-256', skipped[0]['message'])
+        self.assertIn('v2.0.11', skipped[0]['message'])
+        # The same version offered properly elsewhere is not reported as skipped.
+        _, skipped = fr.list_firmware([release(ZIP, tag='v2.0.12'), release(ZIP, 'SHA256SUMS', tag='v2.0.11')])
+        self.assertEqual(skipped, [])
 
 class FetchTests(unittest.TestCase):
     def test_network_errors_become_messages(self):
@@ -147,6 +172,19 @@ class FetchTests(unittest.TestCase):
             fr.download(firmware, digest, opener=opener_for({firmware['url']: urllib.error.URLError('reset')}))
 
 
+    def test_interrupted_or_malformed_transfers_have_chinese_messages(self):
+        data = good_package()
+        firmware = fr.find_firmware(release(ZIP, ZIP + '.sha256'))
+        digest = hashlib.sha256(data).hexdigest()
+        for response, text in ((Broken(data), '连接中断'), (Response(data, length='abc'), '长度异常'),
+                               (Response(data, length='-5'), '长度异常')):
+            with self.subTest(text), self.assertRaisesRegex(fr.UpdateError, text):
+                fr.download(firmware, digest, opener=opener_for({firmware['url']: response}))
+        with self.assertRaisesRegex(fr.UpdateError, '连接中断'):
+            fr.fetch_checksum(firmware, opener=opener_for({firmware['checksum_url']: Broken(b'x' * 100)}))
+        with self.assertRaisesRegex(fr.UpdateError, '连接中断'):
+            fr.fetch_releases(opener=opener_for({fr.RELEASES_API: Broken(b'[' * 100)}))
+
 class ExtractTests(unittest.TestCase):
     def test_valid_package(self):
         self.assertEqual(fr.extract_image(good_package(), '2.0.20'), image())
@@ -157,6 +195,9 @@ class ExtractTests(unittest.TestCase):
             'missing': package({'x/other.bin': image()}),
             'two images': package({'a/can_scope_v2mini.bin': image(), 'b/can_scope_v2mini.bin': image()}),
             'too deep': package({'a/b/can_scope_v2mini.bin': image()}),
+            'deeper copy': package({'pkg/can_scope_v2mini.bin': image(),
+                                    'pkg/backup/can_scope_v2mini.bin': image(b'2.0.19', b'old')}),
+            'case copy': package({'pkg/can_scope_v2mini.bin': image(), 'pkg/x/CAN_SCOPE_V2MINI.BIN': image()}),
             'not ota image': package({'a/can_scope_v2mini.bin': b'\0' * 4096}),
             'corrupt': b'PK\x03\x04 not really a zip',
         }

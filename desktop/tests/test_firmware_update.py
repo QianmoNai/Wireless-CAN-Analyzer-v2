@@ -300,6 +300,26 @@ class StateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([v['operation'] for k,v in events if k=='otaResult'],[91,92])
         await channel.close()
 
+    async def test_request_for_another_connection_never_reaches_install(self):
+        from can_scope.engine import Channel
+        events=[];channel=Channel(lambda *args:events.append(args))
+        channel.ready=True;channel.mode='wifi';channel.epoch=3
+        channel.saved.update(ip='192.168.4.20',id='cccccccccccc')
+        channel.disconnect=AsyncMock()
+        self.assertEqual(channel.ota_identity(),dict(epoch=3,ip='192.168.4.20',device='cccccccccccc'))
+        chosen=dict(epoch=1,ip='192.168.4.10',device='aaaaaaaaaaaa')
+        with patch.object(ota,'install',AsyncMock()) as install:
+            await channel.handle('firmwareUpdate',[test_image(),7,chosen])
+            install.assert_not_awaited()
+        channel.disconnect.assert_not_awaited()
+        result=[v for k,v in events if k=='otaResult'][-1]
+        self.assertEqual(result['operation'],7);self.assertFalse(result['ok']);self.assertIn('目标设备已变化',result['message'])
+        # The identity the window saw for this connection is accepted.
+        with patch.object(ota,'install',AsyncMock()) as install:
+            await channel.handle('firmwareUpdate',[test_image(),8,channel.ota_identity()])
+            install.assert_awaited_once()
+        await channel.close()
+
     async def test_session_close_survives_repeated_cancel(self):
         entered=asyncio.Event();release=asyncio.Event();closed=asyncio.Event()
         async def close():entered.set();await release.wait();closed.set()
@@ -383,8 +403,9 @@ class OtaNotificationTests(unittest.IsolatedAsyncioTestCase):
 
 def bind_ota(app,window):
     """Window helpers that update_firmware calls on a SimpleNamespace stand-in."""
-    window.wifi_ready=lambda slot:app.Window.wifi_ready(window,slot)
-    window.confirm_wifi_ota=lambda *args:app.Window.confirm_wifi_ota(window,*args)
+    for name in ('wifi_ready','ota_target','ota_target_current','ota_target_label','ota_target_changed',
+                 'confirm_wifi_ota','pick_wifi_device','update_firmware'):
+        setattr(window,name,getattr(app.Window,name).__get__(window))
 
 
 class OtaUiTests(unittest.TestCase):
@@ -403,7 +424,7 @@ class OtaUiTests(unittest.TestCase):
             bind_ota(app,window)
             with patch.object(app.QFileDialog,'getOpenFileName',return_value=(str(path),'')):
                 app.Window.update_firmware(window)
-            runtime.call.assert_called_once_with(1,'firmwareUpdate',[image,1])
+            runtime.call.assert_called_once_with(1,'firmwareUpdate',[image,1,dict(epoch=None,ip='',device='')])
             self.assertIn(image[176:208].hex()[:16],prompts[0][1])
             with patch.object(app.QMessageBox,'information') as show:
                 app.Window.deliver(window,1,'otaProgress','{"operation":0,"message":"stale"}')
@@ -429,37 +450,83 @@ class OtaUiTests(unittest.TestCase):
         window.views[1]=Mock()
         def confirm(*_):window.removing_slot=1;return True
         window.confirm_action=confirm
-        with patch.object(app.QFileDialog,'getOpenFileName',return_value=('app.bin','')),patch.object(ota,'read_image',return_value=test_image()):
+        with patch.object(app.QFileDialog,'getOpenFileName',return_value=('app.bin','')),patch.object(ota,'read_image',return_value=test_image()),\
+                patch.object(app.QMessageBox,'information'):
             app.Window.update_firmware(window)
         window.runtime.call.assert_not_called()
         self.assertEqual(window.ota_requests,{})
 
-    def test_online_update_picks_wifi_device_then_confirms_download(self):
+    def online_window(self,app):
         from types import SimpleNamespace
-        from can_scope import app
         views={1:Mock(),2:Mock(),3:Mock()}
         window=SimpleNamespace(current_slot=lambda:2,views=views,removing_slot=None,closing=False,ota_requests={},
-            channel_states={1:dict(transport='wifi',value='ready',name='A'),2:dict(transport='wifi',value='ready'),
-                            3:dict(transport='ble',value='ready')},
-            runtime=Mock(),statusBar=Mock(),ota_sequence=0,firmware_fetcher=Mock())
+            channel_states={1:dict(transport='wifi',value='ready',name='A',epoch=1,ip='192.168.4.10',device='aaaaaaaaaaaa'),
+                            2:dict(transport='wifi',value='ready',epoch=4,ip='192.168.4.11',device='bbbbbbbbbbbb'),
+                            3:dict(transport='ble',value='ready',epoch=1)},
+            runtime=Mock(),statusBar=Mock(),ota_sequence=0,firmware_fetcher=Mock(),confirm_action=Mock(return_value=True))
         bind_ota(app,window)
-        window.pick_wifi_device=lambda title:app.Window.pick_wifi_device(window,title)
-        with patch.object(app.QInputDialog,'getItem',return_value=('设备 1 · A',True)) as ask:
+        return window
+
+    def test_online_update_picks_wifi_device_then_confirms_download(self):
+        from can_scope import app
+        window=self.online_window(app)
+        with patch.object(app.QInputDialog,'getItem',return_value=('设备 1 · A · 192.168.4.10',True)) as ask:
             app.Window.update_firmware_online(window)
-        labels=ask.call_args.args[3]
-        self.assertEqual(labels,['设备 1 · A','设备 2']);self.assertEqual(ask.call_args.args[4],1)
-        window.firmware_fetcher.start.assert_called_once_with(1,views[1])
-        # A downloaded image goes through the same confirmation and dispatch.
-        window.confirm_action=Mock(return_value=True)
-        app.Window.confirm_wifi_ota(window,1,views[1],test_image(),'pkg.zip')
-        window.runtime.call.assert_called_once_with(1,'firmwareUpdate',[test_image(),1])
-        self.assertIn('pkg.zip',window.confirm_action.call_args.args[1])
-        # The device dropped off Wi-Fi while downloading: nothing is sent.
-        window.ota_requests.clear();window.runtime.call.reset_mock()
-        window.channel_states[1]=dict(transport='wifi',value='disconnected')
-        with patch.object(app.QMessageBox,'information') as info:
-            app.Window.confirm_wifi_ota(window,1,views[1],test_image(),'pkg.zip')
-        info.assert_called_once();window.runtime.call.assert_not_called()
+        self.assertEqual(ask.call_args.args[3],['设备 1 · A · 192.168.4.10','设备 2 · 192.168.4.11'])
+        self.assertEqual(ask.call_args.args[4],1)
+        target=window.firmware_fetcher.start.call_args.args[0]
+        self.assertIs(target['view'],window.views[1])
+        # A downloaded image goes through the same confirmation, bound to A.
+        app.Window.confirm_wifi_ota(window,target,test_image(),'pkg.zip')
+        window.runtime.call.assert_called_once_with(1,'firmwareUpdate',
+            [test_image(),1,dict(epoch=1,ip='192.168.4.10',device='aaaaaaaaaaaa')])
+        prompt=window.confirm_action.call_args.args[1]
+        self.assertIn('pkg.zip',prompt);self.assertIn('A',prompt);self.assertIn('192.168.4.10',prompt)
+
+    def test_online_update_never_goes_to_a_device_that_replaced_the_chosen_one(self):
+        from can_scope import app
+        for change in ('reconnected_other','same_device_new_session','tab_recreated','disconnected','removing','busy'):
+            with self.subTest(change):
+                window=self.online_window(app)
+                with patch.object(app.QInputDialog,'getItem',return_value=('设备 1 · A · 192.168.4.10',True)):
+                    app.Window.update_firmware_online(window)
+                target=window.firmware_fetcher.start.call_args.args[0]
+                # While the release download runs, the tab changes under it.
+                if change=='reconnected_other':
+                    window.channel_states[1]=dict(transport='wifi',value='ready',name='B',epoch=3,ip='192.168.4.20',device='cccccccccccc')
+                elif change=='same_device_new_session':
+                    window.channel_states[1]=dict(window.channel_states[1],epoch=3)
+                elif change=='tab_recreated':
+                    window.views[1]=Mock()   # removed, slot number reused by B
+                elif change=='disconnected':
+                    window.channel_states[1]=dict(window.channel_states[1],value='disconnected')
+                elif change=='removing':
+                    window.removing_slot=1
+                else:
+                    window.ota_requests[1]=5
+                with patch.object(app.QMessageBox,'information') as info,\
+                        patch.object(app.QFileDialog,'getOpenFileName',return_value=('app.bin','')) as dialog,\
+                        patch.object(ota,'read_image',return_value=test_image()):
+                    app.Window.confirm_wifi_ota(window,target,test_image(),'pkg.zip')
+                    # Download failed path: "choose a local file" is bound to A too.
+                    app.Window.update_firmware(window,target=target)
+                window.runtime.call.assert_not_called();window.confirm_action.assert_not_called()
+                self.assertTrue(info.called)
+                dialog.assert_not_called()
+
+    def test_online_update_target_changes_inside_confirmation(self):
+        from can_scope import app
+        window=self.online_window(app)
+        with patch.object(app.QInputDialog,'getItem',return_value=('设备 1 · A · 192.168.4.10',True)):
+            app.Window.update_firmware_online(window)
+        target=window.firmware_fetcher.start.call_args.args[0]
+        def confirm(*_):
+            window.channel_states[1]=dict(transport='wifi',value='ready',name='B',epoch=3,ip='192.168.4.20',device='cccccccccccc')
+            return True
+        window.confirm_action=confirm
+        with patch.object(app.QMessageBox,'information'):
+            app.Window.confirm_wifi_ota(window,target,test_image(),'pkg.zip')
+        window.runtime.call.assert_not_called();self.assertEqual(window.ota_requests,{})
 
     def test_online_update_without_wifi_device(self):
         from types import SimpleNamespace
@@ -467,7 +534,6 @@ class OtaUiTests(unittest.TestCase):
         window=SimpleNamespace(current_slot=lambda:1,views={1:Mock()},removing_slot=None,closing=False,ota_requests={},
             channel_states={1:dict(transport='usb',value='ready')},statusBar=Mock(),firmware_fetcher=Mock())
         bind_ota(app,window)
-        window.pick_wifi_device=lambda title:app.Window.pick_wifi_device(window,title)
         with patch.object(app.QMessageBox,'information') as info:
             app.Window.update_firmware_online(window)
         info.assert_called_once();window.firmware_fetcher.start.assert_not_called()

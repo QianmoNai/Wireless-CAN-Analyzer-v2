@@ -160,7 +160,14 @@ class Channel:
         self.save(dict(self.saved))
 
     def state(self, value, message):
-        self.emit('state', dict(value=value, message=message, name=self.name, transport=self.mode))
+        self.emit('state', dict(value=value, message=message, name=self.name, transport=self.mode,
+                                **self.ota_identity()))
+
+    def ota_identity(self):
+        """Which connection a Wi-Fi OTA request was confirmed for (see firmwareUpdate)."""
+        wifi = self.mode == 'wifi'
+        return dict(epoch=self.epoch, ip=self.saved.get('ip', '') if wifi else '',
+                    device=self.saved.get('id', '') if wifi else '')
 
     def network_state(self):
         self.emit('networkMode', dict(mode=self.mode, busy=self.busy, paired=False,
@@ -510,6 +517,10 @@ class Channel:
             try:
                 if not self.ready or self.mode != 'wifi':
                     raise ValueError('请先通过 Wi-Fi 连接需要升级的分析仪')
+                # The window binds the request to the connection the user
+                # confirmed; a reconnect to another analyzer must not inherit it.
+                if len(args) > 2 and args[2] != self.ota_identity():
+                    raise ValueError('目标设备已变化（重新连接或换了分析仪），请重新选择设备')
                 target = {k: self.saved[k] for k in ('id', 'ip') if k in self.saved}
                 image = validate_image(args[0]) if type(args[0]) is bytes else await asyncio.to_thread(read_image, args[0])
                 state.target_build = image[176:208].hex()
