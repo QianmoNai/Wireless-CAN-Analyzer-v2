@@ -1301,7 +1301,7 @@ class Window(QMainWindow):
         event.setDropAction(Qt.DropAction.CopyAction)
         event.accept()
         if event.type() == QEvent.Type.DragEnter:
-            self.statusBar().showMessage(tr('松开以烧录固件：') + Path(path).name, 3000)
+            show_status(self, '松开以烧录固件：' + i18n.raw(Path(path).name), 3000)
         elif event.type() == QEvent.Type.Drop:
             # Leave the drag-and-drop loop before opening dialogs.
             QTimer.singleShot(0, lambda: self.firmware_dropped(path))
@@ -1430,13 +1430,13 @@ class Window(QMainWindow):
             self.csv_worker.submit(path, value, lambda path, error: self.csv_finished.emit(slot, view, path, error))
             show_status(self, '正在导出 CSV…')
             return
-        self.statusBar().showMessage(tr('已导出') + ' ' + path, 5000)
+        show_status(self, '已导出 ' + i18n.raw(path), 5000)
 
     @Slot(int, object, str, str)
     def csv_completed(self, slot, view, path, error):
         if self.closing or self.views.get(slot) is not view:
             return
-        self.statusBar().showMessage(tr('CSV 导出失败：'+error) if error else tr('已导出') + ' ' + path, 8000)
+        show_status(self, 'CSV 导出失败：' + error if error else '已导出 ' + i18n.raw(path), 8000)
 
     def closeEvent(self, event):
         self.closing = True

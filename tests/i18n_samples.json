@@ -21,5 +21,11 @@
  "安装包：fw、final.bin，未知大小": "Package: fw、final.bin, Unknown size",
  "安装包：1、2，未知大小": "Package: 1, 2, Unknown size",
  "位置为转子多圈角度（相对接管时，减速箱输出轴需按减速比换算）；停止 = 整组发送 0，同组其他电机也会收到 0。": "Position is the rotor's multi-turn angle (relative to the take-control position; convert by the gear ratio for the gearbox output shaft). Stop = send 0 to the whole group, so other motors in the same group also receive 0.",
- "当前本地端口：CAN1 · 板上 2 路，支持两路同时监控；CAN FD，仲裁段上限 1000 kbit/s，数据段上限 5 Mbit/s；每路可独立配置": "Current local port: CAN1 · 2 on board, two can be monitored at once; CAN FD, arbitration up to 1000 kbit/s, data up to 5 Mbit/s; each port is configured separately"
+ "当前本地端口：CAN1 · 板上 2 路，支持两路同时监控；CAN FD，仲裁段上限 1000 kbit/s，数据段上限 5 Mbit/s；每路可独立配置": "Current local port: CAN1 · 2 on board, two can be monitored at once; CAN FD, arbitration up to 1000 kbit/s, data up to 5 Mbit/s; each port is configured separately",
+ "已识别 v2 C5 · v1 通信协议兼容 · 双路 CAN · 支持 CAN FD": "Recognized v2 C5 · v1 communication protocol compatible · dual CAN · CAN FD supported",
+ "协议版本不兼容，请核对配套固件。 · 单路 CAN · 此硬件不支持 CAN FD": "Incompatible protocol version; check for matching firmware. · single CAN · this hardware does not support CAN FD",
+ "CAN1 · DM4310 · 电机 ID 0x001 · RX 0x011": "CAN1 · DM4310 · Motor ID 0x001 · RX 0x011",
+ "UART 已启用 · 接线未确认，请核对设备信息 · 115200 baud，8N1。波特率在客户端远程设置，须与外部单片机一致。": "UART enabled · Wiring not confirmed; check the device information · 115200 baud, 8N1. The baud rate is set in the app's remote settings and must match the external microcontroller.",
+ "当前构建：0123456789abcdef…": "Current build: 0123456789abcdef…",
+ "（与所选固件相同，不会重复写入）": " (same as the selected firmware, it will not be written again)"
 }

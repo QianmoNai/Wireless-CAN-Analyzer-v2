@@ -20,6 +20,9 @@ CJK = re.compile(r'[㐀-鿿豈-﫿]')
 DIGIT_TOKEN = re.compile(r'[A-Za-z0-9_.+\-:/%#×]*\d[A-Za-z0-9_.+\-:/%#×]*')
 SPLIT_COARSE = re.compile(r'(\s*[；\n]\s*)')
 SPLIT = re.compile(r'(\s*[：，。、！？]\s*|\s+·\s+|\s*[（）「」]\s*)')
+# Every clause break at once, for joining neighbouring pieces back into a known sentence.
+SPLIT_ALL = re.compile(r'(\s*[。！？]\s+·\s+|\s*[；\n]\s*|\s*[：，。、！？]\s*|\s+·\s+|\s*[（）「」]\s*)')
+MERGE = 6
 SEP_MAP = {'：': ': ', '；': '; ', '，': ', ', '。': '. ', '、': ', ', '！': '! ', '？': '? ',
            '（': ' (', '）': ') ', '「': '"', '」': '"', '·': ' · '}
 PLACEHOLDER = re.compile(r'\{s(\d+)\}')
@@ -172,7 +175,55 @@ class Translator:
         if not CJK.search(split):
             return split
         found = self._pattern(core, False)
-        return found if found is not None and not CJK.search(found) else split
+        if found is not None and not CJK.search(found):
+            return found
+        # A known sentence that holds a clause break of its own, joined to other
+        # pieces: "已识别 v2 C5 · v1 通信协议兼容 · 双路 CAN".
+        merged = self._merge(core)
+        return merged if merged is not None else split
+
+    def _known(self, text):
+        """Dictionary text for a whole piece (exact or with its numbers), else None."""
+        found = self.exact.get(text)
+        if found is not None:
+            return found
+        template, tokens = _digit_template(text)
+        if tokens:
+            found = self.digit.get(template)
+            if found is not None:
+                return re.sub(r'\{(\d+)\}', lambda m: tokens[int(m.group(1))] if int(m.group(1)) < len(tokens) else m.group(0), found)
+        return None
+
+    def _merge(self, core):
+        parts = SPLIT_ALL.split(core)
+        if len(parts) < 5:
+            return None
+        pieces, i, joined_any = [], 0, False
+        while i < len(parts):
+            if i % 2:
+                pieces.append(parts[i])
+                i += 1
+                continue
+            for j in range(min(len(parts) - 1, i + 2 * (MERGE - 1)), i, -2):
+                joined = ''.join(parts[i:j + 1]).strip()
+                found = self._known(joined)
+                # A sentence's own full stop may sit in the break that follows it: "…固件。 · 双路 CAN".
+                end = parts[j + 1].lstrip()[:1] if j + 1 < len(parts) else ''
+                if found is None and end in ('。', '！', '？'):
+                    found = self._known(joined + end)
+                    if found is not None:
+                        parts[j + 1] = parts[j + 1].lstrip()[1:]
+                if found is not None:
+                    pieces.append(found)
+                    i, joined_any = j + 1, True
+                    break
+            else:
+                pieces.append(self.translate(parts[i]))
+                i += 1
+        if not joined_any:
+            return None
+        out = self._assemble(pieces)
+        return out if not CJK.search(out) else None
 
     def _split(self, core):
         parts = SPLIT_COARSE.split(core)
@@ -180,10 +231,15 @@ class Translator:
             parts = SPLIT.split(core)
         if len(parts) == 1:
             return core
+        return self._assemble([part if i % 2 else self.translate(part) for i, part in enumerate(parts)])
+
+    @staticmethod
+    def _assemble(parts):
+        """Join translated pieces (even places) with English forms of the breaks between them."""
         out = []
         for i, part in enumerate(parts):
             if i % 2 == 0:
-                out.append(self.translate(part))
+                out.append(part)
                 continue
             mark, lines = part.strip(), part.count('\n')
             if not mark:

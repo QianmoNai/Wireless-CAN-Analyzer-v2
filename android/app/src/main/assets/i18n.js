@@ -12,6 +12,8 @@ const DIGIT_TOKEN=/[A-Za-z0-9_.+\-:/%#×]*\d[A-Za-z0-9_.+\-:/%#×]*/g;
 // Composite messages are split into lines/clauses first, then into phrases.
 const SPLIT_COARSE=/(\s*[；\n]\s*)/;
 const SPLIT=/(\s*[：，。、！？]\s*|\s+·\s+|\s*[（）「」]\s*)/;
+// Every clause break at once, for joining neighbouring pieces back into a known sentence.
+const SPLIT_ALL=/(\s*[。！？]\s+·\s+|\s*[；\n]\s*|\s*[：，。、！？]\s*|\s+·\s+|\s*[（）「」]\s*)/,MERGE=6;
 const SEP_MAP={'：':': ','；':'; ','，':', ','。':'. ','、':', ','！':'! ','？':'? ','（':' (','）':') ','「':'"','」':'"','·':' · '};
 const STORAGE_KEY='canScopeLanguageV1';
 const exact=new Map(),digit=new Map(),patterns=[];
@@ -81,7 +83,44 @@ function translateCore(core){
  if(!CJK.test(split))return split;
  // A value may itself hold a clause break: retry with values spanning it.
  found=viaPattern(false);
- return found!==null&&!CJK.test(found)?found:split;
+ if(found!==null&&!CJK.test(found))return found;
+ // A known sentence that holds a clause break of its own, joined to other
+ // pieces: "已识别 v2 C5 · v1 通信协议兼容 · 双路 CAN".
+ const merged=mergeTranslate(core);
+ return merged!==null?merged:split;
+}
+// Dictionary text for a whole piece (exact or with its numbers), else undefined.
+function known(text){
+ const found=exact.get(text);
+ if(found!==undefined)return found;
+ const {template,tokens}=digitTemplate(text);
+ if(!tokens.length)return undefined;
+ const out=digit.get(template);
+ return out===undefined?undefined:out.replace(/\{(\d+)\}/g,(m,i)=>tokens[+i]!==undefined?tokens[+i]:m);
+}
+function mergeTranslate(core){
+ const parts=core.split(SPLIT_ALL);
+ if(parts.length<5)return null;
+ const pieces=[];let joinedAny=false;
+ for(let i=0;i<parts.length;){
+  if(i%2){pieces.push(parts[i]);i++;continue}
+  let hit=false;
+  for(let j=Math.min(parts.length-1,i+2*(MERGE-1));j>i;j-=2){
+   const joined=parts.slice(i,j+1).join('').trim();
+   let found=known(joined);
+   // A sentence's own full stop may sit in the break that follows it: "…固件。 · 双路 CAN".
+   const end=j+1<parts.length?parts[j+1].trimStart().charAt(0):'';
+   if(found===undefined&&(end==='。'||end==='！'||end==='？')){
+    found=known(joined+end);
+    if(found!==undefined)parts[j+1]=parts[j+1].trimStart().slice(1);
+   }
+   if(found!==undefined){pieces.push(found);i=j+1;joinedAny=true;hit=true;break}
+  }
+  if(!hit){pieces.push(translate(parts[i]));i++}
+ }
+ if(!joinedAny)return null;
+ const out=assemble(pieces);
+ return CJK.test(out)?null:out;
 }
 // An empty value at an end leaves its spacing behind: " position is…" -> "Position is…".
 function tidyEmpty(text,lead){
@@ -100,18 +139,20 @@ function fillValue(value){
 function splitTranslate(core){
  let parts=core.split(SPLIT_COARSE);
  if(parts.length===1)parts=core.split(SPLIT);
- if(parts.length>1){
-  let out='';
-  for(let i=0;i<parts.length;i++){
-   const part=parts[i];
-   if(i%2===0){out+=translate(part);continue}
-   const mark=part.trim(),lines=(part.match(/\n/g)||[]).length;
-   if(!mark)out+=lines?'\n'.repeat(lines):part;
-   else{const mapped=SEP_MAP[mark]!==undefined?SEP_MAP[mark]:part;out+=lines?mapped.trimEnd()+'\n'.repeat(lines):mapped}
-  }
-  return out.replace(/ +([,.;:!?)])/g,'$1').replace(/\( +/g,'(').replace(/[ \t]{2,}/g,' ').replace(/[ \t]+\n/g,'\n').replace(/\n[ \t]+/g,'\n').trim();
+ if(parts.length===1)return core;
+ return assemble(parts.map((part,i)=>i%2?part:translate(part)));
+}
+// Join translated pieces (even places) with English forms of the breaks between them.
+function assemble(parts){
+ let out='';
+ for(let i=0;i<parts.length;i++){
+  const part=parts[i];
+  if(i%2===0){out+=part;continue}
+  const mark=part.trim(),lines=(part.match(/\n/g)||[]).length;
+  if(!mark)out+=lines?'\n'.repeat(lines):part;
+  else{const mapped=SEP_MAP[mark]!==undefined?SEP_MAP[mark]:part;out+=lines?mapped.trimEnd()+'\n'.repeat(lines):mapped}
  }
- return core;
+ return out.replace(/ +([,.;:!?)])/g,'$1').replace(/\( +/g,'(').replace(/[ \t]{2,}/g,' ').replace(/[ \t]+\n/g,'\n').replace(/\n[ \t]+/g,'\n').trim();
 }
 // User data (device and Wi-Fi names, received text, file names) is wrapped in
 // Unicode isolates U+2068…U+2069 by raw(); it is never translated and stays

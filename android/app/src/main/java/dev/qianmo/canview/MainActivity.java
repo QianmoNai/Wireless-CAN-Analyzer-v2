@@ -101,6 +101,8 @@ public class MainActivity extends Activity {
     }
     /** Native text (toasts, dialogs, tabs) in the interface language; Chinese is the source text. */
     String tr(String text) { return I18n.stripRaw(text == null || !english() ? text : translator().t(text)); }
+    // Translate one piece of a longer message, keeping raw() values marked for the final tr().
+    String trLine(String text) { return text == null || !english() ? text : translator().t(text); }
     private CharSequence trText(CharSequence text) { return text instanceof String ? tr((String) text) : text; }
     private String languageJson() {
         try { return new JSONObject().put("pref", languagePreference).put("system", systemLanguage()).toString(); }
@@ -819,8 +821,14 @@ public class MainActivity extends Activity {
     private void confirmFirmware(int operation,DevicePanel p,String ip,String name,FirmwareOta.Image image,String running){
         if(!firmwareTarget.advance(operation,FirmwareTarget.Phase.CHECKING,FirmwareTarget.Phase.CONFIRMING))return;
         if(!panels.contains(p)){firmwareTarget.release(operation);return;}
-        String current=running.isEmpty()?"":"\n当前构建："+running.substring(0,16)+"…"+(running.equals(image.build)?"（与所选固件相同，不会重复写入）":"");
-        String message="将 "+I18n.raw(name)+" 安装到设备 "+p.slot+"（"+ip+"）？\n\n版本："+(image.version.isEmpty()?"未知":image.version)+"\n构建 SHA："+image.build.substring(0,16)+"…"+current+"\n大小："+image.bytes.length+" 字节\n\n采集会断开。传输期间请保持 App 在前台、手机与设备在同一 Wi-Fi；提交启动切换后会重新连接并核对完整构建标识。";
+        // Each line is translated on its own: the running build is only known after a reconnect,
+        // and the file name keeps its spelling (raw) in every language.
+        String current=running.isEmpty()?"":"\n"+trLine("当前构建："+running.substring(0,16)+"…")+(running.equals(image.build)?trLine("（与所选固件相同，不会重复写入）"):"");
+        String message=trLine("将 "+I18n.raw(name)+" 安装到设备 "+p.slot+"（"+ip+"）？")
+            +"\n\n"+trLine("版本："+(image.version.isEmpty()?"未知":image.version))
+            +"\n"+trLine("构建 SHA："+image.build.substring(0,16)+"…")+current
+            +"\n"+trLine("大小："+image.bytes.length+" 字节")
+            +"\n\n"+trLine("采集会断开。传输期间请保持 App 在前台、手机与设备在同一 Wi-Fi；提交启动切换后会重新连接并核对完整构建标识。");
         Runnable cancel=()->firmwareEnd(operation,p,"已取消，设备未改动");
         p.firmwareStatus("otaProgress","请确认升级",true,false,null);
         showThemed(dialogBuilder().setTitle("Wi-Fi 固件升级").setMessage(message)
@@ -1604,7 +1612,7 @@ public class MainActivity extends Activity {
         label = value.equals("ready") ? "已连接" : value.equals("connecting") ? "连接中" : value.equals("scanning") ? "扫描中" : "未连接";
         if(value.equals("ready")||value.equals("idle"))finishReconnectAttempt(this,value.equals("ready"),message);
         renderTabs();
-        emit("state", obj("value", value, "message", message, "transport",connectionMode,"name", deviceName + (connectionMode.equals("wifi")?" · "+networkIp:address.isEmpty()?"":" · "+address)));
+        emit("state", obj("value", value, "message", message, "transport",connectionMode,"name", deviceName + (connectionMode.equals("wifi")?" · "+networkIp:address.isEmpty()?"":" · "+address),"device",deviceName));
     }
     private void error(String message) { emit("error", obj("message", message)); }
     private void manualRejected(String code,String message) {
@@ -1982,7 +1990,7 @@ public class MainActivity extends Activity {
                 String reportedName=new String(data,4,data[3]&255,java.nio.charset.StandardCharsets.UTF_8);
                 if(!reportedName.equals(deviceName)){deviceName=reportedName;getPreferences(MODE_PRIVATE).edit().putString("name_"+slot,deviceName).apply();}
                 if(history.renamed(address,reportedName))saveReconnectHistory();
-                emit("deviceInfo",obj("name",deviceName+" · "+(lan!=null?networkIp:address)));updateHome();
+                emit("deviceInfo",obj("name",deviceName+" · "+(lan!=null?networkIp:address),"device",deviceName));updateHome();
             }
             // Old queued raw packets cannot enter a motor detail page.
             if(!HomeTelemetry.queuedRawAccept(data,selected!=null&&!selected.detailKey.isEmpty(),

@@ -74,6 +74,20 @@ const leftover=()=>{
    assert.equal(now.nets.filter(t=>t.startsWith('保存')).length,1,now.nets.join(' | '));
    assert.equal(now.nets.filter(t=>t.startsWith('Save')).length,1,now.nets.join(' | '));
   }
+  // The opened list (touch sheet / desktop popover) shows the same names as the options, and a tap fills in the original.
+  for(const name of ['保存','Save']){
+   await page.evaluate(()=>SelectSheet.open(document.getElementById('wifiNetworks')));
+   const rows=await page.locator('.select-sheet-option').allInnerTexts();
+   assert.equal(rows.filter(t=>t.startsWith('保存')).length,1,rows.join(' | '));
+   assert.equal(rows.filter(t=>t.startsWith('Save')).length,1,rows.join(' | '));
+   await page.locator('.select-sheet-option').filter({hasText:new RegExp('^'+name+' · ')}).click();
+   await page.waitForTimeout(100);
+   assert.equal(await page.evaluate(()=>document.getElementById('wifiSsid').value),name);
+  }
+  // Android also reports the bare device name: lines such as the motor detail source keep it as well.
+  await page.evaluate(()=>{onNative('deviceInfo',{name:'保存 · 192.0.2.3',device:'保存'});
+   const probe=document.createElement('p');probe.id='sourceProbe';probe.textContent='设备 1 · 保存';document.body.append(probe);keepI18n(probe,...deviceNames())});
+  await page.waitForFunction(()=>document.getElementById('sourceProbe').textContent==='Device 1 · 保存');
   // An empty log shows the waiting text in the current language.
   await page.evaluate(()=>document.getElementById('uartClear').click());
   await page.waitForFunction(()=>!/[㐀-鿿]/.test(document.getElementById('uartLog').textContent));

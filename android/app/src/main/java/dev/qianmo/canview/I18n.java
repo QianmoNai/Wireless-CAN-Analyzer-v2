@@ -28,6 +28,9 @@ final class I18n {
     private static final Pattern DIGIT_TOKEN = Pattern.compile("[A-Za-z0-9_.+\\-:/%#\u00d7]*\\d[A-Za-z0-9_.+\\-:/%#\u00d7]*", U);
     private static final Pattern SPLIT_COARSE = Pattern.compile("\\s*[\uff1b\\n]\\s*", U);
     private static final Pattern SPLIT = Pattern.compile("\\s*[\uff1a\uff0c\u3002\u3001\uff01\uff1f]\\s*|\\s+\u00b7\\s+|\\s*[\uff08\uff09\u300c\u300d]\\s*", U);
+    // Every clause break at once, for joining neighbouring pieces back into a known sentence.
+    private static final Pattern SPLIT_ALL = Pattern.compile("\\s*[\u3002\uff01\uff1f]\\s+\u00b7\\s+|\\s*[\uff1b\\n]\\s*|\\s*[\uff1a\uff0c\u3002\u3001\uff01\uff1f]\\s*|\\s+\u00b7\\s+|\\s*[\uff08\uff09\u300c\u300d]\\s*", U);
+    private static final int MERGE = 6;
     private static final Pattern LIST_MARK = Pattern.compile("\\s*[\u3001\uff0c]\\s*", U);
     private static final Pattern LIST_ONLY = Pattern.compile("[A-Za-z0-9#+\\-]+(?:\\s*[\u3001\uff0c]\\s*[A-Za-z0-9#+\\-]+)+");
     private static final Pattern RAW = Pattern.compile("\u2068[^\u2068\u2069]*\u2069");
@@ -264,7 +267,60 @@ final class I18n {
         String split = split(core);
         if (!CJK.matcher(split).find()) return split;
         found = pattern(core, false);
-        return found != null && !CJK.matcher(found).find() ? found : split;
+        if (found != null && !CJK.matcher(found).find()) return found;
+        // A known sentence that holds a clause break of its own, joined to other
+        // pieces: "已识别 v2 C5 · v1 通信协议兼容 · 双路 CAN".
+        String merged = merge(core);
+        return merged != null ? merged : split;
+    }
+
+    /** Dictionary text for a whole piece (exact or with its numbers), else null. */
+    private String known(String text) {
+        String found = exact.get(text);
+        if (found != null) return found;
+        List<String> tokens = new ArrayList<>();
+        String template = digitTemplate(text, tokens);
+        if (tokens.isEmpty()) return null;
+        found = digit.get(template);
+        if (found == null) return null;
+        Matcher m = INDEX.matcher(found);
+        StringBuilder out = new StringBuilder();
+        int at = 0;
+        while (m.find()) {
+            int i = Integer.parseInt(m.group(1));
+            out.append(found, at, m.start()).append(i < tokens.size() ? tokens.get(i) : m.group());
+            at = m.end();
+        }
+        return out.append(found.substring(at)).toString();
+    }
+
+    private String merge(String core) {
+        List<String> parts = splitKeep(SPLIT_ALL, core);
+        if (parts.size() < 5) return null;
+        List<String> pieces = new ArrayList<>();
+        boolean joinedAny = false;
+        for (int i = 0; i < parts.size(); ) {
+            if (i % 2 == 1) { pieces.add(parts.get(i)); i++; continue; }
+            boolean hit = false;
+            for (int j = Math.min(parts.size() - 1, i + 2 * (MERGE - 1)); j > i; j -= 2) {
+                StringBuilder b = new StringBuilder();
+                for (int k = i; k <= j; k++) b.append(parts.get(k));
+                String joined = strip(b.toString());
+                String found = known(joined);
+                // A sentence's own full stop may sit in the break that follows it: "…固件。 · 双路 CAN".
+                String next = j + 1 < parts.size() ? LEADING.matcher(parts.get(j + 1)).replaceFirst("") : "";
+                String end = next.isEmpty() ? "" : next.substring(0, 1);
+                if (found == null && (end.equals("\u3002") || end.equals("\uff01") || end.equals("\uff1f"))) {
+                    found = known(joined + end);
+                    if (found != null) parts.set(j + 1, next.substring(1));
+                }
+                if (found != null) { pieces.add(found); i = j + 1; joinedAny = true; hit = true; break; }
+            }
+            if (!hit) { pieces.add(translate(parts.get(i))); i++; }
+        }
+        if (!joinedAny) return null;
+        String out = assemble(pieces);
+        return CJK.matcher(out).find() ? null : out;
     }
 
     /** Like Python re.split with one capture group: parts at even, separators at odd positions. */
@@ -286,10 +342,16 @@ final class I18n {
         List<String> parts = splitKeep(SPLIT_COARSE, core);
         if (parts.size() == 1) parts = splitKeep(SPLIT, core);
         if (parts.size() == 1) return core;
+        for (int i = 0; i < parts.size(); i += 2) parts.set(i, translate(parts.get(i)));
+        return assemble(parts);
+    }
+
+    /** Join translated pieces (even places) with English forms of the breaks between them. */
+    private static String assemble(List<String> parts) {
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < parts.size(); i++) {
             String part = parts.get(i);
-            if (i % 2 == 0) { out.append(translate(part)); continue; }
+            if (i % 2 == 0) { out.append(part); continue; }
             String mark = strip(part);
             int lines = 0;
             for (int c = 0; c < part.length(); c++) if (part.charAt(c) == '\n') lines++;

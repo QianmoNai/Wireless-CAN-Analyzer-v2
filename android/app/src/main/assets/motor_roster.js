@@ -4,6 +4,8 @@ const watchedMotors=[];
 let homeQuiet=false,summaryAt=0;
 let watchedDirty=false,editingWatch=null,activeWatch=null,removedWatch=null,watchFeedbackAuto=true;
 function watchMessage(text){$('rosterResult').textContent=text}
+// A user's motor name inside a message keeps its spelling in every language.
+function keptName(name){return window.canI18n?window.canI18n.raw(name):name}
 function watchHex(id){return '0x'+id.toString(16).toUpperCase().padStart(3,'0')}
 function validateWatch(raw){
  const p=Motors.profiles[raw.profile];if(!p)throw Error('请选择有效型号');
@@ -33,7 +35,7 @@ function checkWatch(raw,existing=null){
  if(!existing&&watchedMotors.length>=32)throw Error('每个设备最多添加 32 个电机');
  const c=validateWatch(raw);
  const conflict=watchedMotors.find(m=>m!==existing&&watchConflict(c,m.config));
- if(conflict)throw Error('与「'+(conflict.config.name||Motors.profiles[conflict.config.profile].name)+'」的反馈地址重复或无法区分；请检查返回帧 ID 和电机 ID');
+ if(conflict)throw Error('与「'+keptName(conflict.config.name||Motors.profiles[conflict.config.profile].name)+'」的反馈地址重复或无法区分；请检查返回帧 ID 和电机 ID');
  if(watchedMotors.some(m=>m!==existing&&m.config.canPort===c.canPort&&Motors.profiles[m.config.profile].family===Motors.profiles[c.profile].family&&m.config.id===c.id&&(Motors.profiles[c.profile].feedbackBase===Motors.profiles[m.config.profile].feedbackBase)))throw Error('此型号的电机 ID 已在列表中，请编辑已有电机');
  return c;
 }
