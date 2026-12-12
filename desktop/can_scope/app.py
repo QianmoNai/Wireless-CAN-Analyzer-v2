@@ -387,6 +387,10 @@ class Window(QMainWindow):
         self.home_ready = False
         self.home_rows = {}
         self.home_dirty = False
+        # Current 「连接」 round from the home tab: slot -> 'pending' / 'connecting' / result text.
+        self.home_reconnect = {}
+        self.home_reconnect_notice = ''
+        self.home_reconnect_refine = set()
         self.removing_slot = None
         self.profiles = []
         self.folder = folder
@@ -548,6 +552,7 @@ class Window(QMainWindow):
         self.home_ready = ok
         if ok:
             self.home_theme()
+            self.publish_reconnect()
             self.home_dirty = True
             self.flush_home()
 
@@ -629,14 +634,75 @@ class Window(QMainWindow):
             view.page().runJavaScript(f'window.dashboardDelete({quoted})',
                                       lambda message: self.statusBar().showMessage(str(message or '删除未完成，请重试'), 5000))
 
+    RECONNECT_TIMEOUT_MS = 45000
+
     def connect_all_channels(self):
+        if self.home_reconnect_busy():
+            self.publish_reconnect()
+            return
         targets = [slot for slot in sorted(self.views)
                    if self.channel_states.get(slot, {}).get('value') not in ('ready', 'connecting') and slot != self.removing_slot]
+        self.home_reconnect = {slot: 'pending' for slot in targets}
+        self.home_reconnect_refine.clear()
+        self.home_reconnect_notice = '' if targets else '所有设备均已连接或正在连接'
+        self.home_reconnect_round = getattr(self, 'home_reconnect_round', 0) + 1
+        current = self.home_reconnect_round
         for slot in targets:
             self.runtime.call(slot, 'reconnect', [])
-        message = ('正在连接设备 '+'、'.join(map(str, targets))+' 上次成功连接的分析仪…') if targets else '所有设备均已连接或正在连接'
-        if self.home_ready:
-            self.home_view.page().runJavaScript(f'window.reconnectStatus({json.dumps(dict(busy=False, message=message), ensure_ascii=False)})')
+        if targets:
+            QTimer.singleShot(self.RECONNECT_TIMEOUT_MS, lambda: self.reconnect_timeout(current))
+        self.publish_reconnect()
+
+    def home_reconnect_busy(self):
+        return any(value in ('pending', 'connecting') for value in self.home_reconnect.values())
+
+    def reconnect_timeout(self, current):
+        if self.closing or current != getattr(self, 'home_reconnect_round', 0) or not self.home_reconnect_busy():
+            return
+        for slot, value in self.home_reconnect.items():
+            if value in ('pending', 'connecting'):
+                self.home_reconnect[slot] = '连接超时'
+        self.publish_reconnect()
+
+    def home_reconnect_event(self, slot, kind, value):
+        """Track the home 「连接」 round from the channel's own state / error events."""
+        progress = self.home_reconnect.get(slot)
+        if progress in ('pending', 'connecting'):
+            if kind == 'error':
+                self.home_reconnect[slot] = '连接失败：' + str(value.get('message', ''))
+            elif value.get('value') == 'ready':
+                self.home_reconnect[slot] = '已连接'
+            elif value.get('value') == 'connecting':
+                self.home_reconnect[slot] = 'connecting'
+            elif progress == 'connecting' and value.get('value') == 'idle':
+                self.home_reconnect[slot] = '连接失败：' + str(value.get('message', '') or '连接已断开')
+                # The engine reports idle before the error that explains it.
+                self.home_reconnect_refine.add(slot)
+            else:
+                return
+        elif kind == 'error' and slot in self.home_reconnect_refine:
+            self.home_reconnect_refine.discard(slot)
+            self.home_reconnect[slot] = '连接失败：' + str(value.get('message', ''))
+        elif kind == 'state' and (self.home_reconnect or self.home_reconnect_notice):
+            # A later connect / drop makes the finished round's summary stale.
+            self.home_reconnect = {}
+            self.home_reconnect_refine.clear()
+            self.home_reconnect_notice = ''
+        else:
+            return
+        self.publish_reconnect()
+
+    def publish_reconnect(self):
+        busy = self.home_reconnect_busy()
+        if busy:
+            waiting = [str(slot) for slot, value in self.home_reconnect.items() if value in ('pending', 'connecting')]
+            message = '正在连接设备 '+'、'.join(waiting)+' 上次成功连接的分析仪…'
+        elif self.home_reconnect:
+            message = '；'.join(f'设备 {slot} {value}' for slot, value in sorted(self.home_reconnect.items()))
+        else:
+            message = self.home_reconnect_notice
+        if self.home_ready and not self.closing:
+            self.home_view.page().runJavaScript(f'window.reconnectStatus({json.dumps(dict(busy=busy, message=message), ensure_ascii=False)})')
 
     def set_chart_fullscreen(self, slot, enabled):
         if enabled:
@@ -908,6 +974,8 @@ class Window(QMainWindow):
         profile = page.profile()
         del self.views[slot]
         self.home_rows.pop(slot, None)
+        if self.home_reconnect.pop(slot, None) is not None:
+            self.publish_reconnect()
         self.home_dirty = True
         self.ready.discard(slot)
         self.channel_states.pop(slot, None)
@@ -1064,6 +1132,14 @@ class Window(QMainWindow):
             mode = json.loads(payload).get('mode' if kind == 'networkMode' else 'transport')
             if mode in ('ble', 'wifi', 'usb'):
                 self.channel_modes[slot] = mode
+        if kind == 'deviceName':
+            # Native-only: the page shows the name from its own packet parser.
+            if slot in self.views:
+                self.channel_states.setdefault(slot, {})['name'] = json.loads(payload)['name']
+                self.home_dirty = True
+            return
+        if kind in ('state', 'error') and slot in self.views:
+            self.home_reconnect_event(slot, kind, json.loads(payload))
         if slot not in self.ready:
             return
         expression = f'window.onNative&&window.onNative({json.dumps(kind)},{payload})'

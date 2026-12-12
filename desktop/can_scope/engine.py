@@ -918,6 +918,14 @@ class Channel:
             if not self.usb_wifi_waiter.done():
                 self.usb_wifi_waiter.set_exception(ValueError('设备拒绝 USB Wi-Fi 操作，错误码 '+str(p[2])))
             return
+        if kind == 7 and p[2] != 2 and 0 < p[3] <= 16:
+            # Same rule as Android: a confirmed name report renames this
+            # channel (home tab rows and cards) and is kept for next launch.
+            reported = bytes(p[4:4+p[3]]).decode('utf-8', 'replace')
+            if reported != self.name:
+                self.name = reported
+                self.persist()
+                self.emit('deviceName', dict(name=reported))
         waiter = self.waiters.get((kind, u32(p, 16)))
         if waiter and not waiter.done():
             waiter.set_result(p)

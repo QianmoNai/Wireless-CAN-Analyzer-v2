@@ -214,11 +214,15 @@ def run(app, window, output):
         js(code,done)
     def home():
         # The detail page's 「← 首页」 returns to the cross-device home tab.
+        # Reported names rename only their own channel row and cards.
+        window.deliver(1, 'deviceName', json.dumps({'name': 'Scope-A'}))
+        window.deliver(2, 'deviceName', json.dumps({'name': 'Scope-B'}))
         js("showTab('motor');document.querySelector('#desktopMotors button').click();true;",
            lambda _: QTimer.singleShot(300, lambda: js("detailHome();true;", lambda _: QTimer.singleShot(1500, home_checked))))
     def home_checked():
         code = """JSON.stringify({cards:document.querySelectorAll('#cards .motor').length,
           channels:document.querySelectorAll('#channels .channel').length,
+          names:[...document.querySelectorAll('#channels .channel')].map(b=>b.firstChild.textContent),
           source:(document.querySelector('#cards .source')||{}).textContent||'',
           backupHidden:document.getElementById('exportConfig').closest('details').hidden})"""
         def done(value):
@@ -280,7 +284,7 @@ def run(app, window, output):
         ok=(not window.js_errors and checks.get('isolated') and checks.get('overview',{}).get('cards')==1 and checks.get('detail',{}).get('samples')==50 and checks.get('detail',{}).get('connectionHidden') and checks.get('detail',{}).get('toolsHidden') and checks.get('detail',{}).get('sampleCompact') and checks.get('live',{}).get('visible'))
         ok=ok and checks.get('usbFlasher') is True
         home=checks.get('home',{})
-        ok=ok and checks.get('homeFirst') and home.get('active') and home.get('deleteDisabled') and home.get('cards')==1 and home.get('channels')==2 and home.get('backupHidden') and home.get('source','').startswith('设备 1 ·')
+        ok=ok and checks.get('homeFirst') and home.get('active') and home.get('deleteDisabled') and home.get('cards')==1 and home.get('channels')==2 and home.get('backupHidden') and home.get('source','').startswith('设备 1 · Scope-A · CAN1') and home.get('names')==['设备 1 · Scope-A','设备 2 · Scope-B']
         ok=ok and checks.get('overview',{}).get('version')==__version__ and ('Desktop '+__version__+' ·') in checks.get('overview',{}).get('versionLabel','')
         settings = checks.get('appSettings', {})
         ok=ok and all(settings.get(key) for key in ('visible', 'localControls', 'deviceControls'))
