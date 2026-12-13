@@ -14,7 +14,7 @@ from shiboken6 import delete, isValid
 
 from PySide6.QtCore import QObject, Signal, Slot, QTimer, QUrl, QFile, QSaveFile, QIODevice, QStandardPaths, QEvent, Qt
 from PySide6.QtGui import QColor, QKeySequence
-from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QToolBar, QToolButton, QMenu, QWidget, QSizePolicy, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QToolBar, QToolButton, QMenu, QWidget, QSizePolicy, QFileDialog, QMessageBox, QInputDialog
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineUrlRequestInterceptor, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -426,7 +426,10 @@ class Window(QMainWindow):
         menu_button.setText('更多')
         menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(menu_button)
-        menu.addAction('Wi-Fi 固件升级…', self.update_firmware)
+        from .firmware_release_ui import FirmwareFetcher
+        self.firmware_fetcher = FirmwareFetcher(self)
+        menu.addAction('Wi-Fi 联网升级固件（自动下载）…', self.update_firmware_online)
+        menu.addAction('Wi-Fi 固件升级（本地文件）…', self.update_firmware)
         menu.addAction('USB 有线烧录…', self.flash_usb)
         menu.addAction('断开所有设备', self.disconnect_all_channels)
         menu.addSeparator()
@@ -1258,14 +1261,74 @@ class Window(QMainWindow):
             # Send the confirmed snapshot, not whatever the file holds later.
             self.runtime.call(slot, 'usbFlash', [image, self.ota_sequence])
 
-    def update_firmware(self, path=None):
-        slot = self.current_slot()
+    def wifi_ready(self, slot):
+        state = self.channel_states.get(slot, {})
+        return state.get('transport') == 'wifi' and state.get('value') == 'ready'
+
+    def ota_target(self, slot):
+        """The connection a Wi-Fi OTA is meant for: this channel view, session and analyzer."""
+        state = self.channel_states.get(slot, {})
+        return dict(slot=slot, view=self.views.get(slot), name=state.get('name') or '',
+                    identity=dict(epoch=state.get('epoch'), ip=state.get('ip', ''), device=state.get('device', '')))
+
+    def ota_target_current(self, target):
+        """True while the chosen device is still the one connected on its tab."""
+        slot = target['slot']
+        return (not self.closing and target['view'] is not None and self.views.get(slot) is target['view']
+                and self.removing_slot != slot and slot not in self.ota_requests and self.wifi_ready(slot)
+                and self.ota_target(slot)['identity'] == target['identity'])
+
+    def ota_target_label(self, target):
+        ip = target['identity'].get('ip')
+        return f'设备 {target["slot"]}' + (f' · {target["name"]}' if target['name'] else '') + (f' · {ip}' if ip else '')
+
+    def pick_wifi_device(self, title):
+        """Target of a Wi-Fi connected device chosen by the user, else None."""
+        slots = [slot for slot in sorted(self.views) if self.wifi_ready(slot) and slot != self.removing_slot]
+        if not slots:
+            QMessageBox.information(self, title, '请先通过 Wi-Fi 连接要升级的分析仪；蓝牙和 USB 连接不能 Wi-Fi 升级。')
+            return None
+        targets = [self.ota_target(slot) for slot in slots]
+        if len(targets) == 1:
+            return targets[0]
+        labels = [self.ota_target_label(target) + (' · 正在升级' if target['slot'] in self.ota_requests else '')
+                  for target in targets]
+        current = self.current_slot()
+        label, ok = QInputDialog.getItem(self, title, '选择要升级的设备（Wi-Fi 已连接）：', labels,
+                                         slots.index(current) if current in slots else 0, False)
+        if not ok or self.closing:
+            return None
+        target = targets[labels.index(label)]
+        # The list was a snapshot; the device may have changed while it was open.
+        return target if self.ota_target_current(target) else self.ota_target_changed(title, target)
+
+    def ota_target_changed(self, title, target):
+        if not self.closing:
+            QMessageBox.information(self, title, f'{self.ota_target_label(target)} 已断开、换连、被删除或正在升级，'
+                                    '本次未开始升级。请重新选择设备。')
+        return None
+
+    def update_firmware_online(self):
+        """Wi-Fi OTA with the image downloaded from the release page."""
+        title = 'Wi-Fi 联网升级固件'
+        if self.closing:
+            return
+        target = self.pick_wifi_device(title)
+        if target is None:
+            return
+        if target['slot'] in self.ota_requests:
+            self.statusBar().showMessage('该设备正在升级，请等待结果')
+            return
+        self.firmware_fetcher.start(target)
+
+    def update_firmware(self, path=None, slot=None, target=None):
+        """Local image. target: a device chosen earlier (release download fallback)."""
+        slot = target['slot'] if target is not None else self.current_slot() if slot is None else slot
         if slot is None:
             QMessageBox.information(self, 'Wi-Fi 固件升级', '请先切换到要升级的设备标签页。')
             return
         if slot not in self.views or self.removing_slot == slot or self.closing:
             return
-        view = self.views[slot]
         if slot in self.ota_requests:
             self.statusBar().showMessage('该设备正在升级，请等待结果')
             return
@@ -1273,32 +1336,48 @@ class Window(QMainWindow):
         if state.get('transport') != 'wifi' or state.get('value') != 'ready':
             QMessageBox.information(self, 'Wi-Fi 固件升级', '请先通过 Wi-Fi 连接要升级的分析仪。')
             return
+        if target is None:
+            target = self.ota_target(slot)
+        elif not self.ota_target_current(target):
+            self.ota_target_changed('Wi-Fi 固件升级', target)
+            return
         if not path:
             path, _ = QFileDialog.getOpenFileName(self, '选择 v2mini 应用固件', '', 'ESP32-C5 应用镜像 (*.bin)')
             if not path:
                 return
-        from .firmware_update import read_image, image_metadata
+        from .firmware_update import read_image
         try:
             image = read_image(path)
-            metadata = image_metadata(image)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, 'Wi-Fi 固件升级', str(exc))
             return
-        if self.confirm_action('Wi-Fi 固件升级',
-                f'将 {Path(path).name} 安装到设备 {slot}？\n版本：{metadata["version"] or "未知"}'
+        self.confirm_wifi_ota(target, image, Path(path).name)
+
+    def confirm_wifi_ota(self, target, image, label):
+        """Confirm and send an already validated image (local file or release download).
+
+        The request carries the connection identity the user confirmed; the
+        channel refuses it if the tab has since reconnected or changed device.
+        """
+        from .firmware_update import image_metadata
+        title = 'Wi-Fi 固件升级'
+        slot = target['slot']
+        if not self.ota_target_current(target):
+            self.ota_target_changed(title, target)
+            return
+        metadata = image_metadata(image)
+        if self.confirm_action(title,
+                f'将 {label} 安装到 {self.ota_target_label(target)}？\n版本：{metadata["version"] or "未知"}'
                 f'\n构建 SHA：{metadata["build"][:16]}…\n大小：{metadata["size"]} 字节'
                 '\n采集会断开；提交启动切换后会核对完整构建标识。', '开始升级'):
-            if (self.closing or self.views.get(slot) is not view or self.removing_slot == slot
-                    or slot in self.ota_requests):
-                return
-            state = self.channel_states.get(slot, {})
-            if state.get('transport') != 'wifi' or state.get('value') != 'ready':
+            if not self.ota_target_current(target):
+                self.ota_target_changed(title, target)
                 return
             self.ota_sequence += 1
             self.ota_requests[slot] = self.ota_sequence
             # The confirmed snapshot is the exact byte sequence sent, even if
             # the source file is replaced while the confirmation dialog is open.
-            self.runtime.call(slot, 'firmwareUpdate', [image, self.ota_sequence])
+            self.runtime.call(slot, 'firmwareUpdate', [image, self.ota_sequence, dict(target['identity'])])
 
     def file_action(self, slot, name, args):
         if name == 'importConfig':
@@ -1336,6 +1415,7 @@ class Window(QMainWindow):
     def closeEvent(self, event):
         self.closing = True
         self.app_updater.shutdown()
+        self.firmware_fetcher.shutdown()
         self.csv_worker.close()
         # Any queued window-state reconciliation must stop with this window.
         self.chart_window_slot = None
