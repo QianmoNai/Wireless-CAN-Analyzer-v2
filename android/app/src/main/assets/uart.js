@@ -57,7 +57,7 @@ window.uartMode=false;
    if(to===from)continue;
    const first=from===start;
    let block=rendered.get(id);
-   if(!block){const node=document.createElement('span');node.style.cssText='display:block;contain:layout style';block={node};log.append(node);}
+   if(!block){const node=document.createElement('span');node.style.cssText='display:block;contain:layout style';node.dataset.i18nRaw='';block={node};log.append(node);}
    if(block.from!==from||block.to!==to||block.first!==first){
     let text;
     if(format==='text'){

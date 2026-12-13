@@ -664,6 +664,17 @@ body.uart-mode .hero-bottom {
   transition: background-color 0.16s, color 0.16s, box-shadow 0.16s;
 }
 
+/* English labels run longer than the Chinese ones: wrap onto a second line
+   on narrow screens instead of cutting them off. */
+html[lang="en"] .ios-segmented button,
+html[lang="en"] .detail-tabs button,
+html[lang="en"] .uart-jumps button {
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-overflow: clip;
+  line-height: 1.15;
+}
+
 .ios-segmented button[aria-pressed="true"],
 .ios-segmented button.active,
 .detail-tabs button[aria-selected="true"],

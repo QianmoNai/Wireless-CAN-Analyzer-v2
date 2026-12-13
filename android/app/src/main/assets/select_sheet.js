@@ -67,6 +67,8 @@
    if(option.hidden)return;
    const row=document.createElement('div');row.className='select-sheet-option'+(grouped?' grouped':'');
    row.setAttribute('role','option');row.tabIndex=-1;row.textContent=option.textContent;
+   // The option already shows its text in the current language (user names kept as they are): never translate it again.
+   row.dataset.i18nRaw='';
    const selected=option.index===select.selectedIndex;row.setAttribute('aria-selected',String(selected));
    if(option.disabled||(option.parentElement&&option.parentElement.disabled))row.setAttribute('aria-disabled','true');
    else row.addEventListener('click',()=>choose(option));

@@ -9,6 +9,7 @@ from .protocol import TX_CANCELLED_STATUS, tx_cancelled, WriteRefused, packet, u
 from .transports import BleTransport, LanTransport, scan_ble, discover
 from .usb_transport import UsbTransport, scan_usb, usb_identity, resolve_usb
 from .polling_status import message as polling_message
+from .i18n import raw
 from . import motor_control as mc
 from . import host_wifi
 
@@ -859,7 +860,7 @@ class Channel:
             return
         supported = bool(self.capabilities & 128)
         port_feedback = any(m.get('portFeedback') for m in self.roster)
-        self.emit('detailSupport', dict(supported=supported or port_feedback, maxHz=1000 if port_feedback else self.max_hz, channel=self.name))
+        self.emit('detailSupport', dict(supported=supported or port_feedback, maxHz=1000 if port_feedback else self.max_hz, channel=raw(self.name)))
         if not self.capabilities & 64:
             return
         detail_rows = [m for m in self.roster if m['key'] == self.detail] if self.detail else []
