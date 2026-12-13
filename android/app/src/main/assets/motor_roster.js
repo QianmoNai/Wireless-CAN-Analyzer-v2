@@ -115,7 +115,7 @@ function editSelectedWatch(){const m=selectedWatch();if(m)openWatchEditor(m)}
 function removeSelectedWatch(){const m=selectedWatch();if(m)removeWatchedMotor(m)}
 function renderWatchedMotors(){
  const select=$('watchSelect'),previous=select.value;select.replaceChildren();$('rosterCount').textContent=watchedMotors.length+' / 32';
- watchedMotors.forEach((m,i)=>{const c=m.config,p=Motors.profiles[c.profile],option=new Option((c.name||p.name)+' · CAN'+c.canPort+' · ID '+watchHex(c.id)+' · RX '+watchHex(c.feedbackId),String(i));select.add(option);keepI18n(option,c.name)});
+ watchedMotors.forEach((m,i)=>{const c=m.config,p=Motors.profiles[c.profile],label=(c.name?rawI18n(c.name):p.name)+' · CAN'+c.canPort+' · ID '+watchHex(c.id)+' · RX '+watchHex(c.feedbackId),option=new Option(plainI18n(label),String(i));select.add(option);keepI18n(option,label)});
  if(!watchedMotors.length)select.add(new Option('尚未添加电机',''));
  else if(previous!==''&&Number(previous)<watchedMotors.length)select.value=previous;
  refreshWatchedMotors();

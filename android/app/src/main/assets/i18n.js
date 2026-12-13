@@ -202,7 +202,12 @@ function skipped(node){
 }
 // User data shown inside a text node (a device or motor name, a Wi-Fi name)
 // is registered with keep(); those parts stay as they are in either language.
-const keptValues=new WeakMap(); // Text -> [value]
+// Text that holds user data (device, motor and Wi-Fi names) is registered with
+// the same text marked by raw() at the places where the data was inserted:
+// only those places are kept, the fixed words around them still translate.
+const keptText=new WeakMap(); // Text -> marked source
+const keptAttr=new WeakMap(); // Element -> {name: marked source}
+function plain(text){return String(text==null?'':text).replace(/[⁨⁩]/g,'')}
 function textNodes(root){
  if(!root)return [];
  if(root.nodeType===3)return [root];
@@ -210,28 +215,34 @@ function textNodes(root){
  for(let node=walker.nextNode();node;node=walker.nextNode())list.push(node);
  return list;
 }
-function sameValues(a,b){return (a||[]).join('\0')===(b||[]).join('\0')}
-function keep(root,...values){
- const kept=[...new Set(values.map(v=>v==null?'':String(v)).filter(v=>CJK.test(v)))].sort((a,b)=>b.length-a.length);
- if(root&&root.nodeType===1&&!sameValues(keptValues.get(root),kept)){
-  if(kept.length)keptValues.set(root,kept);else keptValues.delete(root);
-  const recs=attrSource.get(root);
-  for(const name of ATTRS){if(recs&&recs[name]&&root.getAttribute(name)===recs[name].out){root.setAttribute(name,recs[name].src);delete recs[name]}syncAttr(root,name)}
- }
+function sourceOf(node){const rec=textSource.get(node);return rec&&node.data===rec.out?rec.src:node.data}
+// Register `marked` for the text node(s) of root that show its plain text.
+function keep(root,marked){
+ const text=plain(marked),keepIt=marked!==text;
  for(const node of textNodes(root)){
-  if(sameValues(keptValues.get(node),kept))continue;
-  if(kept.length)keptValues.set(node,kept);else keptValues.delete(node);
-  if(language==='en'&&kept.length){const rec=textSource.get(node);if(rec&&node.data===rec.out){textSource.delete(node);node.data=rec.src}syncText(node)}
+  if(sourceOf(node)!==text)continue;
+  if(keepIt){if(keptText.get(node)===marked)continue;keptText.set(node,marked)}
+  else if(keptText.has(node))keptText.delete(node);else continue;
+  const rec=textSource.get(node);if(rec&&node.data===rec.out){textSource.delete(node);node.data=rec.src}
+  syncText(node);
  }
 }
-function translateKeeping(text,kept){
- const marked=text.replace(new RegExp(kept.map(escapeRegExp).join('|'),'g'),raw);
- return marked===text?t(text):translate(marked).replace(/[\u2068\u2069]/g,'');
+function keepAttr(el,name,marked){
+ if(!el||el.nodeType!==1)return;
+ const text=plain(marked);let map=keptAttr.get(el);
+ if(marked!==text){if(!map)keptAttr.set(el,map={});map[name]=marked}else if(map)delete map[name];
+ const recs=attrSource.get(el);
+ if(recs&&recs[name]&&el.getAttribute(name)===recs[name].out){el.setAttribute(name,recs[name].src);delete recs[name]}
+ if(el.getAttribute(name)!==text)el.setAttribute(name,text);else syncAttr(el,name);
 }
+// Translation of a source text: with its registered marks when they still describe it.
+function translateMarked(text,marked){
+ return marked!==undefined&&plain(marked)===text?plain(translate(marked)):t(text);
+}
+// The source text of an element with its registered marks, for building a longer line from it.
+function marked(root){return textNodes(root).map(node=>{const src=sourceOf(node),m=keptText.get(node);return m!==undefined&&plain(m)===src?m:src}).join('')}
 // The Chinese source text of an element as the page wrote it, in either language.
-function source(root){
- return textNodes(root).map(node=>{const rec=textSource.get(node);return rec&&node.data===rec.out?rec.src:node.data}).join('');
-}
+function source(root){return textNodes(root).map(sourceOf).join('')}
 function syncText(node){
  const rec=textSource.get(node),data=node.data;
  if(rec&&data===rec.out){
@@ -240,8 +251,7 @@ function syncText(node){
  }
  if(rec)textSource.delete(node);
  if(language!=='en'||!CJK.test(data)||skipped(node))return;
- const kept=keptValues.get(node);
- const out=kept?translateKeeping(data,kept):t(data);
+ const out=translateMarked(data,keptText.get(node));
  if(out===data)return;
  textSource.set(node,{src:data,out});
  node.data=out;
@@ -256,8 +266,8 @@ function syncAttr(el,name){
  }
  if(rec)delete recs[name];
  if(language!=='en'||!CJK.test(value)||skipped(el))return;
- const kept=keptValues.get(el);
- const out=kept?translateKeeping(value,kept):t(value);
+ const map=keptAttr.get(el);
+ const out=translateMarked(value,map&&map[name]);
  if(out===value)return;
  if(!recs)attrSource.set(el,recs={});
  recs[name]={src:value,out};
@@ -333,7 +343,7 @@ window.setAppLanguage=function(pref){
  }catch(e){}
  return next;
 };
-window.canI18n=Object.freeze({t,translate,raw,keep,source,language:()=>language,preference:()=>preference});
+window.canI18n=Object.freeze({t,translate,raw,plain,keep,keepAttr,marked,source,language:()=>language,preference:()=>preference});
 // Native-looking dialogs raised from the page show the same language.
 for(const name of ['alert','confirm','prompt']){
  const original=window[name];

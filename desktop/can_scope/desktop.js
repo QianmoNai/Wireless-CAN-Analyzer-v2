@@ -30,7 +30,7 @@ function desktopCsvPayload(frames){
  $('connectionMessage').after(renameButton);
 
  window.deviceNameReported=name=>{
-  if(connected){window.deviceDisplayName=name;setFrameText($('deviceName'),name);keepI18n($('deviceName'),name)}
+  if(connected){setFrameText($('deviceName'),name);keepI18n($('deviceName'),rawI18n(name))}
  };
 
  const workspace=document.createElement('main');workspace.className='channel-workspace';
@@ -161,7 +161,7 @@ function desktopCsvPayload(frames){
   }
   lastDesktopEmptyDashboard=false;
   oldDashboard();
-  const rows=dashboardSnapshot(),keys=new Set(rows.map(m=>m.key));for(const [key,button] of cardMap)if(!keys.has(key)){if(motorPress?.button===button)motorPress=null;if(motorDrag?.button===button)finishMotorDrag(false);button.remove();cardMap.delete(key)}for(const m of rows){let button=cardMap.get(m.key);if(!button){button=document.createElement('button');button.className='secondary desktop-motor-card';button.onclick=()=>dashboardOpen(m.key);button.dataset.orderKey=motorOrderKey(m.key);bindMotorCard(button);cardMap.set(m.key,button);$('desktopMotors').append(button)}const temperature=Number.isFinite(m.temperature)&&m.temperatureAge<2000?m.temperature+' °C':'—',online=m.connectionStatus==='online'&&m.statusAge<3000;setFrameText(button,m.name+' · '+m.id+'\nRX '+m.feedbackId+' · '+(connected?(online?'反馈在线':m.connectionStatus==='offline'||m.statusAge>=3000?'反馈超时':'等待反馈'):'未连接')+' · 温度 '+temperature);keepI18n(button,m.name);button.title=m.model+'；点击查看参数与曲线，拖动调整顺序';}applyMotorOrder(false);
+  const rows=dashboardSnapshot(),keys=new Set(rows.map(m=>m.key));for(const [key,button] of cardMap)if(!keys.has(key)){if(motorPress?.button===button)motorPress=null;if(motorDrag?.button===button)finishMotorDrag(false);button.remove();cardMap.delete(key)}for(const m of rows){let button=cardMap.get(m.key);if(!button){button=document.createElement('button');button.className='secondary desktop-motor-card';button.onclick=()=>dashboardOpen(m.key);button.dataset.orderKey=motorOrderKey(m.key);bindMotorCard(button);cardMap.set(m.key,button);$('desktopMotors').append(button)}const temperature=Number.isFinite(m.temperature)&&m.temperatureAge<2000?m.temperature+' °C':'—',online=m.connectionStatus==='online'&&m.statusAge<3000;const cardText=rawI18n(m.name)+' · '+m.id+'\nRX '+m.feedbackId+' · '+(connected?(online?'反馈在线':m.connectionStatus==='offline'||m.statusAge>=3000?'反馈超时':'等待反馈'):'未连接')+' · 温度 '+temperature;setFrameText(button,plainI18n(cardText));keepI18n(button,cardText);button.title=m.model+'；点击查看参数与曲线，拖动调整顺序';}applyMotorOrder(false);
  };
  publishDashboard();
  const panel=document.createElement('section');panel.className='panel desktop-send';

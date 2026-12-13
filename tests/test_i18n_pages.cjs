@@ -84,10 +84,29 @@ const leftover=()=>{
    await page.waitForTimeout(100);
    assert.equal(await page.evaluate(()=>document.getElementById('wifiSsid').value),name);
   }
-  // Android also reports the bare device name: lines such as the motor detail source keep it as well.
-  await page.evaluate(()=>{onNative('deviceInfo',{name:'保存 · 192.0.2.3',device:'保存'});
-   const probe=document.createElement('p');probe.id='sourceProbe';probe.textContent='设备 1 · 保存';document.body.append(probe);keepI18n(probe,...deviceNames())});
-  await page.waitForFunction(()=>document.getElementById('sourceProbe').textContent==='Device 1 · 保存');
+  // Wi-Fi names keep every character, in both scan formats (Android dBm, desktop signal %, open networks):
+  // the list, the opened sheet and the pick all show and fill in the name as scanned, through language round trips.
+  const ssids=['Dev .1','Dev.1','Lab : 5G','Lab: 5G','Lab：5G','保存','Save','开放','信号','断开连接','Disconnect'];
+  for(const format of [{rssi:-42,secure:false},{signal:78,secure:true}]){
+   await page.evaluate(rows=>onNative('hostWifiScan',{scanning:false,rows}),ssids.map(ssid=>({ssid,channel:36,...format})));
+   for(const choice of ['en','zh','en']){
+    await page.evaluate(v=>setAppLanguage(v),choice);await page.waitForTimeout(150);
+    const labels=await page.evaluate(()=>[...document.getElementById('wifiNetworks').options].slice(1).map(o=>o.text));
+    assert.deepEqual(labels.map(t=>t.slice(0,t.lastIndexOf(' · CH')).split(' · ')[0]),ssids,labels.join(' | '));
+   }
+   for(const [i,ssid] of ssids.entries()){
+    await page.evaluate(()=>SelectSheet.open(document.getElementById('wifiNetworks')));
+    const rows=page.locator('.select-sheet-option');
+    assert.ok((await rows.nth(i+1).innerText()).startsWith(ssid+' · '),ssid);
+    await rows.nth(i+1).click();await page.waitForTimeout(50);
+    assert.equal(await page.evaluate(()=>document.getElementById('wifiSsid').value),ssid);
+   }
+  }
+  // Only the place where a name was inserted is kept: a device named like an interface word
+  // ("设备") still gets the English fixed words around it.
+  await page.evaluate(()=>onNative('detailSupport',{supported:true,maxHz:1000,channel:'设备 1 · '+canI18n.raw('设备')}));
+  await page.evaluate(()=>{const probe=document.createElement('p');probe.id='sourceProbe';document.body.append(probe);setMarkedText(probe,'设备 1 · '+canI18n.raw('设备'))});
+  await page.waitForFunction(()=>document.getElementById('sourceProbe').textContent==='Device 1 · 设备');
   // An empty log shows the waiting text in the current language.
   await page.evaluate(()=>document.getElementById('uartClear').click());
   await page.waitForFunction(()=>!/[㐀-鿿]/.test(document.getElementById('uartLog').textContent));
@@ -96,6 +115,11 @@ const leftover=()=>{
   await home.goto('https://home.local/home.html');
   await home.waitForTimeout(300);
   assert.deepEqual(await home.evaluate(leftover),[]);
+  await home.evaluate(()=>updateHome([{slot:1,name:'连接',label:'已连接',connected:true,motors:[{key:'a',name:'设备',model:'C620',id:1,feedbackId:'0x201',canPort:1,connectionStatus:'online'}]}]));
+  await home.waitForTimeout(200);
+  assert.equal(await home.evaluate(()=>document.querySelector('.channel').textContent),'Device 1 · 连接Connected');
+  assert.equal(await home.evaluate(()=>document.querySelector('.motor .source').textContent),'Device 1 · 连接 · CAN1');
+  assert.equal(await home.evaluate(()=>document.querySelector('.motor h2').textContent),'设备');
   // Without a native host (previews, other tests) pages stay Chinese.
   const plain=await browser.newContext();
   await plain.route('https://**/*',route=>route.fulfill({path:resolve(assets,new URL(route.request().url()).pathname.slice(1))}));

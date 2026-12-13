@@ -1248,7 +1248,7 @@ public class MainActivity extends Activity {
                         if(detailKey.equals(m.getString("key")))detailDm="dm".equals(m.optString("family"));
                     }
                     detailPort=c.optInt("canPort",1);detailFeedback=c.getInt("feedbackId");
-                    emit("detailSupport",obj("supported",true,"maxHz",1000,"channel","设备 "+slot+" · "+deviceName));
+                    emit("detailSupport",obj("supported",true,"maxHz",1000,"channel","设备 "+slot+" · "+I18n.raw(deviceName)));
                 }
                 telemetry.configure(0,0,new int[0][]);
             }else if(detail){
@@ -1256,7 +1256,7 @@ public class MainActivity extends Activity {
                 boolean supported=detailSupported&&(target<0||!"imu".equals(snapshot.getJSONObject(target).optString("family"))||imuSupported);
                 if(supported)telemetry.configure(selected==this&&target>=0?2:3,0,selected==this&&target>=0?new int[][]{rows[target]}:new int[0][],selected==this&&target>=0&&detailMaxHz>0?Math.max(1,Math.min(detailMaxHz,snapshot.getJSONObject(target).optInt("sampleHz",100))):0);
                 else telemetry.configure(3,0,new int[0][]);
-                if(selected==this)emit("detailSupport",obj("supported",supported,"maxHz",supported?detailMaxHz:0,"channel","设备 "+slot+" · "+deviceName));
+                if(selected==this)emit("detailSupport",obj("supported",supported,"maxHz",supported?detailMaxHz:0,"channel","设备 "+slot+" · "+I18n.raw(deviceName)));
             }else telemetry.configure(selected==this&&monitorVisible?0:1,0,rows);
         }catch(JSONException ignored){}
         // Raw motor view keeps the device in full telemetry (mode 0) on every page, so
@@ -1612,7 +1612,7 @@ public class MainActivity extends Activity {
         label = value.equals("ready") ? "已连接" : value.equals("connecting") ? "连接中" : value.equals("scanning") ? "扫描中" : "未连接";
         if(value.equals("ready")||value.equals("idle"))finishReconnectAttempt(this,value.equals("ready"),message);
         renderTabs();
-        emit("state", obj("value", value, "message", message, "transport",connectionMode,"name", deviceName + (connectionMode.equals("wifi")?" · "+networkIp:address.isEmpty()?"":" · "+address),"device",deviceName));
+        emit("state", obj("value", value, "message", message, "transport",connectionMode,"name", deviceName + (connectionMode.equals("wifi")?" · "+networkIp:address.isEmpty()?"":" · "+address)));
     }
     private void error(String message) { emit("error", obj("message", message)); }
     private void manualRejected(String code,String message) {
@@ -1990,7 +1990,7 @@ public class MainActivity extends Activity {
                 String reportedName=new String(data,4,data[3]&255,java.nio.charset.StandardCharsets.UTF_8);
                 if(!reportedName.equals(deviceName)){deviceName=reportedName;getPreferences(MODE_PRIVATE).edit().putString("name_"+slot,deviceName).apply();}
                 if(history.renamed(address,reportedName))saveReconnectHistory();
-                emit("deviceInfo",obj("name",deviceName+" · "+(lan!=null?networkIp:address),"device",deviceName));updateHome();
+                emit("deviceInfo",obj("name",deviceName+" · "+(lan!=null?networkIp:address)));updateHome();
             }
             // Old queued raw packets cannot enter a motor detail page.
             if(!HomeTelemetry.queuedRawAccept(data,selected!=null&&!selected.detailKey.isEmpty(),

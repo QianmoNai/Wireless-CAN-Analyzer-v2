@@ -30,9 +30,10 @@ function wifiHostScan(){
  if(!bridge||typeof bridge.hostWifiScan!=='function'){wifiNotice('当前环境无法扫描 Wi-Fi，请手动输入 Wi-Fi 名称');return;}
  hostWifiScanning=true;wifiNotice('正在用本机扫描附近 Wi-Fi…');refreshNetworkControls();invoke('hostWifiScan');
 }
+// The network name is kept exactly as scanned (rawI18n); only the signal and security notes translate.
 function hostWifiLabel(row){
  const strength=Number.isInteger(row.rssi)?' · '+row.rssi+' dBm':Number.isInteger(row.signal)?' · 信号 '+row.signal+'%':'';
- return row.ssid+strength+wifiChannelLabel(row.channel)+(row.secure===false?' · 开放':'');
+ return rawI18n(row.ssid)+strength+wifiChannelLabel(row.channel)+(row.secure===false?' · 开放':'');
 }
 function hostWifiRows(rows){
  const select=$('wifiNetworks'),previous=select.value,encoder=new TextEncoder();
@@ -40,7 +41,7 @@ function hostWifiRows(rows){
  let count=0;
  for(const row of Array.isArray(rows)?rows:[]){
   if(!row||typeof row.ssid!=='string'||!row.ssid||row.ssid.includes('\0')||encoder.encode(row.ssid).length>32)continue;
-  const option=new Option(hostWifiLabel(row),row.ssid);keepI18n(option,row.ssid);option.dataset.secure=row.secure===false?'0':'1';select.add(option);count++;
+  const label=hostWifiLabel(row),option=new Option(plainI18n(label),row.ssid);keepI18n(option,label);option.dataset.secure=row.secure===false?'0':'1';select.add(option);count++;
  }
  if(previous&&Array.from(select.options).some(o=>o.value===previous))select.value=previous;
  return count;
