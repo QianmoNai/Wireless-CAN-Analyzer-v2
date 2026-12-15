@@ -12,7 +12,7 @@ const android=()=>{window.calls=[];window.HomeAndroid={
 // Desktop: home.html talks to Qt through HomeAndroid only (no getters), and i18n.js runs in its Qt branch.
 const desktop=()=>{window.calls=[];window.qt={webChannelTransport:{}};const send=name=>(...args)=>calls.push([name,...args]);
  window.HomeAndroid=Object.freeze(Object.fromEntries(['addChannel','connectAll','setTheme','setThemeAccent','setThemeAppearance','setLanguage','setDeveloperMode'].map(n=>[n,send(n)])))};
-const DEFAULTS={darkSurface:'black',radius:'standard',contrast:'standard',glass:'off',fontSize:'standard',density:'standard',motion:'standard'};
+const DEFAULTS={darkSurface:'black',radius:'standard',contrast:'standard',glass:'strong',fontSize:'standard',density:'standard',motion:'standard'};
 const pressed=(page,selector)=>page.locator(selector).getAttribute('aria-pressed');
 // Nothing in the open page sticks out sideways.
 const overflow=page=>page.evaluate(()=>{const w=document.documentElement.clientWidth,out=[];
@@ -68,6 +68,15 @@ const overflow=page=>page.evaluate(()=>{const w=document.documentElement.clientW
   assert.equal(await pressed(page,'#themeModeControl [data-theme-option="light"]'),'true');
   assert.equal(await pressed(page,'#accentControl [data-accent-option="#AF52DE"]'),'true');
   assert.equal(await pressed(page,'#densityControl [data-appearance-value="compact"]'),'true');
+  // Light interface: 深色背景 is dimmed and explained; picking one switches the interface to dark.
+  assert.equal(await page.locator('#darkSurfaceHint').isVisible(),true);
+  assert.equal(await page.locator('#darkSurfaceControl').evaluate(el=>el.classList.contains('theme-inactive')),true);
+  await page.evaluate(()=>{calls.length=0});
+  await page.locator('#darkSurfaceControl [data-appearance-value="gray"]').click();
+  assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),'dark');
+  assert.deepEqual(await page.evaluate(()=>calls.map(c=>c[0]==='appearance'?[c[0],c[1].darkSurface]:c)),[['theme','dark'],['appearance','gray']]);
+  assert.equal(await page.locator('#darkSurfaceHint').isHidden(),true);
+  await page.evaluate(()=>{applyAppTheme('light',{force:true,persist:false});applyAppAppearance({density:'compact'})});
   assert.equal(await pressed(page,'#radiusControl [data-appearance-value="standard"]'),'true');
   // A colour outside the presets marks the custom swatch.
   await page.evaluate(()=>applyAppAccent('#123456',{persist:false}));
