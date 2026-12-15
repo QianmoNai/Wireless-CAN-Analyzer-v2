@@ -186,7 +186,7 @@ body {
   background: var(--ios-bg);
   color: var(--ios-ink);
   font-family: var(--ios-font);
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -207,7 +207,7 @@ body {
 }
 
 h1, .home h1 {
-  font-size: clamp(26px, 6.8vw, 34px);
+  font-size: calc(clamp(26px, 6.8vw, 34px) * var(--font-scale, 1));
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.035em;
@@ -225,7 +225,7 @@ header p, .hint, .note, .sub, .footer-note, .frame-info, .time, .graph-foot, .qu
 }
 
 .hint, .note, .sub {
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   line-height: 1.5;
 }
 
@@ -253,7 +253,7 @@ button:active:not(:disabled) {
   border: 0;
   border-radius: var(--ios-radius-md);
   padding: 10px 16px;
-  font-size: 15px;
+  font-size: calc(15px * var(--font-scale, 1));
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -319,12 +319,12 @@ button:active:not(:disabled) {
 }
 
 .toolbar strong, .section-row h3, .panel h3 {
-  font-size: 17px;
+  font-size: calc(17px * var(--font-scale, 1));
   font-weight: 650;
 }
 
 #motorCount {
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   color: var(--ios-muted);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
@@ -357,7 +357,7 @@ button:active:not(:disabled) {
   border-radius: 0;
   background: transparent;
   color: var(--ios-ink);
-  font-size: 16px;
+  font-size: calc(16px * var(--font-scale, 1));
   font-weight: 600;
   overflow-wrap: anywhere;
   white-space: normal;
@@ -386,7 +386,7 @@ button:active:not(:disabled) {
   grid-row: 2;
   margin: 0;
   color: var(--ios-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   font-weight: 500;
 }
 
@@ -399,7 +399,7 @@ button:active:not(:disabled) {
   grid-column: 3;
   grid-row: 1 / 3;
   color: var(--ios-tertiary);
-  font-size: 22px;
+  font-size: calc(22px * var(--font-scale, 1));
   font-weight: 400;
 }
 
@@ -456,7 +456,7 @@ button:active:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 15px;
+  font-size: calc(15px * var(--font-scale, 1));
   font-weight: 600;
   color: var(--ios-ink);
   list-style: none;
@@ -464,7 +464,7 @@ button:active:not(:disabled) {
 }
 
 .config-box summary::-webkit-details-marker { display: none; }
-.config-box summary::after { content: "›"; font-size: 21px; line-height: 1; color: var(--ios-tertiary); transition: transform 0.18s; }
+.config-box summary::after { content: "›"; font-size: calc(21px * var(--font-scale, 1)); line-height: 1; color: var(--ios-tertiary); transition: transform 0.18s; }
 .config-box[open] summary::after { transform: rotate(90deg); }
 .config-box[open] { padding-bottom: 16px; }
 .config-box .note { margin: 6px 0 12px; }
@@ -558,7 +558,7 @@ button:active:not(:disabled) {
 }
 
 .brand h1 {
-  font-size: 24px;
+  font-size: calc(24px * var(--font-scale, 1));
 }
 
 .pill, .pill.online, .chip, .status-line {
@@ -571,7 +571,7 @@ button:active:not(:disabled) {
   color: var(--ios-muted);
   border-radius: var(--ios-radius-pill);
   padding: 6px 11px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   font-weight: 550;
 }
 
@@ -603,7 +603,7 @@ button:active:not(:disabled) {
 }
 
 .hero h2 {
-  font-size: 20px;
+  font-size: calc(20px * var(--font-scale, 1));
   font-weight: 680;
   margin: 0 0 6px;
   line-height: 1.25;
@@ -614,7 +614,7 @@ button:active:not(:disabled) {
   color: var(--ios-blue);
   border-radius: var(--ios-radius-xs);
   padding: 5px 9px;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-weight: 600;
 }
 
@@ -626,7 +626,7 @@ button:active:not(:disabled) {
 
 .speed {
   color: var(--ios-ink);
-  font-size: 20px;
+  font-size: calc(20px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 
@@ -656,7 +656,7 @@ body.uart-mode .hero-bottom {
   border-radius: 8px;
   background: transparent;
   color: var(--ios-muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   font-weight: 550;
   white-space: nowrap;
   overflow: hidden;
@@ -732,7 +732,7 @@ html[lang="en"] .uart-jumps button {
 }
 
 .field label {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   font-weight: 550;
   margin-bottom: 6px;
 }
@@ -804,12 +804,12 @@ input::placeholder, textarea::placeholder {
 }
 
 .setting-title {
-  font-size: 15px;
+  font-size: calc(15px * var(--font-scale, 1));
   font-weight: 600;
 }
 
 .setting-sub {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--ios-muted);
 }
 
@@ -877,7 +877,7 @@ input::placeholder, textarea::placeholder {
   align-items: center;
   gap: 10px;
   min-height: 32px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   font-weight: 550;
   color: var(--ios-ink);
   cursor: pointer;
@@ -910,7 +910,7 @@ input::placeholder, textarea::placeholder {
 }
 
 .stat-number {
-  font-size: 24px;
+  font-size: calc(24px * var(--font-scale, 1));
   font-weight: 700;
   letter-spacing: -0.03em;
   margin-top: 6px;
@@ -978,12 +978,12 @@ input::placeholder, textarea::placeholder {
   align-items: center;
   gap: 8px;
   margin: 10px 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 
 .channel-load-row > span { font-weight: 600; color: var(--ios-ink); }
 .channel-load-row strong { text-align: right; font-variant-numeric: tabular-nums; color: var(--ios-ink); }
-.channel-load-row .channel-load-rate { text-align: right; font-weight: 500; color: var(--ios-muted); font-size: 12px; }
+.channel-load-row .channel-load-rate { text-align: right; font-weight: 500; color: var(--ios-muted); font-size: calc(12px * var(--font-scale, 1)); }
 .channel-load-row .load-track { margin: 0; }
 .channel-load-fill { height: 100%; width: 0; border-radius: var(--ios-radius-pill); background: var(--ios-blue); transition: none; }
 #channelLoadBar2 { background: var(--ios-green-fill); }
@@ -1027,7 +1027,7 @@ input::placeholder, textarea::placeholder {
 
 .direction {
   font-family: var(--ios-mono);
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--font-scale, 1));
   font-weight: 700;
   letter-spacing: 0.03em;
   padding: 3px 6px;
@@ -1047,7 +1047,7 @@ input::placeholder, textarea::placeholder {
 }
 
 .can-id {
-  font-size: 14.5px;
+  font-size: calc(14.5px * var(--font-scale, 1));
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ios-ink);
@@ -1055,12 +1055,12 @@ input::placeholder, textarea::placeholder {
 
 .frame-info {
   font-family: var(--ios-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 
 .time {
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 
@@ -1078,7 +1078,7 @@ input::placeholder, textarea::placeholder {
   min-width: 28px;
   padding: 0;
   text-align: center;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   font-weight: 550;
   border-radius: 6px;
   background: var(--ios-fill-input);
@@ -1188,7 +1188,7 @@ body .modal {
   border-radius: var(--ios-radius-sm);
   background: transparent;
   color: var(--ios-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   font-weight: 550;
   cursor: pointer;
   white-space: nowrap;
@@ -1237,7 +1237,7 @@ body .modal {
 }
 
 .connection-actions .field { margin: 0; }
-.connection-actions label { margin: 0 0 5px; font-size: 12px; }
+.connection-actions label { margin: 0 0 5px; font-size: calc(12px * var(--font-scale, 1)); }
 .connection-actions #connectButton { min-height: 40px; white-space: nowrap; }
 .tab svg { flex: none; }
 
@@ -1293,7 +1293,7 @@ body:not(.desktop-app) .tabs .tab {
   gap: 2px;
   min-height: 49px;
   padding: 4px 2px;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-weight: 550;
   color: var(--ios-tertiary);
   background: transparent;
@@ -1335,7 +1335,7 @@ body:not(.desktop-app) .toast { bottom: calc(70px + env(safe-area-inset-bottom))
 .desktop-app .desktop-result, .android-send .desktop-result {
   max-height: 150px;
   overflow: auto;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1343,7 +1343,7 @@ body:not(.desktop-app) .toast { bottom: calc(70px + env(safe-area-inset-bottom))
   padding: 0 2px;
 }
 
-.send-status { overflow-wrap: anywhere; font-size: 13px; }
+.send-status { overflow-wrap: anywhere; font-size: calc(13px * var(--font-scale, 1)); }
 .send-status[data-state="pending"] { color: var(--ios-blue); font-weight: 600; }
 .send-status[data-state="success"] { color: var(--ios-green); font-weight: 600; }
 .send-status[data-state="unknown"] { color: var(--ios-orange); font-weight: 600; }
@@ -1424,15 +1424,15 @@ body:not(.desktop-app) .toast { bottom: calc(70px + env(safe-area-inset-bottom))
     border-right: 0.5px solid var(--ios-separator);
   }
   .desktop-app .channel-sidebar > header { flex-wrap: wrap; row-gap: 8px; }
-  .desktop-app .channel-sidebar .brand h1 { font-size: 19px; white-space: nowrap; }
+  .desktop-app .channel-sidebar .brand h1 { font-size: calc(19px * var(--font-scale, 1)); white-space: nowrap; }
   .desktop-app .channel-sidebar .hero { padding: 14px; }
-  .desktop-app .channel-sidebar .hero h2 { font-size: 16px; }
+  .desktop-app .channel-sidebar .hero h2 { font-size: calc(16px * var(--font-scale, 1)); }
   .desktop-app .channel-sidebar .connection-actions { grid-template-columns: 1fr; }
   .desktop-app .channel-sidebar .tabs { display: grid; gap: 4px; margin: 0; padding: 0; background: transparent; }
   .desktop-app .channel-sidebar .tabs .tab {
     justify-content: flex-start;
     padding: 10px 12px;
-    font-size: 14px;
+    font-size: calc(14px * var(--font-scale, 1));
     font-weight: 550;
     border-radius: var(--ios-radius-sm);
   }
@@ -1462,7 +1462,7 @@ body:not(.desktop-app) .toast { bottom: calc(70px + env(safe-area-inset-bottom))
   .home-actions { margin-left: auto; }
   .form-grid { grid-template-columns: 1fr; }
   #view-uart .section-row h3 { flex-basis: 100%; }
-  .channel-load-row { grid-template-columns: auto minmax(16px, 1fr) 5.2em 4.8em; gap: 6px; font-size: 12px; }
+  .channel-load-row { grid-template-columns: auto minmax(16px, 1fr) 5.2em 4.8em; gap: 6px; font-size: calc(12px * var(--font-scale, 1)); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1510,7 +1510,90 @@ html[data-theme="dark"][data-contrast="high"] {
   --ios-muted: #D1D1D6; --ios-tertiary: #AEAEB2; --ios-separator: rgba(235, 235, 245, 0.30); --ios-separator-strong: #636366;
   --accent-ink: var(--accent-ink-dark-hc);
 }
-.accent-custom.active > span { font-family: var(--ios-mono); font-size: 10.5px; letter-spacing: -0.02em; }
+/* Text size: every font-size is multiplied by --font-scale (layout keeps its own spacing). */
+html[data-font-size="small"] { --font-scale: 0.9; }
+html[data-font-size="large"] { --font-scale: 1.15; }
+
+/* Compact density: tighter cards, rows and fields so more fits on screen. Touch tab bar keeps its size. */
+html[data-density="compact"] .app, html[data-density="compact"] .home { padding-top: 10px; }
+html[data-density="compact"] :is(.panel, .activity, .detail-plot) { padding: 11px 12px; }
+html[data-density="compact"] .activity { margin-bottom: 10px; }
+html[data-density="compact"] .stat { padding: 8px 10px; }
+html[data-density="compact"] .stats { gap: 8px; margin: 10px 0; }
+html[data-density="compact"] .frame, html[data-density="compact"] .detail-can-frame { padding: 6px 10px; margin-bottom: 4px; }
+html[data-density="compact"] .home .motor { padding: 10px 11px; }
+html[data-density="compact"] .setting { padding: 9px 0; }
+html[data-density="compact"] .field { margin-top: 9px; }
+html[data-density="compact"] .field label { margin-bottom: 4px; }
+html[data-density="compact"] :is(.field input, .field select, .toolbar select, .motor-rate select, .detail-tools select) { min-height: 34px; padding-top: 5px; padding-bottom: 5px; }
+html[data-density="compact"] :is(.secondary, .config-buttons button, .icon-button, .quick-grid button, .frame-all) { min-height: 34px; }
+html[data-density="compact"] .tab { min-height: 32px; }
+html[data-density="compact"] #view-app-settings > .panel + .panel { margin-top: 10px; }
+html[data-density="compact"] #view-app-settings .setting-sub { margin: 10px 0 5px; }
+html[data-density="compact"] .home header, html[data-density="compact"] .app > header { margin-bottom: 12px; }
+html[data-density="compact"] .desktop-app .channel-sidebar .tabs .tab { padding: 7px 12px; }
+
+/* Reduced motion chosen in the app (the system setting is handled by the media query above). */
+html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important; scroll-behavior: auto !important;
+}
+
+/* Frosted glass: an accent wash behind the page, translucent cards, and blur on panels, bars and sheets.
+ * Rows that repeat many times (frames, motor cards, stats) stay translucent without their own blur. */
+html[data-glass] {
+  --glass-mix: 72%;
+  --glass-blur: 14px;
+  --glass-saturate: 150%;
+  --glass-wash: 0.30;
+  --glass-fill: rgba(255, 255, 255, 0.72);
+  --glass-edge: rgba(255, 255, 255, 0.55);
+}
+html[data-glass="strong"] {
+  --glass-mix: 50%;
+  --glass-blur: 28px;
+  --glass-saturate: 180%;
+  --glass-wash: 0.46;
+  --glass-fill: rgba(255, 255, 255, 0.5);
+}
+@media (prefers-color-scheme: dark) {
+  html[data-glass]:not([data-theme="light"]) { --glass-fill: rgba(28, 28, 30, 0.72); --glass-edge: rgba(255, 255, 255, 0.10); }
+  html[data-glass="strong"]:not([data-theme="light"]) { --glass-fill: rgba(28, 28, 30, 0.5); }
+}
+html[data-glass][data-theme="dark"] { --glass-fill: rgba(28, 28, 30, 0.72); --glass-edge: rgba(255, 255, 255, 0.10); }
+html[data-glass="strong"][data-theme="dark"] { --glass-fill: rgba(28, 28, 30, 0.5); }
+/* Higher text contrast keeps cards nearly opaque so text never sits on a busy background. */
+html[data-glass][data-contrast="high"] { --glass-mix: 90%; --glass-wash: 0.22; }
+html[data-glass] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60% 50% at 8% 0%, rgba(var(--accent-rgb), var(--glass-wash)), transparent 70%),
+    radial-gradient(55% 45% at 100% 28%, rgba(var(--accent-rgb), calc(var(--glass-wash) * 0.7)), transparent 72%),
+    radial-gradient(70% 55% at 30% 100%, rgba(var(--accent-rgb), calc(var(--glass-wash) * 0.55)), transparent 75%);
+}
+html[data-glass] :is(.empty, .config-box, .panel, .activity, .stat, .motor, .detail-plot, .detail-can-frame, .frame, .hero, .sheet, .device) {
+  background: var(--glass-fill);
+  background: color-mix(in srgb, var(--ios-surface) var(--glass-mix), transparent);
+  box-shadow: var(--ios-shadow-card), inset 0 0 0 0.5px var(--glass-edge);
+}
+html[data-glass] :is(.panel, .activity, .hero, .detail-plot, .config-box, .empty, .sheet, .select-sheet-panel),
+html[data-glass] body:not(.desktop-app) .app > .tabs {
+  -webkit-backdrop-filter: saturate(var(--glass-saturate)) blur(var(--glass-blur));
+  backdrop-filter: saturate(var(--glass-saturate)) blur(var(--glass-blur));
+}
+html[data-glass] body:not(.desktop-app) .app > .tabs {
+  background: color-mix(in srgb, var(--ios-surface) calc(var(--glass-mix) - 8%), transparent);
+}
+html[data-glass] .tabs { background: color-mix(in srgb, var(--ios-fill) 70%, transparent); }
+html[data-glass] .select-sheet-panel { background: color-mix(in srgb, var(--ios-surface) calc(var(--glass-mix) + 12%), transparent); }
+/* Panels nested in panels would blur twice; the inner one only needs the tint. */
+html[data-glass] :is(.panel, .activity) :is(.panel, .activity, .detail-plot, .config-box) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+.accent-custom.active > span { font-family: var(--ios-mono); font-size: calc(10.5px * var(--font-scale, 1)); letter-spacing: -0.02em; }
 
 /* Themed option picker replacing the native <select> popup (select_sheet.js).
  * Phones get a bottom sheet; desktop/wide pointer layouts get a popover under the field. */
@@ -1551,7 +1634,7 @@ html[data-theme="dark"][data-contrast="high"] {
 .select-sheet-title {
   flex: none;
   padding: 2px 12px 10px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   font-weight: 600;
   color: var(--ios-muted);
   text-align: center;
@@ -1559,7 +1642,7 @@ html[data-theme="dark"][data-contrast="high"] {
 .select-sheet-list { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .select-sheet-group {
   padding: 14px 12px 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   font-weight: 650;
   letter-spacing: 0.02em;
   color: var(--ios-tertiary);
@@ -1571,7 +1654,7 @@ html[data-theme="dark"][data-contrast="high"] {
   min-height: 48px;
   padding: 10px 44px 10px 14px;
   border-radius: var(--ios-radius-md);
-  font-size: 16px;
+  font-size: calc(16px * var(--font-scale, 1));
   line-height: 1.35;
   cursor: pointer;
   outline: none;
@@ -1614,10 +1697,10 @@ html[data-theme="dark"][data-contrast="high"] {
   transition: opacity 0.12s, transform 0.12s;
 }
 .select-sheet-popover.open .select-sheet-panel { transform: none; opacity: 1; }
-.select-sheet-popover .select-sheet-option { min-height: 34px; padding: 7px 36px 7px 10px; font-size: 13px; border-radius: var(--ios-radius-sm); }
+.select-sheet-popover .select-sheet-option { min-height: 34px; padding: 7px 36px 7px 10px; font-size: calc(13px * var(--font-scale, 1)); border-radius: var(--ios-radius-sm); }
 .select-sheet-popover .select-sheet-option.grouped { padding-left: 18px; }
 .select-sheet-popover .select-sheet-option[aria-selected="true"]::after { right: 13px; width: 5px; height: 9px; margin-top: -6px; border-width: 0 2px 2px 0; }
-.select-sheet-popover .select-sheet-group { padding: 8px 10px 4px; font-size: 11px; }
+.select-sheet-popover .select-sheet-group { padding: 8px 10px 4px; font-size: calc(11px * var(--font-scale, 1)); }
 select[aria-expanded="true"] { border-color: var(--ios-blue); box-shadow: 0 0 0 3px var(--ios-blue-tint); }
 @media (prefers-reduced-motion: reduce) {
   .select-sheet-panel, .select-sheet-backdrop { transition: none; }
@@ -1629,35 +1712,35 @@ select[aria-expanded="true"] { border-color: var(--ios-blue); box-shadow: 0 0 0 
 .mvc-panel .chip[data-state="arming"], .mvc-panel .chip[data-state="waiting"] { color: var(--ios-red); background: var(--ios-red-tint); }
 .mvc-warning { color: var(--ios-red); }
 .mvc-mode { display: flex; align-items: center; gap: 10px; margin: 8px 0; flex-wrap: wrap; }
-.mvc-mode span { color: var(--muted, #8e8e93); font-size: 13px; }
+.mvc-mode span { color: var(--muted, #8e8e93); font-size: calc(13px * var(--font-scale, 1)); }
 .mvc-mode b { flex: 1; min-width: 120px; }
 .mvc-mode button { min-height: 32px; padding: 4px 12px; }
 .mvc-kinds { margin: 10px 0; }
 .mvc-kinds button:disabled { opacity: .45; }
 .mvc-readouts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 6px; }
 .mvc-readouts div { padding: 8px 10px; border-radius: var(--ios-radius-sm, 10px); background: var(--ios-fill, rgba(120, 120, 128, .12)); min-width: 0; }
-.mvc-readouts span { display: block; font-size: 12px; color: var(--muted, #8e8e93); }
-.mvc-readouts b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mvc-readouts span { display: block; font-size: calc(12px * var(--font-scale, 1)); color: var(--muted, #8e8e93); }
+.mvc-readouts b { display: block; font-size: calc(16px * var(--font-scale, 1)); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .mvc-trend { display: block; width: 100%; height: 90px; border-radius: var(--ios-radius-sm, 10px); background: var(--ios-fill, rgba(120, 120, 128, .08)); }
 .mvc-trend path { fill: none; vector-effect: non-scaling-stroke; stroke-width: 2; }
 .mvc-trend .mvc-zero { stroke: var(--muted, #8e8e93); stroke-width: 1; stroke-dasharray: 4 4; opacity: .5; }
 .mvc-trend .mvc-target { stroke: var(--ios-orange, #FF9500); stroke-dasharray: 6 3; }
 .mvc-trend .mvc-actual { stroke: var(--accent, var(--ios-blue, #007AFF)); }
-.mvc-legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted, #8e8e93); margin: 4px 0 10px; flex-wrap: wrap; }
+.mvc-legend { display: flex; gap: 14px; font-size: calc(12px * var(--font-scale, 1)); color: var(--muted, #8e8e93); margin: 4px 0 10px; flex-wrap: wrap; }
 .mvc-legend span:last-child { margin-left: auto; }
 .mvc-target-key::before, .mvc-actual-key::before { content: ""; display: inline-block; width: 14px; height: 0; margin-right: 5px; vertical-align: middle; border-top: 2px dashed var(--ios-orange, #FF9500); }
 .mvc-actual-key::before { border-top: 2px solid var(--accent, var(--ios-blue, #007AFF)); }
 .mvc-target-row { display: grid; grid-template-columns: 1fr 96px; gap: 6px 10px; align-items: center; margin: 6px 0; }
-.mvc-target-row span { grid-column: 1 / -1; font-size: 13px; }
+.mvc-target-row span { grid-column: 1 / -1; font-size: calc(13px * var(--font-scale, 1)); }
 .mvc-target-row input[type="range"] { width: 100%; accent-color: var(--accent, var(--ios-blue)); }
 .mvc-panel .mvc-nudges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 6px 0 6px; }
 .mvc-panel .mvc-nudges [data-nudge] { touch-action: manipulation; user-select: none; -webkit-user-select: none; font-variant-numeric: tabular-nums; }
-.mvc-step-row { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 13px; }
+.mvc-step-row { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: calc(13px * var(--font-scale, 1)); }
 .mvc-step-row .mvc-steps { flex: 1; }
 .mvc-step-row .mvc-steps button { font-variant-numeric: tabular-nums; }
 .mvc-settings { margin-top: 8px; }
 .mvc-actions { margin-top: 12px; }
-.mvc-status { max-height: 140px; overflow: auto; font-size: 12px; margin-top: 8px; }
+.mvc-status { max-height: 140px; overflow: auto; font-size: calc(12px * var(--font-scale, 1)); margin-top: 8px; }
 /* The stop button stays fixed on screen while a motor is under control. */
 .mvc-estop {
   position: fixed; z-index: 60; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
@@ -1666,8 +1749,8 @@ select[aria-expanded="true"] { border-color: var(--ios-blue); box-shadow: 0 0 0 
   color: #fff; background: var(--ios-red-fill, #FF3B30); box-shadow: 0 6px 24px rgba(215, 0, 21, .45);
   font: inherit; cursor: pointer; touch-action: manipulation;
 }
-.mvc-estop b { font-size: 24px; letter-spacing: 4px; line-height: 1.1; }
-.mvc-estop span { font-size: 11px; opacity: .9; }
+.mvc-estop b { font-size: calc(24px * var(--font-scale, 1)); letter-spacing: 4px; line-height: 1.1; }
+.mvc-estop span { font-size: calc(11px * var(--font-scale, 1)); opacity: .9; }
 .mvc-estop:active { transform: scale(.97); filter: brightness(.92); }
 /* A bottom bar on every platform: content scrolls above it (padding below), nothing stays hidden. */
 body.mvc-armed .mvc-estop { left: 16px; right: 16px; min-height: 64px; flex-direction: row; gap: 10px; }

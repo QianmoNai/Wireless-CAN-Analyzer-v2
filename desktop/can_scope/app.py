@@ -97,6 +97,10 @@ APPEARANCE_OPTIONS = {
     'darkSurface': ('black', 'gray', 'tinted'),
     'radius': ('standard', 'compact', 'round'),
     'contrast': ('standard', 'high'),
+    'glass': ('off', 'light', 'strong'),
+    'fontSize': ('standard', 'small', 'large'),
+    'density': ('standard', 'compact'),
+    'motion': ('standard', 'reduced'),
 }
 
 
