@@ -1291,9 +1291,16 @@ body:not(.desktop-app) .tabs .tab {
   justify-content: center;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
   min-height: 49px;
   padding: 4px 2px;
-  font-size: calc(11px * var(--font-scale, 1));
+  /* The bottom bar keeps its five tabs on one row, so 大 字号 does not enlarge these labels (小 still shrinks them);
+     long English labels wrap instead of pushing 应用设置 off a 320px screen. */
+  font-size: calc(11px * min(var(--font-scale, 1), 1));
+  line-height: 1.15;
+  text-align: center;
+  overflow-wrap: anywhere;
+  hyphens: auto;
   font-weight: 550;
   color: var(--ios-tertiary);
   background: transparent;
