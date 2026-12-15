@@ -123,6 +123,7 @@ class Channel:
         self.usb_wifi_operation = None
         self.developer = False
         self.control = None
+        self.control_started = asyncio.Event()
         # A trip event seen while an arm is waiting for its reply. The reply
         # and the trip can arrive in one receive batch, before control_arm()
         # resumes and installs the session.
@@ -1392,6 +1393,7 @@ class Channel:
         now = time.monotonic()
         control = self.control = dict(target=target, key=key if isinstance(key, str) else '', frame=None, hz=0,
                                       next_at=now, renew_at=sent_at + GUARD_RENEW_SECONDS, seen=now, seq=seq)
+        self.control_started.set()
         # The confirmed first renewal licenses the first motor frame only
         # within its window, checked again when the frame reaches the
         # transport: a silent renewal written meanwhile is no confirmation.
@@ -1476,6 +1478,13 @@ class Channel:
 
     async def control_loop(self):
         while True:
+            # Idle channels have no deadlines. A recurring 5 ms timer per
+            # channel can keep the Windows asyncio thread busy even offline.
+            # The session is published on this loop, so there is no await
+            # between checking it and clearing the previous wake-up.
+            if self.control is None:
+                self.control_started.clear()
+                await self.control_started.wait()
             await asyncio.sleep(CONTROL_TICK)
             control = self.control
             if not control or not self.ready:

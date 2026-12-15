@@ -54,7 +54,10 @@ window.getAppTheme=function(){return currentThemeMode||readStoredThemeMode();};
 function normalizeAccent(value){return typeof value==='string'&&/^#[0-9a-fA-F]{6}$/.test(value)?value.toUpperCase():ACCENT_PRESETS.cyan}
 function readStoredAccent(){if(window.HomeAndroid&&typeof HomeAndroid.getThemeAccent==='function'){try{const v=HomeAndroid.getThemeAccent();if(v)return normalizeAccent(v)}catch(e){}}try{return normalizeAccent(localStorage.getItem(ACCENT_STORAGE_KEY)||ACCENT_PRESETS.cyan)}catch(e){return ACCENT_PRESETS.cyan}}
 // Home only mirrors the shared appearance (set from a channel's 应用设置); values are already validated natively.
-window.applyAppAppearance=function(value){const v=value&&typeof value==='object'?value:{},root=document.documentElement,defaults={darkSurface:'black',radius:'standard',contrast:'standard'};for(const key in defaults){if(typeof v[key]==='string'&&/^[a-z]+$/.test(v[key])&&v[key]!==defaults[key])root.dataset[key]=v[key];else delete root.dataset[key]}return v};
+let lastAppearance={};
+window.applyAppAppearance=function(value){const v=value&&typeof value==='object'?value:{},root=document.documentElement,defaults={darkSurface:'black',radius:'standard',contrast:'standard',glass:'off',fontSize:'standard',density:'standard',motion:'standard'};let clearGlass=false;try{clearGlass=window.matchMedia('(prefers-reduced-transparency: reduce)').matches}catch(e){}for(const key in defaults){const shown=key==='glass'&&clearGlass?defaults.glass:v[key];if(typeof shown==='string'&&/^[a-z]+$/.test(shown)&&shown!==defaults[key])root.dataset[key]=shown;else delete root.dataset[key]}lastAppearance=v;return v};
+// Follow the system 降低透明度 switch live, like the channel pages: re-apply the last values when it changes.
+try{const reducedTransparency=window.matchMedia('(prefers-reduced-transparency: reduce)');const reapply=()=>window.applyAppAppearance(lastAppearance);if(reducedTransparency.addEventListener)reducedTransparency.addEventListener('change',reapply);else if(reducedTransparency.addListener)reducedTransparency.addListener(reapply)}catch(e){}
 // Same as monitor.js: derive readable roles from one user accent: the raw colour fills buttons, text on it picks dark or white,
 // and accent-coloured text is darkened (light) or lightened (dark) until it reaches WCAG AA 4.5:1.
 function accentTokens(hex){
@@ -100,7 +103,7 @@ try{const saved=JSON.parse(localStorage.getItem(ORDER_KEY)||'[]');if(Array.isArr
 function motorOrderKey(slot,m){try{const c=JSON.parse(m.key);return JSON.stringify(c.canPort===2?[slot,c.profile,c.id,c.feedbackId,2]:[slot,c.profile,c.id,c.feedbackId])}catch(e){return slot+'|'+m.key}}
 let noticeTimer;
 function saveOrder(){clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{$('sortNotice').hidden=true},2200);customOrder=true;try{localStorage.setItem(ORDER_KEY,JSON.stringify(sortOrder));$('sortNotice').hidden=false;$('sortNotice').textContent='排列已保存'}catch(e){$('sortNotice').textContent='排列保存失败，请重试'}}
-const reduceMotion=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reduceMotion=()=>document.documentElement.dataset.motion==='reduced'||window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 function animateReflow(change){
  const nodes=[...$('cards').children],before=new Map(nodes.map(c=>[c,c.getBoundingClientRect()]));
  for(const c of nodes){if(c.layoutMotion)c.layoutMotion.cancel();}
