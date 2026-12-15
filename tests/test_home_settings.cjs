@@ -33,14 +33,16 @@ const overflow=page=>page.evaluate(()=>{const w=document.documentElement.clientW
   assert.equal(await page.locator('#appSettings').isHidden(),true);
   assert.equal(await page.locator('#openAppSettings').isVisible(),true);
   assert.equal(await page.locator('#openAppSettings').getAttribute('aria-label'),'应用设置');
-  const box=await page.locator('#openAppSettings').boundingBox();
-  assert.ok(box.width>=44&&box.height>=44,'settings button is a 44 pt target');
+  // Layout size, not the on-screen box: the page's entrance animation scales it for a moment.
+  const target=id=>page.locator(id).evaluate(el=>[el.offsetWidth,el.offsetHeight]);
+  assert.deepEqual(await target('#openAppSettings'),[44,44],'settings button is a 44 pt target');
   assert.deepEqual(await overflow(page),[]);
   await page.locator('#openAppSettings').click();
   assert.equal(await page.locator('#appSettings').isVisible(),true);
   assert.equal(await page.locator('#homeMain').isHidden(),true);
   assert.equal(await page.locator('#openAppSettings').getAttribute('aria-expanded'),'true');
   assert.equal(await page.evaluate(()=>document.activeElement.id),'appSettingsTitle');
+  assert.deepEqual(await target('#closeAppSettings'),[44,44],'back button is a 44 pt target');
   assert.deepEqual(await overflow(page),[]);
   // Theme, accent and appearance go to the native shell and show as chosen.
   await page.locator('#themeModeControl [data-theme-option="dark"]').click();

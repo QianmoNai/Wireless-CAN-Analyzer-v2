@@ -168,9 +168,6 @@ class ReportedNameTests(unittest.TestCase):
         self.assertEqual(c.name, 'Scope-A')
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 class HomeAppSettingsTests(unittest.TestCase):
     """首页「应用设置」：没有设备页也能改语言、外观和开发者模式。"""
@@ -228,3 +225,7 @@ class HomeAppSettingsTests(unittest.TestCase):
         self.assertTrue(w.developer_mode)
         self.assertEqual(self.scripts[-1], 'window.homeDeveloperMode&&homeDeveloperMode(true)')
         self.assertEqual(self.done[-1], ('home_settings',))
+
+
+if __name__ == '__main__':
+    unittest.main()
