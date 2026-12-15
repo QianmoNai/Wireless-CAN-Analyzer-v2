@@ -287,11 +287,11 @@ public class MainActivity extends Activity {
         home.setWebViewClient(new WebViewClient(){
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();String asset=r.getUrl().getLastPathSegment();
-                if(url.equals("https://home.local/home.html")||url.equals("https://home.local/interface.css")||url.equals("https://home.local/home.js")||url.equals("https://home.local/select_sheet.js")||url.equals("https://home.local/config_io.js")||url.equals("https://home.local/motors.js")||url.equals("https://home.local/i18n.js")||url.equals("https://home.local/i18n_en.js"))try{return new WebResourceResponse(assetType(asset),"UTF-8",getAssets().open(asset));}catch(Exception ignored){}
+                if(url.equals("https://home.local/home.html")||url.equals("https://home.local/interface.css")||url.equals("https://home.local/home.js")||url.equals("https://home.local/home_settings.js")||url.equals("https://home.local/select_sheet.js")||url.equals("https://home.local/config_io.js")||url.equals("https://home.local/motors.js")||url.equals("https://home.local/i18n.js")||url.equals("https://home.local/i18n_en.js"))try{return new WebResourceResponse(assetType(asset),"UTF-8",getAssets().open(asset));}catch(Exception ignored){}
                 return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",null,null);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
-            @Override public void onPageFinished(WebView v,String url){homeReady=true;applyWebTheme(v);applyWebLanguage(v);updateHome();configNotice(configMessage,configBusy);appUpdater.republish();}
+            @Override public void onPageFinished(WebView v,String url){homeReady=true;applyWebTheme(v);applyWebLanguage(v);publishHomeDeveloperMode();updateHome();configNotice(configMessage,configBusy);appUpdater.republish();}
         });
         content.addView(home,new FrameLayout.LayoutParams(-1,-1));home.loadUrl("https://home.local/home.html");
     }
@@ -308,8 +308,14 @@ public class MainActivity extends Activity {
             });
             return;
         }
-        if(Build.VERSION.SDK_INT>=33)finish();else super.onBackPressed();
+        // The home page's 应用设置 closes first; back from the device overview leaves the app.
+        if(!homeReady){leaveApp();return;}
+        home.evaluateJavascript("typeof consumeHomeBack==='function'&&consumeHomeBack()",result->{
+            if(request!=backNavigationRequest||selected!=null||!foreground||isFinishing()||isDestroyed())return;
+            if(!"true".equals(result))leaveApp();
+        });
     }
+    private void leaveApp(){if(Build.VERSION.SDK_INT>=33)finish();else super.onBackPressed();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&chartFullscreen){if(chartOwnerCurrent())applyChartImmersive();else exitChartFullscreen(true);}}
     @Override public void onConfigurationChanged(Configuration configuration){super.onConfigurationChanged(configuration);if(rootLayout!=null && "auto".equals(themeMode))refreshTheme();if(chartFullscreen){if(chartOwnerCurrent())applyChartImmersive();else exitChartFullscreen(true);}if(rootLayout!=null)rootLayout.requestApplyInsets();}
     private boolean chartOwnerCurrent(){return chartPanel!=null&&!chartPanel.closed&&selected==chartPanel&&chartSession==chartPanel.generation&&!chartMotorKey.isEmpty()&&chartMotorKey.equals(chartPanel.detailKey);}
@@ -373,6 +379,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void checkAppUpdate(){runOnUiThread(()->appUpdater.check());}
         @JavascriptInterface public void installLocalApk(){runOnUiThread(()->appUpdater.pickLocal());}
         @JavascriptInterface public void addChannel(){runOnUiThread(()->MainActivity.this.addChannel());}
+        // 首页「应用设置」里的开发者模式：同样先弹风险确认，没有设备也能开关。
+        @JavascriptInterface public boolean getDeveloperMode(){return developerMode;}
+        @JavascriptInterface public void setDeveloperMode(boolean enabled){runOnUiThread(()->requestDeveloperMode(null,enabled));}
         @JavascriptInterface public void connectAll(){int epoch=connectionEpoch;runOnUiThread(()->{if(epoch!=connectionEpoch){publishReconnectStatus();return;}connectAllChannels();});}
         @JavascriptInterface public void openChannel(int slot){runOnUiThread(()->{for(DevicePanel p:panels)if(p.slot==slot){p.detailKey="";select(p);p.web.evaluateJavascript("showTab('motor');$('rosterPanel').scrollIntoView()",null);break;}});}
         @JavascriptInterface public void deleteMotor(int slot,String key){runOnUiThread(()->{
@@ -691,7 +700,7 @@ public class MainActivity extends Activity {
     private void requestDeveloperMode(DevicePanel from,boolean enabled){
         if(!enabled||developerMode){setDeveloperMode(enabled);return;}
         if(developerDialog!=null)return;
-        if(!foreground||isFinishing()||isDestroyed()||selected!=from||from.closed){setDeveloperMode(false);return;}
+        if(!foreground||isFinishing()||isDestroyed()||selected!=from||(from!=null&&from.closed)){setDeveloperMode(false);return;}
         boolean[] accepted={false};
         AlertDialog dialog=dialogBuilder().setTitle("开启开发者模式").setMessage(DEVELOPER_WARNING)
             .setPositiveButton("我已了解风险，开启",(d,w)->accepted[0]=true)
@@ -703,8 +712,10 @@ public class MainActivity extends Activity {
     private void setDeveloperMode(boolean enabled){
         developerMode=enabled;
         for(DevicePanel p:panels)p.developerModeChanged(enabled);
+        publishHomeDeveloperMode();
         if(enabled)Toast.makeText(this,tr("开发者模式已开启：可在电机详情页「开发者模式」标签控制电机"),Toast.LENGTH_SHORT).show();
     }
+    private void publishHomeDeveloperMode(){if(homeReady)home.evaluateJavascript("window.homeDeveloperMode&&homeDeveloperMode("+developerMode+")",null);}
     void appUpdateNotice(String message,boolean busy){
         if(homeReady)home.evaluateJavascript("window.appUpdateStatus&&window.appUpdateStatus("+JSONObject.quote(message)+","+busy+")",null);
     }
