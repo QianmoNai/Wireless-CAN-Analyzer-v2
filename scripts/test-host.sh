@@ -152,6 +152,7 @@ node tests/test_device_info.cjs
 node tests/test_android_firmware_ota.cjs
 node tests/test_android_manual_fd.cjs
 node tests/test_uart_ui.cjs
+node tests/test_uart_motor.cjs
 node tests/test_uart_render.cjs
 node tests/test_uart_waveform.cjs
 node tests/test_theme_sync.cjs

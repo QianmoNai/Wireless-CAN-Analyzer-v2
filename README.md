@@ -118,6 +118,7 @@ Screenshots use simulated data. Desktop images come from `python desktop/main.py
 | CAN | RX / TX, CAN ID and channel filters, TX failure reasons, FD flags, and device-side frame rates. Desktop can send one classic CAN or CAN FD frame |
 | Motors and IMU | DJI and Damiao feedback, including temperature where the protocol has it. Damiao DM-IMU-L1 acceleration, rate, attitude, and quaternion |
 | Curves | Per-device detail, fullscreen curves, and sample windows. Damiao feedback polling is 1–1000 Hz, default 100 Hz, and is not restored after reconnect |
+| [Zhangdatou UART motors](docs/UART.md#张大头电机) | Emm42 V5.0 and X42S (Emm or X firmware). Listen for feedback or request a single read on Android and desktop |
 | UART | HEX or UTF-8, optional newline, pause, and clear. Eight baud rates, default 115200 8N1 |
 | Settings and logs | Import and export device and motor configuration. Desktop can export the CAN records it still holds as CSV |
 | Appearance | Light, dark, or follow the system. Preset or custom colors, dark background, corner radius, and text contrast. Shared by every device tab |

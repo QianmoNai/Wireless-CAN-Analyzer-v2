@@ -1258,11 +1258,33 @@ body .modal {
   -webkit-backdrop-filter: saturate(180%) blur(16px);
 }
 
-#uartReceive, #uartCompose, #uartWaveform { scroll-margin-top: 60px; min-width: 0; }
+#uartReceive, #uartCompose, #uartMotor, #uartWaveform { scroll-margin-top: 60px; min-width: 0; }
 #view-uart #uartReceive > .section-row { margin-top: 0; }
 #view-uart #uartReceive .uart-log { margin: 12px 0 0; min-height: 100px; }
 #view-uart #uartReceive .section-row h3 { flex-basis: 100%; }
 #view-uart #uartReceive .section-row > :is(button, select, .ios-segmented) { flex: 1 1 auto; }
+
+#view-uart #uartMotor .section-row { margin: 0; }
+#uartMotor .form-grid { align-items: end; margin-top: 12px; }
+#uartMotor .field { margin: 0; }
+#zdtRead { min-height: 40px; }
+#zdtValues {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(124px, 100%), 1fr));
+  gap: 8px;
+  margin: 0;
+}
+#zdtValues > div { padding: 10px; border-radius: 10px; background: var(--ios-surface-subtle); }
+#zdtValues dt, #zdtValues time { color: var(--ios-muted); font-size: 12px; }
+#zdtValues time { display: block; margin-top: 5px; font-weight: 400; }
+#zdtValues dd { margin: 5px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+#zdtValues dd, #zdtValues time { font-variant-numeric: tabular-nums; }
+@media (min-width: 355px) and (max-width: 370px) {
+  #uartMotor .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 850px) {
+  #uartMotor .form-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 
 /* Mobile iOS translucent bottom tab bar */
 body:not(.desktop-app) .app {
@@ -1450,7 +1472,7 @@ body:not(.desktop-app) .toast { bottom: calc(70px + env(safe-area-inset-bottom))
 
 @media (min-width: 1080px) {
   .desktop-app #view-uart { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; }
-  .desktop-app #view-uart > :is(:first-child, #uartWaveform) { grid-column: 1 / -1; }
+  .desktop-app #view-uart > :is(:first-child, #uartMotor, #uartWaveform) { grid-column: 1 / -1; }
   .desktop-app #view-uart > .panel { margin: 0; }
   .desktop-app #view-uart .uart-jumps { display: none; }
   .desktop-app #view-uart #uartReceive .uart-log { min-height: 180px; }
