@@ -14,14 +14,16 @@ const {chromium}=require('playwright');
     setTheme(v){calls.push(['theme',v])},setThemeAccent(v){calls.push(['accent',v])},setThemeAppearance(v){calls.push(['appearance',JSON.parse(v).darkSurface])}}});
    await page.goto('https://app.local/index.html');
    await page.addScriptTag({path:resolve(__dirname,'../desktop/can_scope/desktop.js')});
+   // The settings view may be on another tab, so read the hint's own hidden flag.
+   const hintHidden=()=>page.evaluate(()=>document.getElementById('darkSurfaceHint').hidden);
    // Explicit light, then (on a light system) following the system: both are a light interface.
    for(const mode of scheme==='light'?['light','auto']:['light']){
     await page.evaluate(m=>{setAppTheme(m);calls.length=0},mode);
-    assert.equal(await page.locator('#darkSurfaceHint').isHidden(),false,mode+': hint shows in a light interface');
+    assert.equal(await hintHidden(),false,mode+': hint shows in a light interface');
     await page.evaluate(()=>setAppAppearance({darkSurface:'gray'}));
     assert.deepEqual(await page.evaluate(()=>calls),[['theme','dark'],['appearance','gray']],mode+': switches to dark, then saves gray');
     assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),'dark');
-    assert.equal(await page.locator('#darkSurfaceHint').isHidden(),true);
+    assert.equal(await hintHidden(),true);
    }
    // Already dark: a 深色背景 pick only changes the background.
    await page.evaluate(()=>{calls.length=0;setAppAppearance({darkSurface:'tinted'})});
