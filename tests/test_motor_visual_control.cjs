@@ -422,6 +422,24 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   assert(await page.locator('#mvcArm').isDisabled(),'no takeover until a mode is picked again');
   await page.selectOption('#mvcManualSelect','velocity');
   assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['转速控制'],'re-picking the earlier mode applies it');
+  // Re-read while the raw feed is not ready yet (100 Hz non-raw telemetry): the
+  // manual mode is withdrawn at once and takeover stays off while the read waits.
+  await startFeed();await page.evaluate(()=>onNative('telemetryMode',{mode:2,quiet:false,hz:100}));await page.waitForTimeout(200);
+  assert(!(await page.locator('#mvcArm').isDisabled()),'armable with the manual mode before the re-read');
+  await page.evaluate(()=>{window.seen=calls.length});
+  await page.click('#mvcReadMode');await page.waitForTimeout(500);
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='readMode').length,0,'still waiting for the raw feed');
+  assert.equal(await page.locator('#mvcManualSelect').inputValue(),'','old choice cleared at once');
+  assert(await page.locator('#mvcManualMode').isHidden());
+  assert(await page.locator('#mvcArm').isDisabled(),'no takeover while the read waits');
+  assert.equal(await page.locator('#mvcKinds button').count(),0);
+  assert.doesNotMatch(await page.locator('#mvcDriveMode').textContent(),/手动指定|速度/);
+  await page.evaluate(()=>document.getElementById('mvcArm').click());await page.waitForTimeout(100);
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='arm').length,0,'no arm with the withdrawn mode');
+  // Raw feed back: the read goes out.
+  await page.evaluate(()=>onNative('telemetryMode',{mode:0,quiet:false,hz:0}));await page.waitForTimeout(500);
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='readMode').length,1,'read sent once the raw feed is back');
+  await page.evaluate(()=>clearInterval(window.feedTimer));
   // Reopening the detail page starts from the placeholder too.
   await page.evaluate(()=>{closeMotorDetail();openMotorDetail(watchedMotors[0])});
   assert.equal(await page.locator('#mvcManualSelect').inputValue(),'');

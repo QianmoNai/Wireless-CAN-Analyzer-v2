@@ -211,15 +211,17 @@ function scheduleModeRead(delay){clearTimeout(modeTimer);modeTimer=setTimeout(re
 function readMode(){
  modeTimer=0;
  if(!motor||!isDm()||!developer||active())return;
+ // A read forgets the earlier mode at once, also while it still waits for the
+ // link or the raw feed: nothing may be armed with the mode it is replacing, and
+ // the manual field must not keep showing it (re-picking it must fire change).
+ el('mvcManualSelect').value='';el('mvcManualMode').hidden=true;
+ if(driveMode||modeSource){driveMode=null;modeSource='';rebuild()}
+ el('mvcDriveMode').textContent='读取中…';
  if(!connected){el('mvcDriveMode').textContent='等待连接';return}
  if(root.uartMode){el('mvcDriveMode').textContent='设备为 UART 数据，切回 CAN 后读取';return}
  // Wait for the raw feed (local detail sampling) before asking.
  if(!(typeof portDetail==='function'&&portDetail())||!detailReady||(typeof monitorMode!=='undefined'&&monitorMode!==0)){scheduleModeRead(200);return}
- modeTries++;motor.mode=null;modeWaitSince=Date.now();driveMode=null;modeSource='';
- // A new read forgets any earlier manual choice: the field must not keep showing
- // a mode that is no longer in force (and re-picking it must fire change).
- el('mvcManualSelect').value='';
- el('mvcDriveMode').textContent='读取中…';el('mvcManualMode').hidden=true;
+ modeTries++;motor.mode=null;modeWaitSince=Date.now();
  send({op:'readMode',target:motor.config});
  rebuild();
 }
