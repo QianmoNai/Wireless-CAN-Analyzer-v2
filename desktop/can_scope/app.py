@@ -12,7 +12,7 @@ from .rendering import configure
 configure()
 from shiboken6 import delete, isValid
 
-from PySide6.QtCore import QObject, Signal, Slot, QTimer, QUrl, QFile, QSaveFile, QIODevice, QStandardPaths, QEvent, QLocale, Qt
+from PySide6.QtCore import QObject, Signal, Slot, QTimer, QUrl, QFile, QSaveFile, QIODevice, QStandardPaths, QEvent, QLocale, QLibraryInfo, QTranslator, Qt
 from PySide6.QtGui import QColor, QKeySequence
 from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QToolBar, QToolButton, QMenu, QWidget, QSizePolicy, QFileDialog, QMessageBox, QInputDialog
 from PySide6.QtWebChannel import QWebChannel
@@ -365,6 +365,33 @@ def replay_status(window):
         show_status(window, message, remaining)
 
 
+_qt_translator = None
+
+
+def apply_qt_language(language):
+    """Qt's own text (OK/Cancel, the file dialog) in the interface language.
+
+    Chinese loads the qtbase catalogue that ships with Qt; English removes it so
+    Qt falls back to its built-in English. A missing catalogue leaves Qt in English.
+    """
+    global _qt_translator
+    app = QApplication.instance()
+    if app is None:
+        return False
+    if _qt_translator is not None:
+        app.removeTranslator(_qt_translator)
+        _qt_translator = None
+    if language != 'zh':
+        return True
+    translator = QTranslator(app)
+    folder = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+    if not translator.load('qtbase_zh_CN', folder):
+        return False
+    app.installTranslator(translator)
+    _qt_translator = translator
+    return True
+
+
 def set_tab_label(window, view, source):
     """Tab text in the interface language; the Chinese source stays on the view."""
     view.tab_source = source
@@ -405,6 +432,7 @@ class Window(QMainWindow):
         self.language_preference = i18n.normalize_preference(saved_language)
         self.system_language = 'en' if system_language == 'en' else 'zh'
         i18n.set_language(i18n.resolve(self.language_preference, self.system_language))
+        apply_qt_language(i18n.language())
         self.i18n_items = []
         self.setWindowTitle(f'CAN Scope Desktop v2 · {__version__}')
         self.resize(1320, 920)
@@ -969,6 +997,7 @@ class Window(QMainWindow):
             raise OSError('无法保存界面语言设置')
         self.language_preference = preference
         i18n.set_language(i18n.resolve(preference, self.system_language))
+        apply_qt_language(i18n.language())
         self.retranslate()
 
     def retranslate(self):
