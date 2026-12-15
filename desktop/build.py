@@ -14,13 +14,14 @@ try:
 except ImportError:
     PySide6 = None
 
-qt_platform_plugins = []
+qt_options = []
 if sys.platform == 'win32' and PySide6 is not None:
+    qt_options.extend(['--additional-hooks-dir', str(ROOT / 'windows_hooks')])
     plugin_dir = Path(PySide6.__file__).resolve().parent / 'plugins' / 'platforms'
     for name in ('qwindows.dll', 'qminimal.dll', 'qoffscreen.dll', 'qdirect2d.dll'):
         plugin = plugin_dir / name
         if plugin.exists():
-            qt_platform_plugins.extend([
+            qt_options.extend([
                 '--add-binary',
                 f'{plugin}{os.pathsep}PySide6/plugins/platforms',
             ])
@@ -37,7 +38,7 @@ subprocess.run([
     '--collect-submodules', 'bleak', '--collect-submodules', 'serial',
     # esptool loads chip targets and stub flasher JSON at runtime (USB flashing).
     '--collect-all', 'esptool', '--collect-all', 'esp_pylib', str(ROOT/'main.py'),
-    *qt_platform_plugins,
+    *qt_options,
 ], check=True, cwd=ROOT)
 output = ROOT/'dist/CAN-Scope'
 # PyInstaller may pick up an unrelated ICU pair from the build machine's PATH
@@ -48,6 +49,19 @@ for name in ('icuuc.dll', 'icudt78.dll'):
     if candidate.exists():
         candidate.unlink()
 if sys.platform == 'win32':
+    from PySide6.QtCore import QLibraryInfo
+
+    # The Windows wheel includes both release and debug Chromium data.
+    # Drop only known debug twins when the release file is present.
+    if not QLibraryInfo.isDebugBuild():
+        resources = output / '_internal' / 'PySide6' / 'resources'
+        for name in ('qtwebengine_devtools_resources.pak', 'qtwebengine_resources.pak',
+                     'qtwebengine_resources_100p.pak', 'qtwebengine_resources_200p.pak',
+                     'v8_context_snapshot.bin'):
+            release = resources / name
+            if release.is_file():
+                release.with_suffix('.debug' + release.suffix).unlink(missing_ok=True)
+
     # The conda Python used on this workstation keeps OpenSSL beside the
     # interpreter rather than next to _ssl.pyd. PyInstaller collects _ssl.pyd
     # but can miss libssl, which makes the windowed executable hang before the
