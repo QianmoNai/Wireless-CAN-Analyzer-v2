@@ -67,6 +67,21 @@ const offline=process.argv.includes('--offline');
     if(size<=1600)check(selected===points,'copied small history');
     cases++;
    }
+   // Reuse one series as a long window advances, including after history
+   // compaction. Compare cold and warm draws against the full bucket oracle.
+   const seriesCache={},history=Array.from({length:64000},(_,i)=>({
+    t:i+(i>=1321?400:0)+(i>=16000?260:0),
+    values:{position:i%4093===5?NaN:i%511===13?-99:i%509===7?99:i%13}
+   }));
+   for(const hz of [1000,1,1000])for(const offset of [0,7,16,2048,2051]){
+    detailAppliedHz=hz;
+    const points=history.slice(offset,offset+60000),start=points[0].t-.25;
+    const expected=reference(points,'position',61000,start,400),bounds={};
+    const selected=detailBoundedPeakPoints(points,'position',61000,start,400,bounds,null,seriesCache,offset%2048);
+    check(selected.length===expected.length&&selected.every((p,i)=>p===expected[i]),'cached bucket changed an extremum or gap');
+    check(bounds.lo===-99&&bounds.hi===99&&bounds.count===points.filter(p=>Number.isFinite(p.values.position)).length,'cached bounds');
+   }
+   check(seriesCache.blocks.has(history[16]),'dense chart did not cache aligned blocks');
    if(typeof document==='undefined')return {cases,oracleCases};
    // Visible geometry includes both temperatures on a shared scale, with a
    // NaN gap and a genuine time discontinuity. Freezing must keep the paths.
