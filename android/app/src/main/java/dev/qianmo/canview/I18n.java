@@ -22,22 +22,32 @@ import java.util.regex.Pattern;
 final class I18n {
     static final String AUTO = "auto", ZH = "zh", EN = "en";
 
-    private static final int U = Pattern.UNICODE_CHARACTER_CLASS;
+    /*
+     * Android's java.util.regex runs on ICU and rejects the Unicode character class flag
+     * ("Unsupported flags: 256") when the pattern is compiled, so this class failed to
+     * load on phones. The two Unicode classes the flag gave are spelled out instead,
+     * with the same matches on the JVM and on Android:
+     *   WS  = \s under that flag (Unicode White_Space),
+     *   DIGIT = \d under that flag (general category Nd).
+     * Host test AndroidRegexTest checks both against the flag for every code point.
+     */
+    static final String WS = "[\\t\\n\\u000B\\f\\r\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]";
+    static final String DIGIT = "\\p{Nd}";
     private static final Pattern CJK = Pattern.compile("[\u3400-\u9fff\uf900-\ufaff]");
     private static final Pattern CJK_RUN = Pattern.compile("[\u3400-\u9fff\uf900-\ufaff]+");
-    private static final Pattern DIGIT_TOKEN = Pattern.compile("[A-Za-z0-9_.+\\-:/%#\u00d7]*\\d[A-Za-z0-9_.+\\-:/%#\u00d7]*", U);
-    private static final Pattern SPLIT_COARSE = Pattern.compile("\\s*[\uff1b\\n]\\s*", U);
-    private static final Pattern SPLIT = Pattern.compile("\\s*[\uff1a\uff0c\u3002\u3001\uff01\uff1f]\\s*|\\s+\u00b7\\s+|\\s*[\uff08\uff09\u300c\u300d]\\s*", U);
+    private static final Pattern DIGIT_TOKEN = Pattern.compile("[A-Za-z0-9_.+\\-:/%#\u00d7]*" + DIGIT + "[A-Za-z0-9_.+\\-:/%#\u00d7]*");
+    private static final Pattern SPLIT_COARSE = Pattern.compile(WS + "*[\uff1b\\n]" + WS + "*");
+    private static final Pattern SPLIT = Pattern.compile(WS + "*[\uff1a\uff0c\u3002\u3001\uff01\uff1f]" + WS + "*|" + WS + "+\u00b7" + WS + "+|" + WS + "*[\uff08\uff09\u300c\u300d]" + WS + "*");
     // Every clause break at once, for joining neighbouring pieces back into a known sentence.
-    private static final Pattern SPLIT_ALL = Pattern.compile("\\s*[\u3002\uff01\uff1f]\\s+\u00b7\\s+|\\s*[\uff1b\\n]\\s*|\\s*[\uff1a\uff0c\u3002\u3001\uff01\uff1f]\\s*|\\s+\u00b7\\s+|\\s*[\uff08\uff09\u300c\u300d]\\s*", U);
+    private static final Pattern SPLIT_ALL = Pattern.compile(WS + "*[\u3002\uff01\uff1f]" + WS + "+\u00b7" + WS + "+|" + WS + "*[\uff1b\\n]" + WS + "*|" + WS + "*[\uff1a\uff0c\u3002\u3001\uff01\uff1f]" + WS + "*|" + WS + "+\u00b7" + WS + "+|" + WS + "*[\uff08\uff09\u300c\u300d]" + WS + "*");
     private static final int MERGE = 6;
-    private static final Pattern LIST_MARK = Pattern.compile("\\s*[\u3001\uff0c]\\s*", U);
+    private static final Pattern LIST_MARK = Pattern.compile(WS + "*[\u3001\uff0c]" + WS + "*");
     private static final Pattern LIST_ONLY = Pattern.compile("[A-Za-z0-9#+\\-]+(?:\\s*[\u3001\uff0c]\\s*[A-Za-z0-9#+\\-]+)+");
     private static final Pattern RAW = Pattern.compile("\u2068[^\u2068\u2069]*\u2069");
     private static final int RAW_BASE = 0xE100, RAW_MAX = 0x1700;
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{s(\\d+)\\}");
     private static final Pattern INDEX = Pattern.compile("\\{(\\d+)\\}");
-    private static final Pattern EDGES = Pattern.compile("^(\\s*)(.*?)(\\s*)$", U | Pattern.DOTALL);
+    private static final Pattern EDGES = Pattern.compile("^(" + WS + "*)(.*?)(" + WS + "*)$", Pattern.DOTALL);
     private static final Map<String, String> SEP_MAP = new HashMap<>();
     static {
         SEP_MAP.put("\uff1a", ": "); SEP_MAP.put("\uff1b", "; "); SEP_MAP.put("\uff0c", ", ");
@@ -371,7 +381,7 @@ final class I18n {
         return strip(text);
     }
 
-    private static final Pattern LEADING = Pattern.compile("^\\s+", U), TRAILING = Pattern.compile("\\s+$", U);
+    private static final Pattern LEADING = Pattern.compile("^" + WS + "+"), TRAILING = Pattern.compile(WS + "+$");
     private static String strip(String s) { return rstrip(LEADING.matcher(s).replaceFirst("")); }
     private static String rstrip(String s) { return TRAILING.matcher(s).replaceFirst(""); }
     private static String repeat(String s, int n) { StringBuilder b = new StringBuilder(); for (int i = 0; i < n; i++) b.append(s); return b.toString(); }
