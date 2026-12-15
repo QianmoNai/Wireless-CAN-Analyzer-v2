@@ -66,10 +66,11 @@ Host commands: [tests/README.md](../tests/README.md). Script groups: [scripts/RE
 | [RELEASING.md](RELEASING.md) | What a full suite release must attach |
 | [releases/](releases/) | Notes from past suite releases |
 | [DEPENDENCIES.md](DEPENDENCIES.md) | Where toolchains and protocol references come from |
+| [AGENT_RELAY.md](AGENT_RELAY.md) | Multi-AI PR relay workflow and stage transitions |
 
 ### Images
 
-`assets/` holds images used by the docs: the root banner, `assets/android/` phone screenshots, `assets/desktop/` desktop screenshots from `python desktop/main.py --smoke`, `assets/ui-polish/` before/after theme shots, and `assets/local-panel/` previews of the screened build from `scripts/render-panel-*.py`.
+`assets/` holds images used by the docs: the historical banner `assets/hero.svg`, `assets/device/` real hardware photos, `assets/android/` phone screenshots, `assets/desktop/` desktop screenshots from `python desktop/main.py --smoke`, `assets/ui-polish/` before/after theme shots, and `assets/local-panel/` previews of the screened build from `scripts/render-panel-*.py`.
 
 ## 中文索引
 
@@ -135,7 +136,8 @@ Host commands: [tests/README.md](../tests/README.md). Script groups: [scripts/RE
 | [RELEASING.md](RELEASING.md) | Release 交付要求 |
 | [releases/](releases/) | 历次套件发布说明 |
 | [DEPENDENCIES.md](DEPENDENCIES.md) | 依赖与协议来源 |
+| [AGENT_RELAY.md](AGENT_RELAY.md) | 多 AI 接力 PR 协作流程说明 |
 
 ## 图片资源
 
-`assets/` 存放文档引用的图片：根目录 README 用的横幅，`assets/android/` 为 Android App 截图，`assets/desktop/` 为桌面端截图（由 `python desktop/main.py --smoke` 生成），`assets/ui-polish/` 为界面美化与主题功能的前后对比图，`assets/local-panel/` 为带屏版本面板的预览图、动画和页面计时 CSV（由 `scripts/render-panel-*.py` 生成）。
+`assets/` 存放文档引用的图片：根目录 README 用的历史横幅 `assets/hero.svg`，`assets/device/` 为实机照片，`assets/android/` 为 Android App 截图，`assets/desktop/` 为桌面端截图（由 `python desktop/main.py --smoke` 生成），`assets/ui-polish/` 为界面美化与主题功能的前后对比图，`assets/local-panel/` 为带屏版本面板的预览图、动画和页面计时 CSV（由 `scripts/render-panel-*.py` 生成）。
