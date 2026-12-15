@@ -398,6 +398,33 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
    await page.click('#mvcEstop');await page.evaluate(()=>clearInterval(window.feedTimer));
    assert(!(await page.locator('#mvcManualSelect').isDisabled()),'unlocked after stopping');
   }
+  // Back to the placeholder withdraws the manual mode: takeover is off and no arm
+  // goes out with the mode the field no longer shows (it used to keep the old one).
+  await startFeed();await page.waitForTimeout(200);
+  assert.equal(await page.locator('#mvcManualSelect').inputValue(),'forcepos');
+  assert(!(await page.locator('#mvcArm').isDisabled()),'armable with a manual mode');
+  await page.selectOption('#mvcManualSelect','');
+  assert(await page.locator('#mvcArm').isDisabled(),'placeholder: no takeover');
+  assert.equal(await page.locator('#mvcKinds button').count(),0);
+  assert.doesNotMatch(await page.locator('#mvcDriveMode').textContent(),/手动指定|力位混合/);
+  await page.evaluate(()=>{window.seen=calls.length;document.getElementById('mvcArm').click()});
+  await page.waitForTimeout(100);
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='arm').length,0,'no takeover with the withdrawn mode');
+  await page.evaluate(()=>clearInterval(window.feedTimer));
+  // A new read clears the earlier manual choice: after it times out again the field
+  // shows the placeholder, and picking the same mode as before takes effect.
+  await page.selectOption('#mvcManualSelect','velocity');
+  await page.click('#mvcReadMode');
+  assert.equal(await page.locator('#mvcManualSelect').inputValue(),'','cleared when the read starts');
+  await page.waitForTimeout(3200);
+  assert(await page.locator('#mvcManualMode').isVisible());
+  assert.equal(await page.locator('#mvcManualSelect').inputValue(),'','no stale choice after the timeout');
+  assert(await page.locator('#mvcArm').isDisabled(),'no takeover until a mode is picked again');
+  await page.selectOption('#mvcManualSelect','velocity');
+  assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['转速控制'],'re-picking the earlier mode applies it');
+  // Reopening the detail page starts from the placeholder too.
+  await page.evaluate(()=>{closeMotorDetail();openMotorDetail(watchedMotors[0])});
+  assert.equal(await page.locator('#mvcManualSelect').inputValue(),'');
   await page.evaluate(()=>closeMotorDetail());
 
   // UART data: no CTRL_MODE read is sent.
