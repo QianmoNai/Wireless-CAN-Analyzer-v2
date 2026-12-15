@@ -1,9 +1,9 @@
-# CAN Scope Desktop 2.0.12
+# CAN Scope Desktop 2.0.13
 
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Doc index](../docs/README.md).
 
 
-适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。本仓源码版本分别为桌面端 2.0.12、C5 固件 2.0.20、Android 2.0.12；这些组件独立版本不表示已部署或已完成实机验收；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
+适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。本仓源码版本分别为桌面端 2.0.13、C5 固件 2.0.20、Android 2.0.13；这些组件独立版本不表示已部署或已完成实机验收；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
 
 - 设备设置显示芯片、硬件配置、固件版本、协议兼容性、当前 CAN 端口。C5 CAN1=CN6，CAN2=CN5；固件同时运行两路控制器，每路可独立选择经典 CAN 或 CAN FD，发送时按通道指定。`CONFIG_CAN_LOCAL_PORT` 只决定旧单路入口的默认端口。
 - BLE 为低功耗 GATT；Linux 用 Bleak/BlueZ，Windows 用 Bleak/WinRT，不需要经典蓝牙 SPP。BLE、USB 和 Wi-Fi 默认直接连接，Wi-Fi 保留 TLS 1.2 传输。

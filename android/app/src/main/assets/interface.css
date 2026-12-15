@@ -1275,7 +1275,7 @@ body .modal {
   margin: 0;
 }
 #zdtValues > div { padding: 10px; border-radius: 10px; background: var(--ios-surface-subtle); }
-#zdtValues dt, #zdtValues time { color: var(--ios-muted); font-size: 12px; }
+#zdtValues dt, #zdtValues time { color: var(--ios-muted); font-size: calc(12px * var(--font-scale, 1)); }
 #zdtValues time { display: block; margin-top: 5px; font-weight: 400; }
 #zdtValues dd { margin: 5px 0 0; font-weight: 600; overflow-wrap: anywhere; }
 #zdtValues dd, #zdtValues time { font-variant-numeric: tabular-nums; }

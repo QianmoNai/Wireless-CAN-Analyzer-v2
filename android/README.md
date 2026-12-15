@@ -1,8 +1,8 @@
-# CAN Scope Android 2.0.12
+# CAN Scope Android 2.0.13
 
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Doc index](../docs/README.md).
 
-适用于 Wireless-CAN-Analyzer-v2 / ESP32-C5，Android 8.0+。桌面名称为 **CAN Scope v2**，应用 ID 为 `dev.qianmo.canview.v2`，versionName=2.0.12，versionCode=20012。可与 v1（`dev.qianmo.canview`）同时安装，两者分别保存设备配置、连接记录和权限。首次安装独立 v2 会创建新的应用数据，可手动导入兼容的配置备份。
+适用于 Wireless-CAN-Analyzer-v2 / ESP32-C5，Android 8.0+。桌面名称为 **CAN Scope v2**，应用 ID 为 `dev.qianmo.canview.v2`，versionName=2.0.13，versionCode=20013。可与 v1（`dev.qianmo.canview`）同时安装，两者分别保存设备配置、连接记录和权限。首次安装独立 v2 会创建新的应用数据，可手动导入兼容的配置备份。
 
 ## 使用 v2
 

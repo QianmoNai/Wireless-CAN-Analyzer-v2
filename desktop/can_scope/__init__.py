@@ -1,2 +1,2 @@
 """CAN Scope desktop client for Linux and Windows."""
-__version__ = '2.0.12'
+__version__ = '2.0.13'
