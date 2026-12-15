@@ -182,7 +182,7 @@ class HomeAppSettingsTests(unittest.TestCase):
         for name in ('set_theme', 'set_theme_accent', 'set_theme_appearance', 'set_language'):
             setattr(w, name, lambda *args, _name=name: self.done.append((_name, *args)))
         w.home_settings = lambda: self.done.append(('home_settings',))
-        self.bridge = SimpleNamespace(window=w)
+        self.bridge = SimpleNamespace(window=w, METHODS=app.HomeBridge.METHODS)
         w.home_view = SimpleNamespace(bridge=self.bridge, page=lambda: SimpleNamespace(runJavaScript=self.scripts.append))
         self.window = w
         patcher = patch.object(app, 'show_status', side_effect=lambda window, text, *rest: self.status.append(text))
