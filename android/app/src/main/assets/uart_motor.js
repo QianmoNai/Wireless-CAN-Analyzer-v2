@@ -90,6 +90,8 @@
  $('zdtModel').onchange=$('zdtCheck').onchange=$('zdtAddress').oninput=reset;
  $('zdtRead').onclick=()=>{
   if($('zdtRead').disabled)return;
+  // A passive prefix must never become part of the new response.
+  decoder.discard();
   waiting=parseInt($('zdtCode').value,16);
   $('zdtStatus').hidden=false;$('zdtStatus').textContent='等待读取反馈…';controls();
   timer=setTimeout(()=>{

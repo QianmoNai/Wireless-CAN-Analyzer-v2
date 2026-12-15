@@ -73,6 +73,27 @@ async function ui(browser,desktop){
  }
  await page.fill('#zdtAddress','1');
  assert.equal(await page.evaluate(()=>writes.length),0);
+ // Old prefix plus the first three response bytes can look like a valid 292 mV report.
+ await page.selectOption('#zdtCode','24');
+ await page.evaluate(()=>{
+  uartBatch({uart:'0124',first:1,last:1});
+  $('zdtRead').click();
+  uartBatch({uart:'01246b',first:2,last:2});
+  uartMotor.render();
+ });
+ assert.equal(await page.innerText('#zdtValues'),'');
+ await page.evaluate(desktop=>{
+  const write=writes.shift();
+  if(desktop)onNative('uartTx',{uartTx:{id:write.id,confirmed:3,total:3,done:true}});
+  else{
+   const p=parsePacket(write);p[1]=20;p[3]=p[2];p[2]=0;uartPacket(p);onNative('writeDone',{success:true});
+  }
+  uartBatch({uart:'106b',first:3,last:3});
+  uartMotor.render();
+ },desktop);
+ assert.match(await page.innerText('#zdtValues'),/27408 mV/);
+ await page.evaluate(()=>$('uartClear').click());
+ await page.selectOption('#zdtCode','43');
  await page.click('#zdtRead');
  assert(await page.isDisabled('#uartSend'));
  assert.equal(await page.inputValue('#uartInput'),'draft');
