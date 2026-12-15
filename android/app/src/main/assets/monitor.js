@@ -677,13 +677,16 @@ window.applyAppTheme(readStoredThemeMode(),{force:true,persist:true});
 window.applyAppAccent(readStoredAccent(),{persist:false});
 // Extra appearance options beyond mode + accent. Defaults leave no attribute on <html>.
 const APPEARANCE_STORAGE_KEY='canScopeAppearanceV1';
-const APPEARANCE_OPTIONS={darkSurface:['black','gray','tinted'],radius:['standard','compact','round'],contrast:['standard','high']};
+const APPEARANCE_OPTIONS={darkSurface:['black','gray','tinted'],radius:['standard','compact','round'],contrast:['standard','high'],glass:['off','light','strong'],fontSize:['standard','small','large'],density:['standard','compact'],motion:['standard','reduced']};
+// The system's "reduce transparency" switch turns glass off without changing the saved choice.
+function systemReducesTransparency(){try{return !!(window.matchMedia&&window.matchMedia('(prefers-reduced-transparency: reduce)').matches)}catch(e){return false}}
+window.prefersReducedMotion=function(){if(document.documentElement.dataset.motion==='reduced')return true;try{return !!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)}catch(e){return false}};
 function normalizeAppearance(value){const v=value&&typeof value==='object'?value:{},out={};for(const key in APPEARANCE_OPTIONS){const choices=APPEARANCE_OPTIONS[key];out[key]=choices.includes(v[key])?v[key]:choices[0]}return out}
 function readStoredAppearance(){const v=nativeThemeValue('getThemeAppearance');if(v){try{return normalizeAppearance(JSON.parse(v))}catch(e){}}try{return normalizeAppearance(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)||'{}'))}catch(e){return normalizeAppearance({})}}
 let currentAppearance=normalizeAppearance({});
 window.applyAppAppearance=function(value,options){
- const next=normalizeAppearance(value),root=document.documentElement,attrs={darkSurface:'darkSurface',radius:'radius',contrast:'contrast'};
- for(const key in attrs){if(next[key]===APPEARANCE_OPTIONS[key][0])delete root.dataset[attrs[key]];else root.dataset[attrs[key]]=next[key]}
+ const next=normalizeAppearance(value),root=document.documentElement;
+ for(const key in APPEARANCE_OPTIONS){const shown=key==='glass'&&systemReducesTransparency()?'off':next[key];if(shown===APPEARANCE_OPTIONS[key][0])delete root.dataset[key];else root.dataset[key]=shown}
  currentAppearance=next;
  if(!options||options.persist!==false)try{localStorage.setItem(APPEARANCE_STORAGE_KEY,JSON.stringify(next))}catch(e){}
  document.querySelectorAll('button[data-appearance-key]').forEach(btn=>{const active=next[btn.dataset.appearanceKey]===btn.dataset.appearanceValue;btn.setAttribute('aria-pressed',String(active));btn.classList.toggle('active',active)});
@@ -695,6 +698,7 @@ window.getAppAppearance=function(){return Object.assign({},currentAppearance)};
 window.resetAppAppearance=function(){window.setAppTheme('auto');window.setAppAccent(ACCENT_PRESETS.cyan);window.setAppAppearance(normalizeAppearance({}));toast('已恢复默认外观')};
 window.addEventListener('storage',event=>{if(event.key===APPEARANCE_STORAGE_KEY)window.applyAppAppearance(readStoredAppearance(),{persist:false})});
 window.applyAppAppearance(readStoredAppearance(),{persist:false});
+try{const m=window.matchMedia&&window.matchMedia('(prefers-reduced-transparency: reduce)');if(m&&typeof m.addEventListener==='function')m.addEventListener('change',()=>window.applyAppAppearance(currentAppearance,{persist:false}))}catch(e){}
 window.createIosSegmented=function(selectEl,ariaLabel){
  if(!selectEl||selectEl._iosSegmented)return selectEl&&selectEl._syncSegmented||(()=>{});
  selectEl.classList.add('ios-segmented-native');

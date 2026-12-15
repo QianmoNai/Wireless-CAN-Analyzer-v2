@@ -702,6 +702,31 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.channel.control)
         self.assertIn('无响应', self.control_events()[-1]['message'])
 
+    async def test_idle_loop_parks_and_wakes_for_each_session(self):
+        # Count only the control timer, leaving other channel tasks running.
+        sleep = asyncio.sleep
+        ticks = []
+
+        async def record_sleep(delay):
+            if delay == engine.CONTROL_TICK:
+                ticks.append(delay)
+            await sleep(delay)
+
+        with unittest.mock.patch.object(engine.asyncio, 'sleep', record_sleep):
+            for _ in range(2):
+                await sleep(.03)  # let any last in-flight tick finish
+                ticks.clear()
+                await sleep(.04)
+                self.assertFalse(ticks)
+                await self.arm()
+                self.assertIsNotNone(self.channel.control)
+                self.channel.control['seen'] -= engine.CONTROL_UI_TIMEOUT + 1
+                async with asyncio.timeout(1):
+                    while self.channel.control is not None:
+                        await sleep(.01)
+                self.assertTrue(ticks)
+                self.assertIn('无响应', self.control_events()[-1]['message'])
+
     async def test_uart_switch_and_invalid_rate(self):
         await self.arm()
         await self.command('motorControl', dict(op='setpoint', values=dict(p=0, v=0, kp=0, kd=0, t=0), hz=500))
