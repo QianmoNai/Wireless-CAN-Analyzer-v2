@@ -57,7 +57,7 @@ function openWatchEditor(m=null){
  else { // Suggest a free number for the default profile; never auto-add or auto-send.
   const p=Motors.profiles[$('watchProfile').value];for(let id=1;id<=p.maxId;id++)if(!watchedMotors.some(m=>m.config.canPort===Number($('watchCanPort').value)&&m.config.feedbackId===p.feedbackBase+id)){ $('watchId').value=id;break }watchEditorIdChanged();
  }
- previewWatchAddress();$('watchEditor').hidden=false;$('watchEditor').scrollIntoView({behavior:'smooth',block:'start'});$('watchBrand').focus({preventScroll:true});
+ previewWatchAddress();$('watchEditor').hidden=false;$('watchEditor').scrollIntoView({behavior:window.prefersReducedMotion&&window.prefersReducedMotion()?'auto':'smooth',block:'start'});$('watchBrand').focus({preventScroll:true});
 }
 function closeWatchEditor(){$('watchEditor').hidden=true;editingWatch=null;$('rosterAdd').focus({preventScroll:true})}
 const watchProfileLabels={c620:'M3508 · C620 电调',c610:'M2006 · C610 电调',gm6020:'GM6020',gm3510:'GM3510 · 旧款云台',dm_imu_l1:'DM-IMU-L1 · 六轴 IMU',dm4310:'DM4310 · 预设量程',dm_custom:'其他型号 · 自定义量程'};
