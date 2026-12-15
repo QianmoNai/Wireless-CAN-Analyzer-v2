@@ -642,6 +642,7 @@ window.CAN_I18N_EN={
 "已按急停": "Emergency stop pressed",
 "已接管": "In control",
 "已接管并发送使能指令": "Took control and sent enable command",
+"已撤销手动指定的驱动器模式；请重新读取或指定": "Manually specified driver mode withdrawn; read or specify it again",
 "已收到反馈，开始控制": "Feedback received, starting control",
 "已改为手动扫描": "Switched to manual scanning",
 "已断开": "Disconnected",

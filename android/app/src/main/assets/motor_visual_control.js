@@ -195,6 +195,7 @@ function isDmConfig(c){const p=Motors.profiles[c.profile];return !!p&&p.family==
 function attach(m){
  detach(true);
  motor=m;key=JSON.stringify(m.config);driveMode=null;modeSource='';modeTries=0;history=[];
+ el('mvcManualSelect').value='';
  settings=null;sp=null;phase='idle';
  setRawFeed(isDm());
  if(isDm()){m.mode=null;scheduleModeRead(250)}
@@ -215,6 +216,9 @@ function readMode(){
  // Wait for the raw feed (local detail sampling) before asking.
  if(!(typeof portDetail==='function'&&portDetail())||!detailReady||(typeof monitorMode!=='undefined'&&monitorMode!==0)){scheduleModeRead(200);return}
  modeTries++;motor.mode=null;modeWaitSince=Date.now();driveMode=null;modeSource='';
+ // A new read forgets any earlier manual choice: the field must not keep showing
+ // a mode that is no longer in force (and re-picking it must fire change).
+ el('mvcManualSelect').value='';
  el('mvcDriveMode').textContent='读取中…';el('mvcManualMode').hidden=true;
  send({op:'readMode',target:motor.config});
  rebuild();
@@ -586,7 +590,14 @@ el('mvcReadMode').onclick=()=>{modeTries=0;readMode()};
 // Locked in sync(); a late event is refused and the choice restored.
 el('mvcManualSelect').onchange=e=>{
  if(active()){e.target.value=modeSource==='manual'&&driveMode||'';const msg='控制中不能切换驱动器模式，请先急停 / 停止后再指定';status(msg,'failed');toast(msg);return}
- if(!e.target.value)return;driveMode=e.target.value;modeSource='manual';status('已手动指定驱动器模式：'+DM_MODE_NAMES[driveMode],'unknown');rebuild()};
+ // Back to the placeholder: withdraw the manual mode, so takeover is off until a
+ // mode is read or picked again (it must never arm with the mode no longer shown).
+ if(!e.target.value){
+  if(modeSource!=='manual')return;
+  driveMode=null;modeSource='';el('mvcDriveMode').textContent='未读到';
+  status('已撤销手动指定的驱动器模式；请重新读取或指定','unknown');rebuild();return;
+ }
+ driveMode=e.target.value;modeSource='manual';status('已手动指定驱动器模式：'+DM_MODE_NAMES[driveMode],'unknown');rebuild()};
 estop.onclick=()=>stopMotor('已按急停','unknown');
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&active()){e.preventDefault();stopMotor('已按 Esc 急停','unknown')}},true);
 window.addEventListener('pagehide',()=>{if(active())stopMotor('页面关闭')});

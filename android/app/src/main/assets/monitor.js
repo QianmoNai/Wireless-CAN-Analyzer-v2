@@ -707,7 +707,8 @@ window.createIosSegmented=function(selectEl,ariaLabel){
   const btn=document.createElement('button');
   btn.type='button';btn.dataset.value=opt.value;btn.textContent=opt.dataset.short||opt.textContent;
   btn.onclick=()=>{
-   if(btn.disabled||selectEl.value===opt.value)return;
+   // The select may have been disabled by a script since the last sync: check it live.
+   if(btn.disabled||selectEl.disabled||opt.disabled||selectEl.value===opt.value){sync();return}
    selectEl.value=opt.value;sync();
    selectEl.dispatchEvent(new Event('change',{bubbles:true}));
   };
