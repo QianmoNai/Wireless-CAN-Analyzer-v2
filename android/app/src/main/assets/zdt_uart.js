@@ -81,14 +81,16 @@ const ZdtUart=(()=>{
    return Object.values(values).every(Number.isFinite)?{length,values}:null;
   }
   // While a read waits, bytes that reached the app after the click may still be
-  // an older truncated report. If our header for the awaited code reappears
-  // inside a candidate, prefer the later frame and never show the splice.
+  // an older truncated report of any function code. If one of our frames starts
+  // inside a candidate and runs past its end, the candidate is a splice: prefer
+  // the later frame, or wait until it is complete. Frames wholly inside a
+  // candidate are payload, not a restart.
   function restart(bytes,i,length){
    for(let k=1;k<length&&i+k+1<bytes.length;k++){
-    if(bytes[i+k]!==address||bytes[i+k+1]!==expected)continue;
+    if(bytes[i+k]!==address||!lengths.has(bytes[i+k+1]))continue;
     const later=inspect(bytes,i+k);
     if(later==='short')return -1;
-    if(later&&later.values)return k;
+    if(later&&later.values&&k+later.length>length)return k;
    }
    return 0;
   }
@@ -105,13 +107,13 @@ const ZdtUart=(()=>{
     if(found==='short')break;
     if(!found){i++;continue;}
     if(!found.values){i+=found.length;continue;}
-    const code=bytes[i+1];
-    if(code===expected){
+    if(expected!==null){
      const later=restart(bytes,i,found.length);
      if(later<0)break;
      if(later){i+=later;continue;}
-     expected=null;
     }
+    const code=bytes[i+1];
+    if(code===expected)expected=null;
     onFrame(code,found.values);
     i+=found.length;
    }

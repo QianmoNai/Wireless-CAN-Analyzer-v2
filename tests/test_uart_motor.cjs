@@ -54,6 +54,15 @@ function protocol(){
  assert.deepEqual(late('01','24 6B','10 6B'),[{voltage:27408}],'ordinary split reply');
  assert.deepEqual(late('01 24 01 24 6B'),[],'ambiguous reply waits rather than shows a splice');
  assert.deepEqual(late('01 24 5C 6A 6B 01 24 5C 6A 6B'),[{voltage:23658},{voltage:23658}],'later frames stay passive');
+ // A fragment of another function code must neither answer the read nor
+ // swallow the real reply, in either direction, batched or split.
+ for(const parts of [['01 24','01 31 6B 10 6B'],['01 24 01 31 6B 10 6B'],['01 24','01 31 6B','10 6B']])
+  assert.deepEqual(late(...parts),[{encoder:27408}],'voltage fragment before encoder report');
+ for(const parts of [['01 31','01 24 6B 10 6B'],['01 31 01 24 6B 10 6B'],['01 31','01 24 6B','10 6B']])
+  assert.deepEqual(late(...parts),[{voltage:27408}],'encoder fragment before voltage reply');
+ assert.deepEqual(late('01 27 01 31 6B'),[],'reply whose value holds a header waits');
+ assert.deepEqual(late('01 36 00 01 24 5C 6A 6B'),[{position:0x01245c6a*360/65536}],'frame inside a frame is payload');
+ assert.deepEqual(late('02 24 5C 6A 6B 01 24 6B 10 6B'),[{voltage:27408}],'other motors are still skipped whole');
  const status=make();status.expect(0x43);
  status.push(emm.slice(0,4),0);status.push(emm,20);
  assert.equal(result.splice(0).length,1,'late system status fragment');
@@ -129,6 +138,25 @@ async function ui(browser,desktop){
   uartBatch({uart:'106b',first:3,last:3});
   uartMotor.render();
  },desktop);
+ assert.match(await page.innerText('#zdtValues'),/27408 mV/);
+ assert(await page.isEnabled('#zdtRead'));
+ // A late voltage fragment before an encoder report must not read as 305 mV.
+ await page.evaluate(()=>$('uartClear').click());
+ await page.evaluate(desktop=>{
+  $('zdtRead').click();
+  const write=writes.shift();
+  if(desktop)onNative('uartTx',{uartTx:{id:write.id,confirmed:3,total:3,done:true}});
+  else{
+   const p=parsePacket(write);p[1]=20;p[3]=p[2];p[2]=0;uartPacket(p);onNative('writeDone',{success:true});
+  }
+  uartBatch({uart:'0124',first:1,last:1});
+  uartBatch({uart:'01316b',first:2,last:2});
+  uartBatch({uart:'106b',first:3,last:3});
+  uartMotor.render();
+ },desktop);
+ assert.doesNotMatch(await page.innerText('#zdtValues'),/mV/);
+ assert(await page.isDisabled('#zdtRead'),'another parameter does not answer the read');
+ await page.evaluate(()=>{uartBatch({uart:'01246b106b',first:4,last:4});uartMotor.render();});
  assert.match(await page.innerText('#zdtValues'),/27408 mV/);
  assert(await page.isEnabled('#zdtRead'));
  await page.evaluate(()=>$('uartClear').click());
