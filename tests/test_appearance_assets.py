@@ -44,4 +44,10 @@ for key, values in options.items():
 home = (ASSETS/'home.js').read_text(encoding='utf-8')
 defaults = dict(re.findall(r"(\w+):'([a-z]+)'", re.search(r'defaults=\{(.*?)\}', home).group(1)))
 assert defaults == {k: v[0] for k, v in options.items()}, defaults
+# Glass starts at 强 everywhere (the web page, desktop and Android normalise the same way); 深色背景 explains itself in a light interface.
+assert "const APPEARANCE_DEFAULTS={glass:'strong'};" in js
+assert "v.glass===undefined?'strong'" in home
+assert 'id="darkSurfaceHint"' in html and '#darkSurfaceControl.theme-inactive' in css
+# The phone bottom bar is never taken out of fixed positioning (it used to scroll away on short screens).
+assert not re.search(r'\.app > \.tabs \{[^}]*position:\s*static', css)
 print('PASS: text sizes scale, glass is opt-in, every appearance option has a control and matching home defaults.')

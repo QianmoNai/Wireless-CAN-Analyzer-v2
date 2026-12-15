@@ -34,7 +34,11 @@ with sync_playwright() as p:
  page.locator('#radiusControl [data-appearance-value="round"]').click()
  page.locator('#contrastControl [data-appearance-value="high"]').click()
  assert css('--ios-bg')=='#1C1C1E' and css('--ios-radius-lg')=='22px' and css('--ios-muted')=='#D1D1D6'
- # Glass, text size, density and motion: off by default, applied as attributes, kept after reload.
+ # Glass starts at 强; text size, density and motion start plain. All apply as attributes and survive a reload.
+ assert page.evaluate("document.documentElement.dataset.glass")=='strong'
+ assert page.locator('#glassControl [data-appearance-value="strong"]').get_attribute('aria-pressed')=='true'
+ page.locator('#glassControl [data-appearance-value="off"]').click()
+ assert page.evaluate("'glass' in document.documentElement.dataset") is False
  assert page.evaluate("getComputedStyle(document.querySelector('#view-app-settings .panel')).backdropFilter")=='none'
  base_font=page.evaluate("parseFloat(getComputedStyle(document.body).fontSize)")
  for key,value in [('glass','strong'),('fontSize','large'),('density','compact'),('motion','reduced')]:
@@ -50,8 +54,29 @@ with sync_playwright() as p:
  assert page.locator('#radiusControl [data-appearance-value="round"]').get_attribute('aria-pressed')=='true'
  assert page.evaluate("getAppAccent()")=='#12AB34'
  page.locator('.appearance-reset').click()
- assert page.evaluate("[getAppTheme(),getAppAccent(),getAppAppearance()]")==['auto','#65E6CB',{'darkSurface':'black','radius':'standard','contrast':'standard','glass':'off','fontSize':'standard','density':'standard','motion':'standard'}]
- assert page.evaluate("['darkSurface','radius','contrast','glass','fontSize','density','motion'].some(k=>k in document.documentElement.dataset)")==False
+ assert page.evaluate("[getAppTheme(),getAppAccent(),getAppAppearance()]")==['auto','#65E6CB',{'darkSurface':'black','radius':'standard','contrast':'standard','glass':'strong','fontSize':'standard','density':'standard','motion':'standard'}]
+ assert page.evaluate("['darkSurface','radius','contrast','fontSize','density','motion'].some(k=>k in document.documentElement.dataset)")==False
+ assert page.evaluate("document.documentElement.dataset.glass")=='strong'
+ # 深色背景 in a light interface is dimmed with a note; picking one switches 界面模式 to 深色 instead of doing nothing.
+ page.evaluate("setAppTheme('light')")
+ assert page.locator('#darkSurfaceHint').is_visible() and 'theme-inactive' in page.locator('#darkSurfaceControl').get_attribute('class')
+ page.locator('#darkSurfaceControl [data-appearance-value="gray"]').click()
+ assert page.evaluate("[getAppTheme(),getAppAppearance().darkSurface,document.documentElement.dataset.theme]")==['dark','gray','dark']
+ assert css('--ios-bg')=='#1C1C1E'
+ assert page.locator('#darkSurfaceHint').is_hidden() and 'theme-inactive' not in (page.locator('#darkSurfaceControl').get_attribute('class') or '')
+ assert page.locator('[data-theme-option="dark"]').get_attribute('aria-pressed')=='true'
+ # The bottom bar stays pinned while the page scrolls, also on a short landscape screen; the page itself does not rubber-band.
+ assert page.evaluate("getComputedStyle(document.documentElement).overscrollBehaviorY")=='none'
+ for size in ({'width':412,'height':915},{'width':915,'height':412}):
+  page.set_viewport_size(size)
+  page.evaluate("window.scrollTo(0,0)")
+  before=page.evaluate("document.querySelector('.app > .tabs').getBoundingClientRect().bottom")
+  page.evaluate("window.scrollTo(0,document.documentElement.scrollHeight)")
+  bar=page.evaluate("(()=>{const t=document.querySelector('.app > .tabs'),r=t.getBoundingClientRect();return {position:getComputedStyle(t).position,bottom:r.bottom,height:innerHeight,scrolled:scrollY,before:%s}})()" % before)
+  assert bar['position']=='fixed' and abs(bar['bottom']-bar['height'])<1 and abs(bar['before']-bar['height'])<1, (size,bar)
+  if size['height']<450: assert bar['scrolled']>0, (size,bar)
+ page.set_viewport_size({'width':412,'height':915});page.evaluate("window.scrollTo(0,0)")
+ page.locator('.appearance-reset').click()
  page.evaluate("setAppTheme('dark')")
  page.locator('.tab[data-tab="settings"]').click()
  assert device_settings.is_visible() and app_settings.is_hidden()

@@ -182,6 +182,9 @@ html[data-theme="light"] {
 }
 
 /* Base typography & canvas */
+/* No rubber-band / stretch on the page itself, so the pinned bottom bar never moves with an overscroll. */
+html { overscroll-behavior-y: none; }
+
 body {
   background: var(--ios-bg);
   color: var(--ios-ink);
@@ -1330,9 +1333,12 @@ body.motor-detail:not(.desktop-app) .app > .tabs { display: none; }
 body:not(.desktop-app) .modal { z-index: 10; }
 body:not(.desktop-app) .toast { bottom: calc(70px + env(safe-area-inset-bottom)); z-index: 12; }
 
+/* Short screens (landscape, keyboard open): the bar stays pinned to the bottom, just lower, with icon and label side by side. */
 @media (max-height: 450px) {
-  body:not(.desktop-app) .app > .tabs { position: static; margin-top: 14px; border-radius: var(--ios-radius-md); }
-  body:not(.desktop-app) .app { padding-bottom: 18px; }
+  body:not(.desktop-app) .app > .tabs { padding-top: 3px; padding-bottom: max(3px, env(safe-area-inset-bottom)); }
+  body:not(.desktop-app) .tabs .tab { flex-direction: row; gap: 4px; min-height: 36px; }
+  body:not(.desktop-app) .tabs .tab svg { padding: 2px 4px; }
+  body:not(.desktop-app) .app { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
 }
 
 /* Manual CAN sender shared styles */
@@ -1502,6 +1508,9 @@ html[data-theme="dark"][data-dark-surface="gray"] {
 html[data-theme="dark"][data-dark-surface="tinted"] {
   --ios-bg: var(--tinted-bg); --ios-surface: var(--tinted-surface); --ios-surface-elevated: var(--tinted-elevated); --ios-fill-input: var(--tinted-elevated);
 }
+
+/* 深色背景 in a light interface: still pressable (it switches to 深色), but visibly not in effect. */
+#darkSurfaceControl.theme-inactive { opacity: 0.55; }
 
 /* Higher text contrast: secondary text, separators and accent text move closer to the ink colour. */
 html[data-contrast="high"] {
