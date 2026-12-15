@@ -195,7 +195,7 @@ function isDmConfig(c){const p=Motors.profiles[c.profile];return !!p&&p.family==
 function attach(m){
  detach(true);
  motor=m;key=JSON.stringify(m.config);driveMode=null;modeSource='';modeTries=0;history=[];
- el('mvcManualSelect').value='';
+ el('mvcManualSelect').value='';el('mvcManualMode').hidden=true;
  settings=null;sp=null;phase='idle';
  setRawFeed(isDm());
  if(isDm()){m.mode=null;scheduleModeRead(250)}
@@ -215,7 +215,8 @@ function readMode(){
  // link or the raw feed: nothing may be armed with the mode it is replacing, and
  // the manual field must not keep showing it (re-picking it must fire change).
  el('mvcManualSelect').value='';el('mvcManualMode').hidden=true;
- if(driveMode||modeSource){driveMode=null;modeSource='';rebuild()}
+ // sync() also locks the hidden field, so a menu left open on it is refused.
+ if(driveMode||modeSource){driveMode=null;modeSource='';rebuild()}else sync();
  el('mvcDriveMode').textContent='读取中…';
  if(!connected){el('mvcDriveMode').textContent='等待连接';return}
  if(root.uartMode){el('mvcDriveMode').textContent='设备为 UART 数据，切回 CAN 后读取';return}
@@ -235,7 +236,7 @@ function pollMode(){
  if(Date.now()-modeWaitSince<MODE_READ_MS)return;
  modeWaitSince=0;
  if(modeTries<2){scheduleModeRead(0);return}
- el('mvcDriveMode').textContent='未读到';el('mvcManualMode').hidden=false;
+ el('mvcDriveMode').textContent='未读到';el('mvcManualMode').hidden=false;sync();
  status('未收到 CTRL_MODE 应答（驱动固件可能不支持读取，或电机未上电）；可重新读取或手动指定模式','failed');
 }
 
@@ -430,7 +431,8 @@ function sync(){
  el('mvcArm').textContent=active()?'控制中…':isDm()?'接管、使能并开始控制':'接管并开始控制';
  el('mvcClear').disabled=phase!=='running';
  el('mvcReadMode').disabled=!connected||active()||!!modeWaitSince;
- el('mvcManualSelect').disabled=active();
+ // Hidden while a read runs or after the mode was read: a menu opened earlier must not override it.
+ el('mvcManualSelect').disabled=active()||el('mvcManualMode').hidden;
  for(const b of el('mvcKinds').children)b.disabled=!ready;
  el('mvcTarget').disabled=el('mvcTargetNumber').disabled=!ready;
  for(const b of panel.querySelectorAll('.mvc-nudges button,#mvcSteps button'))b.disabled=!ready;
@@ -592,6 +594,8 @@ el('mvcReadMode').onclick=()=>{modeTries=0;readMode()};
 // Locked in sync(); a late event is refused and the choice restored.
 el('mvcManualSelect').onchange=e=>{
  if(active()){e.target.value=modeSource==='manual'&&driveMode||'';const msg='控制中不能切换驱动器模式，请先急停 / 停止后再指定';status(msg,'failed');toast(msg);return}
+ // A late event from a menu opened before a re-read: the field is hidden, keep what is in force.
+ if(el('mvcManualMode').hidden){e.target.value=modeSource==='manual'&&driveMode||'';return}
  // Back to the placeholder: withdraw the manual mode, so takeover is off until a
  // mode is read or picked again (it must never arm with the mode no longer shown).
  if(!e.target.value){

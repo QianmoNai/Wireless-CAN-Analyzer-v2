@@ -440,6 +440,38 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.evaluate(()=>onNative('telemetryMode',{mode:0,quiet:false,hz:0}));await page.waitForTimeout(500);
   assert.equal((await motorCallsSince()).filter(c=>c.op==='readMode').length,1,'read sent once the raw feed is back');
   await page.evaluate(()=>clearInterval(window.feedTimer));
+  // A menu opened on the manual field before a re-read (a reconnect re-reads the same
+  // way) cannot override the mode read afterwards: the hidden field is locked, its
+  // stale rows and late change events are refused, and takeover uses the read mode.
+  await page.waitForTimeout(3200);
+  assert(await page.locator('#mvcManualMode').isVisible(),'read timed out: manual choice offered');
+  await page.evaluate(()=>SelectSheet.open(document.getElementById('mvcManualSelect')));
+  await page.evaluate(()=>{window.seen=calls.length;document.getElementById('mvcReadMode').click()});
+  await page.waitForTimeout(350);
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='readMode').length,1);
+  assert(await page.locator('#mvcManualMode').isHidden());
+  assert(await page.locator('#mvcManualSelect').isDisabled(),'hidden field locked');
+  const replyStamp=await page.evaluate(()=>(window.feedStamp||0)+100000);
+  await feed(frame(2,0x7ff,[1,0,0x33,0x0a],replyStamp),frame(1,0x11,[1,0,0x33,0x0a,1,0,0,0],replyStamp+5));
+  await page.waitForTimeout(150);
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/MIT（已读取）/);
+  await page.locator('.select-sheet-option',{hasText:/^速度$/}).click();
+  assert(!(await page.evaluate(()=>SelectSheet.isOpen())));
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/MIT（已读取）/,'stale menu row refused');
+  await page.evaluate(()=>{const e=document.getElementById('mvcManualSelect');e.value='velocity';e.dispatchEvent(new Event('change'))});
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/MIT（已读取）/,'late change refused');
+  assert.equal(await page.locator('#mvcManualSelect').inputValue(),'');
+  assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['力矩控制','转速控制','位置控制']);
+  await startFeed();await page.waitForTimeout(200);
+  await page.click('#mvcArm');
+  assert.equal((await motorCalls()).filter(c=>c.op==='arm').at(-1).target.mode,'mit','takeover with the mode read from the device');
+  await page.click('#mvcEstop');await page.evaluate(()=>clearInterval(window.feedTimer));
+  // A later read that times out offers the manual choice again, and it works.
+  await page.click('#mvcReadMode');await page.waitForTimeout(3200);
+  assert(await page.locator('#mvcManualMode').isVisible());
+  assert(!(await page.locator('#mvcManualSelect').isDisabled()),'manual choice usable again');
+  await page.selectOption('#mvcManualSelect','velocity');
+  assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['转速控制']);
   // Reopening the detail page starts from the placeholder too.
   await page.evaluate(()=>{closeMotorDetail();openMotorDetail(watchedMotors[0])});
   assert.equal(await page.locator('#mvcManualSelect').inputValue(),'');

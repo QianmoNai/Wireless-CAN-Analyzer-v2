@@ -117,6 +117,9 @@ const IO=require('../android/app/src/main/assets/config_io.js');
   // Damiao: a drive mode opened for the first time starts at 50 Hz and its own defaults.
   const dm=await open('dm.local');
   await dm.evaluate(()=>{commitWatch({profile:'dm4310',id:1,master:0x11,pollHz:100,mode:'mit',limits:{p:12.5,v:30,t:10},canPort:1});onNative('developerMode',{enabled:true});openMotorDetail(watchedMotors[0])});
+  // The manual field is offered (and accepts a choice) only after a mode read failed;
+  // this page has no device, so let the first read attempt pass and show the field.
+  await dm.waitForTimeout(400);await dm.evaluate(()=>{document.getElementById('mvcManualMode').hidden=false});
   await set(dm,'mvcManualSelect','mit');
   await set(dm,'mvcRate','100');await set(dm,'mvcSpeedLimit','4');
   await set(dm,'mvcManualSelect','velocity');
