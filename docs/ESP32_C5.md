@@ -2,7 +2,7 @@
 
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
 
-当前目标是 **无线CAN分析仪v2mini，软件 2.0.4**。接线以用户最新双键/LED EDA 分配为准，其余依据为 **2026-11-13 20:35:17 +08:00** 的复查结果；不沿用旧 v2 的 LCD/TCA9534 接线。
+当前目标是 **无线CAN分析仪v2mini（硬件档案 v2.1，当前 C5 固件源码 2.0.18）**。接线以用户最新双键/LED EDA 分配为准，其余依据为 **2026-11-13 20:35:17 +08:00** 的复查结果；不沿用旧 v2 的 LCD/TCA9534 接线。
 
 ## 来源与一致性
 
@@ -11,7 +11,7 @@
 当前 EDA 复查已确认 U1.12/GPIO2=LED-C1、U1.4/GPIO8=PWMb，且 GPIO5/7 的 LED 功能为 LED-S/LED-C2。仓库历史网表仍保留旧的 PCB/LED 证据，不能代表当前 EDA；当前 PCB 有效信号布线仍未由该复查证明完成，也不代表 PCB 可投板。
 
 ```bash
-"$HOME/Documents/Project/BLE-CAN-Scope/desktop/.venv/bin/python" scripts/read-eda-pins.py \
+desktop/.venv/bin/python scripts/read-eda-pins.py \
   /tmp/v2mini-schematic-readonly-copy.eprj2 hardware/v2mini-schematic-netlist.json
 ```
 
@@ -70,7 +70,7 @@ U2=CAN1→CN6（2=CANH、1=CANL），U3=CAN2→CN5（2=CANH、1=CANL）。用户
 
 三颗活动灯为 CAN1 GPIO2、CAN2 GPIO7、H1 UART1 GPIO6，实际 RX/硬件 TX 完成后高亮 50 ms。GPIO5 为设置状态灯；GPIO7 涉及启动绑带，仍由状态任务在启动完成后配置为输出，保留原 1kΩ + LED 到 GND 的负载。WS2812 和蜂鸣器细节见 [状态指示](STATUS_LED.md)。
 
-## 两个按键与安全配对
+## 两个按键与连接安全
 
 动作配置集中在 `firmware/main/board_keys.c` 的 `bindings` 表。每 10 ms 采样，30 ms 去抖；短按在释放时触发，长按达到阈值只触发一次，释放后不再触发短按；开机按住必须先松开。
 
@@ -84,15 +84,13 @@ U2=CAN1→CN6（2=CANH、1=CANL），U3=CAN2→CN5（2=CANH、1=CANL）。用户
 
 ### BLE 连接与安全
 
-当前固件（2.0.18 源码）关闭了 BLE 配对：设备不绑定、不要求配对码，K1/K2 也不参与连接确认。在 CAN-Scope 扫描并连接后即可使用全部功能，包括 Wi-Fi 配网和远程设置。USB 直连和局域网 Wi-Fi 同样无需本地按键确认。
-
-当前 C5 固件（2.0.18 源码）关闭了 BLE 配对：不绑定、不要求配对码，配网特征不加密，能连上蓝牙的主机即可读取网络状态并写入 Wi-Fi 配置。局域网 TLS 1.2 只做传输加密，客户端不校验设备证书、设备也不验证令牌。请只在可信的物理和网络环境中使用。
+当前 C5 固件（2.0.18 源码）关闭了 BLE 配对：设备不绑定、不要求配对码，K1/K2 也不参与连接确认，配网特征不加密；在 CAN Scope 扫描连接后即可使用全部功能（含 Wi-Fi 配网与远程设置），USB 直连与局域网 Wi-Fi 同样无需本地按键确认。局域网 TLS 1.2 只做传输加密，客户端不校验设备证书、设备也不验证令牌，请只在可信的物理和网络环境中使用。
 
 旧版文档中的“双键确认 BLE 配对”、`0x1f` 授权窗口和 USB 配对码窗口（`scripts/ble-pair-windows.py`、`scripts/usb-pairing-display.py`）属于停用的设计，当前固件不会开启配对窗口。
 
 ## CAN 与 UART 范围
 
-双 CAN 和现有 CAN FD 代码保留。`CAN_LOCAL_PORT` 仅选择旧单路协议入口默认通道。无线协议仍为 v1，type28 schema 2 的硬件档案 **2.1** 表示 v2mini，固件版本 **2.0.4**；旧 2.0 档案仍使用旧接线。身份事件在 UART 模式也每秒发送。
+双 CAN 和现有 CAN FD 代码保留。`CAN_LOCAL_PORT` 仅选择旧单路协议入口默认通道。无线协议仍为 v1，type28 schema 2 的硬件档案 **2.1** 表示 v2mini，当前 C5 固件源码版本 **2.0.18**（S3 / 经典 ESP32 兼容目标停留在 2.0.4）；旧 2.0 档案仍使用旧接线。身份事件在 UART 模式也每秒发送。
 
 UART 始终使用 H1：TX GPIO11、RX GPIO12，通过 UART1 外设 GPIO matrix 路由。保持单流 v1、type20 完成语义及双设备无线 UART 行为，不增加端口选择协议。
 
@@ -101,7 +99,7 @@ Android / Desktop 的“设备设置 → 远程设置”只读取/保存 CAN/UAR
 ## 构建与验证
 
 ```bash
-source /home/qianmo/.espressif/tools/activate_idf_v6.0.2.sh
+source /path/to/esp-idf/export.sh
 CAN_IDF_BUILD_DIR=/tmp/v2mini-keys-c5-build bash firmware/idf.sh build
 CAN_TEST_NO_KEY_FILES=1 PYTHONDONTWRITEBYTECODE=1 \
  PATH="$HOME/Documents/Project/BLE-CAN-Scope/desktop/.venv/bin:$PATH" bash scripts/test-host.sh
