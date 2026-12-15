@@ -97,3 +97,32 @@ jobs:
           name: android-debug-apk
           retention-days: 7
           path: android/dist/CAN-Scope-v2-debug.apk
+
+  android-launch:
+    # The host tests run the plain-Java helpers on the JVM, which accepts regex
+    # flags that Android's ICU-backed java.util.regex rejects at runtime. Start
+    # the built APK on an Android 11 emulator (API 30, the first phone that
+    # crashed) so a start-up crash fails the check.
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-debug-apk
+          path: android/dist
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start the APK on an Android 11 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash scripts/android-launch-check.sh android/dist/CAN-Scope-v2-debug.apk

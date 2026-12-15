@@ -22,6 +22,8 @@ PATH="$PWD/.venv/bin:$PATH" bash scripts/test-host.sh
 
 覆盖 CAN 所有者循环、轮询查询、错误计数、速率和估算负载、BLE 数据筛选、ACK 调度、电机/IMU 订阅、蓝牙名称存储、本机按键与屏幕逻辑、App 查询和重连配置，以及有界接收、连接优先级、环形历史、WebView 资源路由和构建脚本保护。
 
+`AndroidRegexTest` 检查 Android 端的正则只用 Android 支持的写法：Android 的 `java.util.regex` 基于 ICU，`Pattern.compile` 遇到 `UNICODE_CHARACTER_CLASS`、`CANON_EQ` 或内联 `(?U)` 会直接抛异常，而主机 JVM 照常接受，所以只跑主机测试看不出来。它还逐个码位核对 `I18n` 里显式写出的 Unicode 空白和数字类与原标志下的 `\s`、`\d` 完全一致。`checks.yml` 的 `android-launch` 任务在 Android 11（API 30）模拟器上安装 debug APK 并启动两次，闪退即失败；连着模拟器或真机时也可本地运行 `bash scripts/android-launch-check.sh`。
+
 指示灯测试覆盖 C5 暂定 GPIO15 和 S3 GPIO3，运行真实驱动配合 GPIO 输出模型，覆盖连接基线、RX/TX 活动、持续高流量下 50ms 短灭和至少 150ms 点亮、任务更新延迟、断连重连、计数/时间回绕与 GPIO 失败隔离；同时编译运行关闭配置和旧 ESP32 目标，检查其不操作 GPIO。该测试不依赖屏幕或无线硬件，不能验证实际 LED 亮度及焊接。
 
 ## 浏览器界面测试

@@ -162,7 +162,7 @@ java_src=android/app/src/main/java/dev/qianmo/canview
 javac -encoding UTF-8 -d "$test_build_dir/java" \
     "$java_src/LanIngress.java" "$java_src/WebConfirm.java" "$java_src/LanWriteSlot.java" "$java_src/LanTransport.java" "$java_src/MonitorCommands.java" "$java_src/CanWriteQueue.java" "$java_src/CanTxResult.java" "$java_src/FeedbackQueries.java" "$java_src/HomeTelemetry.java" \
     "$java_src/PollingStatus.java" "$java_src/ReconnectHistory.java" "$java_src/TelemetryInbox.java" "$java_src/ConnectionPriority.java" "$java_src/BleNotifications.java" "$java_src/LanSubnet.java" "$java_src/ThemeColors.java" "$java_src/MotorControl.java" "$java_src/MotorSession.java" "$java_src/HostWifi.java" "$java_src/AppUpdate.java" "$java_src/FirmwareOta.java" "$java_src/FirmwareTarget.java" "$java_src/RequestCodes.java" "$java_src/I18n.java" tests/*Test.java
-for name in LanIngressTest WebConfirmTest FeedbackQueriesTest HomeTelemetryTest MonitorCommandsTest LanWriteSlotTest CanWriteQueueTest PollingStatusTest ReconnectHistoryTest TelemetryInboxTest ConnectionPriorityTest BleNotificationsTest LanSubnetTest LanDiscoveryTest LanPacketReadTest ThemeColorsTest MotorControlTest HostWifiTest AppUpdateTest FirmwareTargetTest I18nTest; do
+for name in LanIngressTest WebConfirmTest FeedbackQueriesTest HomeTelemetryTest MonitorCommandsTest LanWriteSlotTest CanWriteQueueTest PollingStatusTest ReconnectHistoryTest TelemetryInboxTest ConnectionPriorityTest BleNotificationsTest LanSubnetTest LanDiscoveryTest LanPacketReadTest ThemeColorsTest MotorControlTest HostWifiTest AppUpdateTest FirmwareTargetTest I18nTest AndroidRegexTest; do
     java -cp "$test_build_dir/java" "dev.qianmo.canview.$name"
 done
 
