@@ -34,13 +34,24 @@ with sync_playwright() as p:
  page.locator('#radiusControl [data-appearance-value="round"]').click()
  page.locator('#contrastControl [data-appearance-value="high"]').click()
  assert css('--ios-bg')=='#1C1C1E' and css('--ios-radius-lg')=='22px' and css('--ios-muted')=='#D1D1D6'
+ # Glass, text size, density and motion: off by default, applied as attributes, kept after reload.
+ assert page.evaluate("getComputedStyle(document.querySelector('#view-app-settings .panel')).backdropFilter")=='none'
+ base_font=page.evaluate("parseFloat(getComputedStyle(document.body).fontSize)")
+ for key,value in [('glass','strong'),('fontSize','large'),('density','compact'),('motion','reduced')]:
+  page.locator(f'#{key}Control [data-appearance-value="{value}"]').click()
+ assert page.evaluate("[document.documentElement.dataset.glass,document.documentElement.dataset.fontSize,document.documentElement.dataset.density,document.documentElement.dataset.motion]")==['strong','large','compact','reduced']
+ assert 'blur(28px)' in page.evaluate("getComputedStyle(document.querySelector('#view-app-settings .panel')).backdropFilter")
+ assert page.evaluate("getComputedStyle(document.body,'::before').content")!='none'
+ assert abs(page.evaluate("parseFloat(getComputedStyle(document.body).fontSize)")-base_font*1.15)<0.05
+ assert page.evaluate("parseFloat(getComputedStyle(document.querySelector('.tab')).transitionDuration)")<0.001
+ assert page.evaluate("prefersReducedMotion()") is True
  page.reload();app_tab.click()
- assert page.evaluate("getAppAppearance()")=={'darkSurface':'gray','radius':'round','contrast':'high'}
+ assert page.evaluate("getAppAppearance()")=={'darkSurface':'gray','radius':'round','contrast':'high','glass':'strong','fontSize':'large','density':'compact','motion':'reduced'}
  assert page.locator('#radiusControl [data-appearance-value="round"]').get_attribute('aria-pressed')=='true'
  assert page.evaluate("getAppAccent()")=='#12AB34'
  page.locator('.appearance-reset').click()
- assert page.evaluate("[getAppTheme(),getAppAccent(),getAppAppearance()]")==['auto','#65E6CB',{'darkSurface':'black','radius':'standard','contrast':'standard'}]
- assert page.evaluate("['darkSurface','radius','contrast'].some(k=>k in document.documentElement.dataset)")==False
+ assert page.evaluate("[getAppTheme(),getAppAccent(),getAppAppearance()]")==['auto','#65E6CB',{'darkSurface':'black','radius':'standard','contrast':'standard','glass':'off','fontSize':'standard','density':'standard','motion':'standard'}]
+ assert page.evaluate("['darkSurface','radius','contrast','glass','fontSize','density','motion'].some(k=>k in document.documentElement.dataset)")==False
  page.evaluate("setAppTheme('dark')")
  page.locator('.tab[data-tab="settings"]').click()
  assert device_settings.is_visible() and app_settings.is_hidden()

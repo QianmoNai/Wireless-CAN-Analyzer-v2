@@ -11,6 +11,10 @@ final class ThemeColors {
         {"darkSurface", "black", "gray", "tinted"},
         {"radius", "standard", "compact", "round"},
         {"contrast", "standard", "high"},
+        {"glass", "off", "light", "strong"},
+        {"fontSize", "standard", "small", "large"},
+        {"density", "standard", "compact"},
+        {"motion", "standard", "reduced"},
     };
     private static final Pattern HEX = Pattern.compile("#[0-9a-fA-F]{6}");
 

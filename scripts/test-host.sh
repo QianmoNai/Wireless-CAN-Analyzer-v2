@@ -156,6 +156,7 @@ node tests/test_uart_motor.cjs
 node tests/test_uart_render.cjs
 node tests/test_uart_waveform.cjs
 node tests/test_theme_sync.cjs
+python3 tests/test_appearance_assets.py
 node tests/test_i18n.cjs
 node tests/test_i18n_pages.cjs
 node tests/test_select_sheet.cjs
