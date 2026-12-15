@@ -82,15 +82,19 @@ const ZdtUart=(()=>{
   }
   // While a read waits, bytes that reached the app after the click may still be
   // an older truncated report of any function code. If one of our frames starts
-  // inside a candidate and runs past its end, the candidate is a splice: prefer
-  // the later frame, or wait until it is complete. Frames wholly inside a
-  // candidate are payload, not a restart.
+  // inside a candidate and runs past its end, the candidate may be a splice.
+  // Consecutive valid reports keep their boundary: only when the bytes after
+  // the candidate do not parse does the later frame win. Undecided means wait.
+  // Frames wholly inside a candidate are payload, not a restart.
   function restart(bytes,i,length){
    for(let k=1;k<length&&i+k+1<bytes.length;k++){
     if(bytes[i+k]!==address||!lengths.has(bytes[i+k+1]))continue;
     const later=inspect(bytes,i+k);
-    if(later==='short')return -1;
-    if(later&&later.values&&k+later.length>length)return k;
+    if(later!=='short'&&!(later&&later.values&&k+later.length>length))continue;
+    const next=inspect(bytes,i+length);
+    if(next==='short')return -1;
+    if(next)return 0;
+    return later==='short'?-1:k;
    }
    return 0;
   }

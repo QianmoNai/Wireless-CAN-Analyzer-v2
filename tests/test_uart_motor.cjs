@@ -63,6 +63,27 @@ function protocol(){
  assert.deepEqual(late('01 27 01 31 6B'),[],'reply whose value holds a header waits');
  assert.deepEqual(late('01 36 00 01 24 5C 6A 6B'),[{position:0x01245c6a*360/65536}],'frame inside a frame is payload');
  assert.deepEqual(late('02 24 5C 6A 6B 01 24 6B 10 6B'),[{voltage:27408}],'other motors are still skipped whole');
+ // Every way of cutting the stream into batches gives the same answer.
+ const splits=(hex,code,expect,label)=>{
+  const all=bytes(hex);
+  for(let mask=0;mask<1<<(all.length-1);mask++){
+   const d=make();d.expect(code);
+   let start=0,n=0;
+   for(let cut=1;cut<=all.length;cut++)if(cut===all.length||mask&(1<<(cut-1))){d.push(all.slice(start,cut),1000+n++);start=cut;}
+   assert.deepEqual(result.splice(0),expect,`${label} split ${mask}`);
+  }
+ };
+ splits('01 24 01 24 6B 10 6B',0x24,[{voltage:27408}],'same-code fragment');
+ splits('01 24 01 31 6B 10 6B',0x24,[{encoder:27408}],'voltage fragment');
+ splits('01 31 01 24 6B 10 6B',0x24,[{voltage:27408}],'encoder fragment');
+ // Consecutive complete reports keep their boundaries, even when the first
+ // payload holds a position header; the read stays open until a real 0x36.
+ const target={target:0x13600*360/65536};
+ splits('01 33 00 00 01 36 00 6B 01 3A 03 6B',0x36,[target,{flags:3}],'target then status');
+ const open=make();open.expect(0x36);
+ open.push(bytes('01 33 00 00 01 36 00 6B 01 3A 03 6B'),0);
+ open.push(bytes('01 36 00 00 00 01 00 6B'),20);
+ assert.deepEqual(result.splice(0),[target,{flags:3},{position:256*360/65536}]);
  const status=make();status.expect(0x43);
  status.push(emm.slice(0,4),0);status.push(emm,20);
  assert.equal(result.splice(0).length,1,'late system status fragment');
@@ -158,6 +179,24 @@ async function ui(browser,desktop){
  assert(await page.isDisabled('#zdtRead'),'another parameter does not answer the read');
  await page.evaluate(()=>{uartBatch({uart:'01246b106b',first:4,last:4});uartMotor.render();});
  assert.match(await page.innerText('#zdtValues'),/27408 mV/);
+ assert(await page.isEnabled('#zdtRead'));
+ // Two genuine reports whose first payload holds a position header.
+ await page.evaluate(()=>$('uartClear').click());
+ await page.selectOption('#zdtCode','36');
+ await page.evaluate(desktop=>{
+  $('zdtRead').click();
+  const write=writes.shift();
+  if(desktop)onNative('uartTx',{uartTx:{id:write.id,confirmed:3,total:3,done:true}});
+  else{
+   const p=parsePacket(write);p[1]=20;p[3]=p[2];p[2]=0;uartPacket(p);onNative('writeDone',{success:true});
+  }
+  uartBatch({uart:'013300000136006b',first:1,last:1});
+  uartBatch({uart:'013a036b',first:2,last:2});
+  uartMotor.render();
+ },desktop);
+ assert(await page.isDisabled('#zdtRead'),'no position reply has arrived');
+ assert.doesNotMatch(await page.innerText('#zdtValues'),/9861561/);
+ await page.evaluate(()=>{uartBatch({uart:'013600000001006b',first:3,last:3});uartMotor.render();});
  assert(await page.isEnabled('#zdtRead'));
  await page.evaluate(()=>$('uartClear').click());
  await page.selectOption('#zdtCode','43');
