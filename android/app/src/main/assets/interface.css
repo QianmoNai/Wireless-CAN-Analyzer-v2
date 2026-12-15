@@ -956,8 +956,8 @@ input::placeholder, textarea::placeholder {
 }
 
 .toolbar select {
-  flex: 0 1 auto;
-  max-width: 112px;
+  flex: 0 0 auto;
+  max-width: 148px;
 }
 
 /* Bus activity graph & channel load bars */
@@ -1423,7 +1423,8 @@ body:not(.desktop-app) .toast { bottom: calc(70px + env(safe-area-inset-bottom))
     padding: 4px 16px 10px 0;
     border-right: 0.5px solid var(--ios-separator);
   }
-  .desktop-app .channel-sidebar .brand h1 { font-size: 19px; }
+  .desktop-app .channel-sidebar > header { flex-wrap: wrap; row-gap: 8px; }
+  .desktop-app .channel-sidebar .brand h1 { font-size: 19px; white-space: nowrap; }
   .desktop-app .channel-sidebar .hero { padding: 14px; }
   .desktop-app .channel-sidebar .hero h2 { font-size: 16px; }
   .desktop-app .channel-sidebar .connection-actions { grid-template-columns: 1fr; }
