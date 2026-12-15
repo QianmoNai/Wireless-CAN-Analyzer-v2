@@ -92,7 +92,10 @@
   if($('zdtRead').disabled)return;
   waiting=parseInt($('zdtCode').value,16);
   $('zdtStatus').hidden=false;$('zdtStatus').textContent='等待读取反馈…';controls();
-  timer=setTimeout(()=>message('未收到匹配的反馈，请检查接线、型号、地址、校验和波特率。'),3000);
+  timer=setTimeout(()=>{
+   decoder.discard();
+   message('未收到匹配的反馈，请检查接线、型号、地址、校验和波特率。');
+  },3000);
   window.uartSendBytes(decoder.request(waiting));
  };
  window.uartMotor={reset,controls,render,receive(bytes,gap){
