@@ -338,7 +338,7 @@ window.setAppLanguage=function(pref){
  const next=normalizePreference(pref);
  window.applyAppLanguage(next);
  try{
-  if(qtDesktop()){if(window.CanAndroid)window.CanAndroid.setLanguage(next)}
+  if(qtDesktop()){const bridge=window.CanAndroid||window.HomeAndroid;if(bridge)bridge.setLanguage(next)}
   else for(const bridge of [window.CanAndroid,window.HomeAndroid]){if(bridge&&typeof bridge.setLanguage==='function'){bridge.setLanguage(next);break}}
  }catch(e){}
  return next;

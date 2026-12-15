@@ -50,4 +50,17 @@ assert "v.glass===undefined?'strong'" in home
 assert 'id="darkSurfaceHint"' in html and '#darkSurfaceControl.theme-inactive' in css
 # The phone bottom bar is never taken out of fixed positioning (it used to scroll away on short screens).
 assert not re.search(r'\.app > \.tabs \{[^}]*position:\s*static', css)
-print('PASS: text sizes scale, glass is opt-in, every appearance option has a control and matching home defaults.')
+# The home page's own 应用设置 (reachable with no device) offers exactly the same controls.
+home_page = (ASSETS/'home.html').read_text(encoding='utf-8')
+for attr in ('data-appearance-key="[a-zA-Z]+" data-appearance-value', 'data-theme-option', 'data-accent-option', 'data-language-option'):
+    pattern = rf'<button[^>]*{attr}="[^"]*"[^>]*>'
+    device = [re.sub(r'\s+', ' ', b) for b in re.findall(pattern, html)]
+    assert device and device == [re.sub(r'\s+', ' ', b) for b in re.findall(pattern, home_page)], attr
+for needed in ('id="accentColor"', 'resetAppAppearance()', 'id="appearanceStatus"', 'id="homeDeveloperSwitch"', '<script src="home_settings.js">'):
+    assert needed in home_page, needed
+settings_js = (ASSETS/'home_settings.js').read_text(encoding='utf-8')
+home_options = {k: re.findall(r"'([a-z]+)'", v) for k, v in re.findall(r"(\w+):\[([^\]]*)\]", re.search(r'const APPEARANCE_OPTIONS=\{(.*?)\};', settings_js).group(1))}
+assert home_options == options, home_options
+assert "const APPEARANCE_DEFAULTS={glass:'strong'};" in settings_js
+assert 'id="darkSurfaceHint"' in home_page and 'syncDarkSurfaceAvailability' in settings_js
+print('PASS: text sizes scale, glass starts strong, every appearance option has a control on the device and home settings pages, and home defaults match.')

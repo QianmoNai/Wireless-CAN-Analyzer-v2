@@ -168,5 +168,64 @@ class ReportedNameTests(unittest.TestCase):
         self.assertEqual(c.name, 'Scope-A')
 
 
+
+class HomeAppSettingsTests(unittest.TestCase):
+    """首页「应用设置」：没有设备页也能改语言、外观和开发者模式。"""
+
+    def setUp(self):
+        self.done, self.status, self.scripts = [], [], []
+        w = SimpleNamespace(closing=False, home_ready=True, developer_mode=False, views={}, ready=set(),
+                            DEVELOPER_WARNING=app.Window.DEVELOPER_WARNING)
+        for name in ('set_theme', 'set_theme_accent', 'set_theme_appearance', 'set_language'):
+            setattr(w, name, lambda *args, _name=name: self.done.append((_name, *args)))
+        w.home_settings = lambda: self.done.append(('home_settings',))
+        self.bridge = SimpleNamespace(window=w, METHODS=app.HomeBridge.METHODS)
+        w.home_view = SimpleNamespace(bridge=self.bridge, page=lambda: SimpleNamespace(runJavaScript=self.scripts.append))
+        self.window = w
+        patcher = patch.object(app, 'show_status', side_effect=lambda window, text, *rest: self.status.append(text))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def call(self, name, *args):
+        app.HomeBridge.call(self.bridge, name, json.dumps(list(args)))
+
+    def test_settings_are_home_methods(self):
+        for name in app.APP_SETTINGS:
+            self.assertIn(name, app.HomeBridge.METHODS)
+
+    def test_valid_settings_apply_and_refresh_home(self):
+        self.call('setTheme', 'dark')
+        self.call('setThemeAccent', '#007AFF')
+        self.call('setThemeAppearance', json.dumps({'radius': 'round'}))
+        self.call('setLanguage', 'en')
+        self.assertEqual(self.done, [('set_theme', 'dark'), ('home_settings',), ('set_theme_accent', '#007AFF'), ('home_settings',),
+                                     ('set_theme_appearance', {'radius': 'round'}), ('home_settings',),
+                                     ('set_language', 'en'), ('home_settings',)])
+        self.assertEqual(self.status, [])
+
+    def test_invalid_values_are_refused_and_home_shows_saved_values(self):
+        self.call('setTheme', 'blue')
+        self.call('setThemeAccent', 'red')
+        self.call('setLanguage', 'fr')
+        self.call('setDeveloperMode', 'yes')
+        self.assertEqual(self.done, [('home_settings',)] * 4)
+        self.assertEqual(self.status, ['主题模式无效', '主题色无效', '界面语言无效', '开发者模式参数无效'])
+
+    def test_developer_mode_from_home_asks_first_and_updates_home(self):
+        w = self.window
+        w.runtime = SimpleNamespace(call=lambda *args: None)
+        w.deliver = lambda *args: None
+        answers = [False, True]
+        w.confirm_action = lambda *args, **kwargs: answers.pop(0)
+        w.set_developer_mode = MethodType(app.Window.set_developer_mode, w)
+        self.call('setDeveloperMode', True)
+        self.assertFalse(w.developer_mode)
+        self.assertEqual(self.scripts[-1], 'window.homeDeveloperMode&&homeDeveloperMode(false)')
+        self.call('setDeveloperMode', True)
+        self.assertTrue(w.developer_mode)
+        self.assertEqual(self.scripts[-1], 'window.homeDeveloperMode&&homeDeveloperMode(true)')
+        self.assertEqual(self.done[-1], ('home_settings',))
+
+
 if __name__ == '__main__':
     unittest.main()
