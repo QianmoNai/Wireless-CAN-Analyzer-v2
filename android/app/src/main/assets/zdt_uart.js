@@ -47,12 +47,50 @@ const ZdtUart=(()=>{
  function create(address,profile,kind,onFrame){
   if(!Number.isInteger(address)||address<1||address>255||
      !['emm','x'].includes(profile)||!['6b','xor','crc8'].includes(kind))return null;
-  let tail=new Uint8Array(),lastByteAt=0;
+  let tail=new Uint8Array(),lastByteAt=0,expected=null;
   function request(code){
    if(!lengths.has(code))throw RangeError('Unsupported ZDT read');
    const bytes=[address,code];
    if(code===0x43)bytes.push(0x7a);
    return Uint8Array.of(...bytes,checksum(bytes,kind));
+  }
+  // What starts at bytes[i]: null (not a frame), 'short' (wait for more bytes),
+  // or {length,values}; values is null for another motor's or profile's frame.
+  function inspect(bytes,i){
+   const left=bytes.length-i;
+   if(bytes[i]===0)return null;
+   if(left<2)return 'short';
+   const code=bytes[i+1];
+   let length=lengths.get(code);
+   if(length===undefined)return null;
+   // Do not split on 0x6B. It can be a data byte, even in a valid response.
+   if(code===0x43){
+    if(left<3)return 'short';
+    length=bytes[i+2];
+    if(length!==31&&length!==37)return null;
+    if(left<4)return 'short';
+    if(bytes[i+3]!==(length===31?9:12))return null;
+   }
+   if((code===0x33||code===0x35||code===0x36||code===0x37)&&left>=3&&bytes[i+2]>1)return null;
+   if(left<length)return 'short';
+   const frame=bytes.subarray(i,i+length);
+   if(checksum(frame.subarray(0,-1),kind)!==frame[length-1])return null;
+   const x=profile==='x';
+   if(frame[0]!==address||(code===0x43&&length!==(x?37:31)))return {length,values:null};
+   const values=decode(frame,x);
+   return Object.values(values).every(Number.isFinite)?{length,values}:null;
+  }
+  // While a read waits, bytes that reached the app after the click may still be
+  // an older truncated report. If our header for the awaited code reappears
+  // inside a candidate, prefer the later frame and never show the splice.
+  function restart(bytes,i,length){
+   for(let k=1;k<length&&i+k+1<bytes.length;k++){
+    if(bytes[i+k]!==address||bytes[i+k+1]!==expected)continue;
+    const later=inspect(bytes,i+k);
+    if(later==='short')return -1;
+    if(later&&later.values)return k;
+   }
+   return 0;
   }
   function push(bytes,now=performance.now()){
    // A truncated response must not absorb the next report after a silent gap.
@@ -63,35 +101,24 @@ const ZdtUart=(()=>{
    let i=0;
    while(i<bytes.length){
     // Consume other motors' frames as a whole, even if a payload resembles our ID.
-    if(bytes[i]===0){i++;continue;}
-    const left=bytes.length-i;
-    if(left<2)break;
+    const found=inspect(bytes,i);
+    if(found==='short')break;
+    if(!found){i++;continue;}
+    if(!found.values){i+=found.length;continue;}
     const code=bytes[i+1];
-    let length=lengths.get(code);
-    if(length===undefined){i++;continue;}
-    // Do not split on 0x6B. It can be a data byte, even in a valid response.
-    if(code===0x43){
-     if(left<3)break;
-     length=bytes[i+2];
-     if(length!==31&&length!==37){i++;continue;}
-     if(left<4)break;
-     if(bytes[i+3]!== (length===31?9:12)){i++;continue;}
+    if(code===expected){
+     const later=restart(bytes,i,found.length);
+     if(later<0)break;
+     if(later){i+=later;continue;}
+     expected=null;
     }
-    if((code===0x33||code===0x35||code===0x36||code===0x37)&&left>=3&&bytes[i+2]>1){i++;continue;}
-    if(left<length)break;
-    const frame=bytes.subarray(i,i+length);
-    if(checksum(frame.subarray(0,-1),kind)!==frame[length-1]){i++;continue;}
-    const x=profile==='x';
-    if(frame[0]!==address||(code===0x43&&length!==(x?37:31))){i+=length;continue;}
-    const values=decode(frame,x);
-    if(!Object.values(values).every(Number.isFinite)){i++;continue;}
-    onFrame(code,values);
-    i+=length;
+    onFrame(code,found.values);
+    i+=found.length;
    }
    // Keep only an incomplete candidate (at most 36 bytes), never the RX batch.
    tail=bytes.slice(i);lastByteAt=now;
   }
-  return {request,push,discard(){tail=new Uint8Array();}};
+  return {request,push,discard(){tail=new Uint8Array();},expect(code){expected=code;}};
  }
  return {create};
 })();
