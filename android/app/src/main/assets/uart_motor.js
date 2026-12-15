@@ -52,6 +52,7 @@
  }
  function message(text){
   clearTimeout(timer);waiting=null;listening=false;
+  if(decoder)decoder.expect(null);
   $('zdtStatus').textContent=text;$('zdtStatus').hidden=!text;
   controls();
  }
@@ -90,9 +91,11 @@
  $('zdtModel').onchange=$('zdtCheck').onchange=$('zdtAddress').oninput=reset;
  $('zdtRead').onclick=()=>{
   if($('zdtRead').disabled)return;
-  // A passive prefix must never become part of the new response.
+  // A passive prefix must never become part of the new response, including one
+  // still in flight that reaches the app after this click.
   decoder.discard();
   waiting=parseInt($('zdtCode').value,16);
+  decoder.expect(waiting);
   $('zdtStatus').hidden=false;$('zdtStatus').textContent='等待读取反馈…';controls();
   timer=setTimeout(()=>{
    decoder.discard();

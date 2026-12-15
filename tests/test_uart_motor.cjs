@@ -41,6 +41,25 @@ function protocol(){
  for(const b of x)xd.push(Uint8Array.of(b));
  assert.deepEqual(result.splice(0),[{voltage:23655,busCurrent:107,phase:627,rawEncoder:12469,encoder:17387,
   target:-360,speed:-150,position:1.6,error:-0.08,temperature:-5,home:3,flags:13}]);
+ // A truncated passive report can reach the app after the click. While a read
+ // waits, the later complete frame wins; the 292 mV splice is never reported.
+ const late=(...parts)=>{
+  const d=make();d.discard();d.expect(0x24);
+  parts.forEach((part,n)=>d.push(bytes(part),1000+n*20));
+  return result.splice(0);
+ };
+ assert.deepEqual(late('01 24','01 24 6B 10 6B'),[{voltage:27408}],'fragment after click');
+ assert.deepEqual(late('01 24 01 24 6B 10 6B'),[{voltage:27408}],'fragment and reply in one batch');
+ assert.deepEqual(late('01 24','01 24 6B','10 6B'),[{voltage:27408}],'reply split after fragment');
+ assert.deepEqual(late('01','24 6B','10 6B'),[{voltage:27408}],'ordinary split reply');
+ assert.deepEqual(late('01 24 01 24 6B'),[],'ambiguous reply waits rather than shows a splice');
+ assert.deepEqual(late('01 24 5C 6A 6B 01 24 5C 6A 6B'),[{voltage:23658},{voltage:23658}],'later frames stay passive');
+ const status=make();status.expect(0x43);
+ status.push(emm.slice(0,4),0);status.push(emm,20);
+ assert.equal(result.splice(0).length,1,'late system status fragment');
+ const passive=make();
+ passive.push(bytes('01 24'),0);passive.push(bytes('01 24 6B 10 6B'),20);
+ assert.deepEqual(result.splice(0),[{voltage:292}],'passive stream has no request to anchor it');
  const xor=make('emm','xor',255),crc=make('emm','crc8');
  assert.deepEqual([...xor.request(0x35)],[255,0x35,0xca]);
  xor.push(bytes('FF 3A 03 6B FF 3A 03 C6'));
@@ -92,6 +111,26 @@ async function ui(browser,desktop){
   uartMotor.render();
  },desktop);
  assert.match(await page.innerText('#zdtValues'),/27408 mV/);
+ await page.evaluate(()=>$('uartClear').click());
+ // The same fragment can still be on the radio link when the read starts.
+ await page.evaluate(()=>{
+  $('zdtRead').click();
+  uartBatch({uart:'0124',first:1,last:1});
+  uartBatch({uart:'01246b',first:2,last:2});
+  uartMotor.render();
+ });
+ assert.equal(await page.innerText('#zdtValues'),'');
+ await page.evaluate(desktop=>{
+  const write=writes.shift();
+  if(desktop)onNative('uartTx',{uartTx:{id:write.id,confirmed:3,total:3,done:true}});
+  else{
+   const p=parsePacket(write);p[1]=20;p[3]=p[2];p[2]=0;uartPacket(p);onNative('writeDone',{success:true});
+  }
+  uartBatch({uart:'106b',first:3,last:3});
+  uartMotor.render();
+ },desktop);
+ assert.match(await page.innerText('#zdtValues'),/27408 mV/);
+ assert(await page.isEnabled('#zdtRead'));
  await page.evaluate(()=>$('uartClear').click());
  await page.selectOption('#zdtCode','43');
  await page.click('#zdtRead');
