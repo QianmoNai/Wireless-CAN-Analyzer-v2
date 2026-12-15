@@ -187,18 +187,18 @@ function drawDetail(){
   const viewBox='0 0 '+width+' '+height;if(svg.getAttribute('viewBox')!==viewBox)svg.setAttribute('viewBox',viewBox);
   const inset=Math.min(15,height*.1),lines=[];for(let i=0;i<5;i++){const y=inset+(height-2*inset)*i/4;lines.push('M0 '+y.toFixed(2)+'H'+width);}
   const grid=lines.join(' ');if($('detailChartGrid').getAttribute('d')!==grid)$('detailChartGrid').setAttribute('d',grid);
-  drawDetailSeries(expanded,$('detailChartFullscreen'),points,span,start,width,height);
- }else for(const s of detailSeries)if(s.card.detailVisible!==false)drawDetailSeries(s,s.card,points,span,start,400,140);
+  drawDetailSeries(expanded,$('detailChartFullscreen'),points,span,start,width,height,first);
+ }else for(const s of detailSeries)if(s.card.detailVisible!==false)drawDetailSeries(s,s.card,points,span,start,400,140,first);
  detailFrozenDraw=detailFrozen===null?null:{history,series:detailSeries,expanded,start,end,width,height,visible};
 }
-function drawDetailSeries(s,root,points,span,start,width,height){
+function drawDetailSeries(s,root,points,span,start,width,height,offset){
  const nodes=root.detailNodes||(root.detailNodes={trace:root.querySelector('.trace'),extra:root.querySelector('.trace-extra'),scale:root.querySelectorAll('.detail-scale span'),axis:root.querySelectorAll('.detail-axis span')});
  const fmt=v=>Math.abs(v)>=10000?v.toExponential(1):Number(v.toFixed(3)).toString();
  // IMU samples carry one subtype; retain its sparse finite-point path.
  // Motor curves collect bounds while selecting extrema, scanning once.
  const primary=s.imu?[]:points;let count=0,lo=Infinity,hi=-Infinity,selected=null,selectedExtra=null;
  if(s.imu){for(const p of points){const v=p.values[s.key];if(Number.isFinite(v)){count++;lo=Math.min(lo,v);hi=Math.max(hi,v);primary.push(p);}if(s.extra){const extra=p.values[s.extra];if(Number.isFinite(extra)){count++;lo=Math.min(lo,extra);hi=Math.max(hi,extra);}}}}
- else{const bounds={};selected=detailBoundedPeakPoints(primary,s.key,span,start,width,bounds,s.extra);selectedExtra=s.extra?detailPeakPoints(primary,s.extra,span,start,width):[];({count,lo,hi}=bounds);}
+ else{const bounds={};selected=detailBoundedPeakPoints(primary,s.key,span,start,width,bounds,s.extra,s,offset);selectedExtra=s.extra?detailPeakPoints(primary,s.extra,span,start,width):[];({count,lo,hi}=bounds);}
  if(!count){lo=0;hi=1;}if(hi===lo){lo-=1;hi+=1;}const pad=(hi-lo)*.08;lo-=pad;hi+=pad;
  const inset=Math.min(15,height*.1),plotHeight=height-2*inset,gap=Math.max(250,3000/detailAppliedHz);
  const path=key=>{let result='',last=null;for(const p of s.imu?detailPeakPoints(primary,key,span,start,width):key===s.key?selected:selectedExtra){const v=p.values[key];if(!Number.isFinite(v)){last=null;continue}const x=(p.t-start)/span*width,y=height-inset-(v-lo)/(hi-lo)*plotHeight;result+=(last===null||p.t-last>gap?'M':'L')+x.toFixed(2)+','+y.toFixed(2);if(last===null||p.t-last>gap)result+='l.1,0';last=p.t;}return result;};
@@ -331,9 +331,27 @@ function detailPeakPoints(points,key,span,start,width=400){
  flush(points.length-1);return out;
 }
 
+// Consecutive samples are immutable. Cache extrema for aligned blocks so
+// scrolling a dense trace only scans the edges of each pixel bucket.
+// A missing value or a discontinuity needs the ordinary point-by-point path.
+const DETAIL_BLOCK=16;
+function detailBlock(points,i,key,cache){
+ const first=points[i],end=i+DETAIL_BLOCK-1;
+ let block=cache.get(first);
+ if(block!==undefined)return block;
+ let low=Infinity,high=-Infinity,lo=0,hi=0;
+ for(let j=i;j<=end;j++){
+  const p=points[j],v=p.values[key];
+  if(!Number.isFinite(v)||(j>i&&p.t-points[j-1].t>250)){cache.set(first,null);return null}
+  if(v<low){lo=j-i;low=v}
+  if(v>high){hi=j-i;high=v}
+ }
+ block={low,high,lo,hi};cache.set(first,block);return block;
+}
+
 // Keep this motor bounds scan separate from the sparse IMU reducer. Sharing
 // an optional bounds branch in its hot loop regressed the IMU benchmark.
-function detailBoundedPeakPoints(points,key,span,start,width=400,bounds,extra=null){
+function detailBoundedPeakPoints(points,key,span,start,width=400,bounds,extra=null,series=null,offset=0){
  let count=0,min=Infinity,max=-Infinity;
  if(points.length<=1600){
   if(bounds){for(const p of points){const v=p.values[key];if(Number.isFinite(v)){count++;min=Math.min(min,v);max=Math.max(max,v);}if(extra){const v=p.values[extra];if(Number.isFinite(v)){count++;min=Math.min(min,v);max=Math.max(max,v);}}}Object.assign(bounds,{count,lo:min,hi:max});}
@@ -351,6 +369,10 @@ function detailBoundedPeakPoints(points,key,span,start,width=400,bounds,extra=nu
   if(b>a&&b<end)out.push(points[b]);
   if(end>first)out.push(points[end]);
  }
+ // Keep each cache scoped to one series. Weak keys let expired history go.
+ // A dual-temperature scale also needs all secondary values, so skip it.
+ const cache=series&&!extra&&points.length>=width*32&&bounds
+  ?(series.blocks||(series.blocks=new WeakMap())):null;
  for(let i=0;i<points.length;i++){
   const p=points[i],v=p.values[key],b=Math.floor((p.t-start)*width/span);
   if(bounds){if(Number.isFinite(v)){count++;min=Math.min(min,v);max=Math.max(max,v);}if(extra){const v=p.values[extra];if(Number.isFinite(v)){count++;min=Math.min(min,v);max=Math.max(max,v);}}}
@@ -362,6 +384,16 @@ function detailBoundedPeakPoints(points,key,span,start,width=400,bounds,extra=nu
   if(first<0||b!==bucket||(last!==null&&p.t-last>gap)){flush(i-1);first=lo=hi=i;low=high=v;}
   else {if(v<low){lo=i;low=v;}if(v>high){hi=i;high=v;}}
   bucket=b;last=p.t;
+  if(cache&&(offset+i)%DETAIL_BLOCK===0&&i+DETAIL_BLOCK<=points.length){
+   const end=i+DETAIL_BLOCK-1;
+   if(Math.floor((points[end].t-start)*width/span)!==bucket)continue;
+   const block=detailBlock(points,i,key,cache);
+   if(!block)continue;
+   if(block.low<low){lo=i+block.lo;low=block.low}
+   if(block.high>high){hi=i+block.hi;high=block.high}
+   count+=DETAIL_BLOCK-1;min=Math.min(min,block.low);max=Math.max(max,block.high);
+   i=end;last=points[i].t;
+  }
  }
  flush(points.length-1);if(bounds)Object.assign(bounds,{count,lo:min,hi:max});return out;
 }
