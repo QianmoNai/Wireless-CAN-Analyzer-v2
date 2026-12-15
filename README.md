@@ -27,7 +27,7 @@
   <a href="README.zh-CN.md"><strong>中文</strong></a>
 </p>
 
-**Wireless-CAN-Analyzer-v2 (CAN Scope v2)** targets the **ESP32-C5** on the **v2mini** board. The tree currently builds C5 firmware **2.0.18**, desktop **2.0.5**, and Android **2.0.4**. Pins follow the latest v2mini EDA review. On-board C5 communication has not been accepted as verified in this repository. Inherited v1 release notes, photos, and ESP32-S3 bench records do not mean the C5 build is released or proven on hardware. See [ESP32-C5 notes](docs/ESP32_C5.md) and [v2 host boundaries](docs/V2_HOSTS.md).
+**Wireless-CAN-Analyzer-v2 (CAN Scope v2)** targets the **ESP32-C5** on the **v2mini** board. The tree currently builds C5 firmware **2.0.20**, desktop **2.0.12**, and Android **2.0.12**. Pins follow the latest v2mini EDA review. On-board C5 communication has not been accepted as verified in this repository. Inherited v1 release notes, photos, and ESP32-S3 bench records do not mean the C5 build is released or proven on hardware. See [ESP32-C5 notes](docs/ESP32_C5.md) and [v2 host boundaries](docs/V2_HOSTS.md).
 
 [中文总览](README.zh-CN.md) · topic guides in [docs/](docs/README.md) are written in Chinese and indexed in both languages.
 
@@ -62,9 +62,9 @@ v2mini has no LCD and no backlight. It has K1/K2 keys, four indicator LEDs, a WS
 
 | Piece | Where | Current source version | Role |
 | --- | --- | --- | --- |
-| Firmware | [`firmware/`](firmware/) | **2.0.18** on ESP32-C5. ESP32-S3 and classic ESP32 builds stay at **2.0.4** | Analyzer. Default IDF target is `esp32c5` |
-| Android | [`android/`](android/README.md) | **2.0.4** (`versionCode` 20004, id `dev.qianmo.canview.v2`) | Phone client. Android 8.0+ (`minSdk` 26). Can be installed beside the v1 app |
-| Desktop | [`desktop/`](desktop/README.md) | **2.0.5** | Windows 10/11 x64 and Linux client. Python 3.12 and Qt. Same WebView pages as Android |
+| Firmware | [`firmware/`](firmware/) | **2.0.20** on ESP32-C5. ESP32-S3 and classic ESP32 builds stay at **2.0.4** | Analyzer. Default IDF target is `esp32c5` |
+| Android | [`android/`](android/README.md) | **2.0.12** (`versionCode` 20012, id `dev.qianmo.canview.v2`) | Phone client. Android 8.0+ (`minSdk` 26). Can be installed beside the v1 app |
+| Desktop | [`desktop/`](desktop/README.md) | **2.0.12** | Windows 10/11 x64 and Linux client. Python 3.12 and Qt. Same WebView pages as Android |
 | Bench fixture | [`fixtures/stm32-h723/`](fixtures/stm32-h723/README.md) | — | STM32H723 CAN motor / IMU **simulator** for hardware tests. Not a product client |
 | Hardware notes | [`hardware/`](hardware/README.md) | Profile **v2.1** | Pin notes for v2mini. The profile is a build target, not a probed board ID |
 
@@ -195,7 +195,7 @@ External MCU ── 3.3 V UART ─────┘       │        └── USB
 | USB to a PC | Device in USB mode (red). Plug the native USB port (GPIO13 / 14). Scan serial ports on the desktop. [USB](docs/USB.md) |
 | External UART | Select UART and the baud, cross TX/RX, common ground. [UART](docs/UART.md) |
 | Appearance | Application settings: mode, color, dark background, corners, contrast. Shared by all devices |
-| Bridge with no host | Two v2mini boards on firmware 2.0.11 or later. One A, one B, same number, same data type. [Pairing](docs/DUAL_CAN.md) |
+| Bridge with no host | Two v2mini boards on firmware 2.0.12 or later. One A, one B, same number, same data type. [Pairing](docs/DUAL_CAN.md) |
 
 Wi-Fi OTA of the C5 application image is documented in [OTA](docs/OTA.md); the desktop app can download the firmware from the GitHub release page, check its published SHA-256 and install it without picking a file. When the desktop app is connected over native USB, dropping the application `.bin` onto the window flashes it over the cable through the ESP32-C5 ROM loader. A board that is still on the old single application partition must be migrated over native USB before that path works. The Android app has no firmware-flash screen.
 

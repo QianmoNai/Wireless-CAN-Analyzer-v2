@@ -29,7 +29,7 @@
   <a href="#docs">文档导航</a>
 </p>
 
-**Wireless-CAN-Analyzer-v2（CAN Scope v2）** 的目标硬件是 **ESP32-C5**。当前源码为 C5 固件 2.0.18、桌面端 2.0.5、Android 2.0.4（见[版本表](#download)），已完成三端适配、编译与离线测试；引脚已按最新 v2mini EDA 复查结果适配，实物通信尚未验证。C5 的实际接线、芯片适配边界和构建方法见 [ESP32-C5 迁移说明](docs/ESP32_C5.md)。本仓库继承的 v1 Release、照片及 S3 实测记录不代表 C5 版本已经发布或通过验收。
+**Wireless-CAN-Analyzer-v2（CAN Scope v2）** 的目标硬件是 **ESP32-C5**。当前源码为 C5 固件 2.0.20、桌面端 2.0.12、Android 2.0.12（见[版本表](#download)），已完成三端适配、编译与离线测试；引脚已按最新 v2mini EDA 复查结果适配，实物通信尚未验证。C5 的实际接线、芯片适配边界和构建方法见 [ESP32-C5 迁移说明](docs/ESP32_C5.md)。本仓库继承的 v1 Release、照片及 S3 实测记录不代表 C5 版本已经发布或通过验收。
 
 **CAN Scope** 是面向机器人与嵌入式调试的 CAN / UART 工具，提供 ESP32-C5 固件、Android App 和 Windows / Linux 桌面端完整源码。通过蓝牙、局域网或 USB 查看原始报文、电机与 IMU 状态、实时曲线，也能把外部单片机的 UART 字节流带到手机和电脑上。
 
@@ -138,9 +138,9 @@ ESP32-C5 v2mini 固件与桌面端现支持 Wi-Fi OTA。2.0.4 及更早的单应
 
 | 组件 | 源码版本 | 入口 |
 | --- | --- | --- |
-| ESP32-C5 固件 | **2.0.18**（S3 / ESP32 旧目标仍为 2.0.4） | [C5 构建说明](docs/ESP32_C5.md) |
-| Android App | **2.0.4**（versionCode 20004） | [Android 使用与构建](android/README.md) |
-| Windows / Linux Desktop | **2.0.5** | [桌面使用说明](desktop/README.md) |
+| ESP32-C5 固件 | **2.0.20**（S3 / ESP32 旧目标仍为 2.0.4） | [C5 构建说明](docs/ESP32_C5.md) |
+| Android App | **2.0.12**（versionCode 20012） | [Android 使用与构建](android/README.md) |
+| Windows / Linux Desktop | **2.0.12** | [桌面使用说明](desktop/README.md) |
 
 设备设置和连接卡片显示设备报告的芯片、硬件配置、固件版本和 CAN 通道能力。v2mini 硬件配置标记为 **v2.1**，这是构建目标信息，不是实测板卡探测。CAN1=CN6（GPIO3/4）、CAN2=CN5（GPIO9/10）；C5 固件同时创建两路控制器，每路可独立选择经典 CAN 或 CAN FD。`CONFIG_CAN_LOCAL_PORT` 仅保留旧单路入口的默认端口选择，不会关闭 v2 的另一路。
 
@@ -201,7 +201,7 @@ desktop/start.bat
 | 用 USB 连接电脑 | 设备切到 USB 直连（长按 K1，或用 USB 管理命令），插入 GPIO13 / 14 的原生 USB 口，桌面端扫描串口；见 [USB 指南](docs/USB.md) |
 | 收发单片机串口数据 | 长按 K2，或在客户端「远程设置」选择 UART 和相同波特率；与外部单片机交叉接线并共地。见 [UART 指南](docs/UART.md) |
 | 调整界面外观 | 打开「应用设置」选择界面模式、主题色、深色背景、圆角和对比度；改动同步到所有设备 |
-| 不用上位机做双机转发 | 两台 v2mini（2.0.11 起）分别选 A / B，K1 短按编号 +1、K2 短按 −1，双键同时短按确认，同号自动连接。见[编号直连](docs/DUAL_CAN.md#v2mini-编号直连) |
+| 不用上位机做双机转发 | 两台 v2mini（2.0.12 起）分别选 A / B，K1 短按编号 +1、K2 短按 −1，双键同时短按确认，同号自动连接。见[编号直连](docs/DUAL_CAN.md#v2mini-编号直连) |
 
 <a id="hardware"></a>
 
