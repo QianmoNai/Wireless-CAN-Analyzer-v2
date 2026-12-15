@@ -695,9 +695,11 @@ window.applyAppAppearance=function(value,options){
  window.dispatchEvent(new CustomEvent('can-appearance-change',{detail:next}));
  return next;
 };
+// 深色背景 only shows in a dark interface, so picking one while the interface is light also switches it to 深色.
+// The desktop shell (desktop.js) replaces setAppAppearance and calls this too.
+window.followDarkSurfacePick=function(partial){if(partial&&Object.keys(partial).length===1&&APPEARANCE_OPTIONS.darkSurface.includes(partial.darkSurface)&&resolveThemeMode(currentThemeMode||'auto')!=='dark')window.setAppTheme('dark')};
 window.setAppAppearance=function(partial){
- // 深色背景 only shows in a dark interface, so picking one while the interface is light also switches it to 深色.
- if(partial&&Object.keys(partial).length===1&&APPEARANCE_OPTIONS.darkSurface.includes(partial.darkSurface)&&resolveThemeMode(currentThemeMode||'auto')!=='dark')window.setAppTheme('dark');
+ window.followDarkSurfacePick(partial);
  const next=window.applyAppAppearance(Object.assign({},currentAppearance,partial),{persist:true});if(themeChannel){try{themeChannel.postMessage({appearance:next})}catch(e){}}if(native()&&typeof native().setThemeAppearance==='function'){try{native().setThemeAppearance(JSON.stringify(next))}catch(e){}}return next};
 window.getAppAppearance=function(){return Object.assign({},currentAppearance)};
 window.resetAppAppearance=function(){window.setAppTheme('auto');window.setAppAccent(ACCENT_PRESETS.cyan);window.setAppAppearance(normalizeAppearance({}));toast('已恢复默认外观')};
