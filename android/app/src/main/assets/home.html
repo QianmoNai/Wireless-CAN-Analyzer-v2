@@ -6,6 +6,90 @@
 .motor{position:relative;transition:border-color .18s,box-shadow .18s,background-color .18s; -webkit-tap-highlight-color:transparent}.motor.pressing{box-shadow:0 0 0 2px #65e6cb22;background:#182638}.motor.dragging{opacity:.18;border:1px dashed var(--cyan);box-shadow:inset 0 0 0 1px #65e6cb33}.drag-preview{position:fixed;top:0;left:0;z-index:1000;pointer-events:none;transform-origin:center;background:#182638;border:1px solid #65e6cb88;border-radius:18px;padding:15px;box-sizing:border-box;box-shadow:0 22px 52px #0009,0 5px 15px #0005;will-change:transform;contain:layout paint}.drag-preview h2{font-size:calc(16px * var(--font-scale, 1));margin:14px 0 5px;overflow-wrap:anywhere}.motor.swiping{will-change:transform;z-index:2}.motor.swipe-delete{border-color:#ff7185;box-shadow:0 0 20px #ff718518}.motor.swipe-edit{border-color:var(--cyan);box-shadow:0 0 20px #65e6cb18}.motor.swipe-delete::after,.motor.swipe-edit::after{content:attr(data-swipe-label);position:absolute;bottom:8px;left:12px;right:12px;text-align:center;font-size:calc(11px * var(--font-scale, 1));pointer-events:none}.motor.swipe-delete::after{color:#ff7185}.motor.swipe-edit::after{color:var(--cyan)}button{transition:transform .15s,background-color .18s,opacity .18s}button:active:not(:disabled){transform:scale(.96)}.status{transition:color .2s}.home{animation:home-in .24s ease-out}@keyframes home-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}#sortNotice{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:50;margin:0;padding:9px 15px;border:1px solid #356358;background:#122820ed;border-radius:20px;color:var(--cyan);pointer-events:none;white-space:nowrap;box-shadow:0 6px 24px #0005}@media(prefers-reduced-motion:reduce){.home{animation:none}button,.motor,.status{transition:none}}
 .motor,.drag-preview{display:flex;flex-direction:column}.motor-footer{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin-top:8px}.motor-footer .status{flex:1;min-width:0;margin:0;line-height:1.6}.motor-temperature{flex:none;text-align:right;white-space:nowrap}.motor-temperature small{display:block;color:var(--muted);font-size:calc(9px * var(--font-scale, 1));line-height:1.7}.motor-temperature strong{display:block;font-size:calc(12px * var(--font-scale, 1));font-weight:550;font-variant-numeric:tabular-nums;line-height:1.6}
 .sort-tools{display:flex;gap:8px;align-items:center}.sort-tools select{max-width:125px}
+.home-settings-button{width:44px;height:44px;display:inline-grid;place-items:center;padding:0}.home-settings header{justify-content:flex-start;flex-wrap:nowrap;gap:10px;margin-bottom:12px}.home-settings header h1{min-width:0;overflow-wrap:anywhere}.home-settings h1:focus{outline:none}.home-settings #closeAppSettings{display:inline-grid;place-items:center;padding:0}.home-settings-scope{margin:0 0 16px}.home-settings>.panel{max-width:720px}.home-settings>.panel+.panel{margin-top:16px}.home-settings .setting-sub{margin:14px 0 6px}.home-settings .secondary{padding:11px 15px}.home-settings .wide{width:100%;margin-top:22px}.home-settings .panel .hint{margin-top:8px}.home-settings .checkbox-option{display:flex;margin:10px 0}.home-settings .protocol{max-width:720px;margin:20px 4px 0;text-align:center;line-height:1.7;color:var(--ios-tertiary,var(--muted));font-size:calc(12px * var(--font-scale, 1))}.home-settings .protocol b{color:var(--ios-muted,var(--muted));font-weight:600}html[data-density="compact"] .home-settings>.panel+.panel{margin-top:10px}html[data-density="compact"] .home-settings .setting-sub{margin:10px 0 5px}
 </style>
 <link rel="stylesheet" href="interface.css">
-</head><body><main class="home"><header><div><h1>设备总览</h1><p id="summary">正在载入设备…</p></div><div class="home-actions"><button class="connect-all" id="connectAll" title="连接各设备上次成功连接的分析仪">连接</button><button class="add" id="addChannel">＋ 设备</button></div></header><p id="reconnectNotice" role="status" hidden></p><div id="channels" aria-label="设备列表"></div><div class="toolbar"><strong>电机与 IMU <span id="motorCount">0</span></strong><div class="sort-tools"><select id="filter" aria-label="筛选设备"><option value="all">所有设备</option></select></div></div><p id="sortNotice" class="note" role="status" hidden></p><div id="cards" class="grid"></div><div class="empty" id="empty" hidden><h2>尚无监控设备</h2><p>进入设备页添加电机或 IMU。</p></div><details class="config-box"><summary>配置备份与恢复</summary><div class="config-buttons"><button id="exportConfig" class="channel">导出配置</button><button id="importConfig" class="channel">导入配置</button></div><p id="configStatus" class="note" role="status"></p></details><details class="config-box"><summary>软件更新</summary><div class="config-buttons"><button id="checkUpdate" class="channel">检查更新</button><button id="installApk" class="channel">安装本地 APK</button></div><p id="updateStatus" class="note" role="status"></p></details></main><script src="motors.js"></script><script src="config_io.js"></script><script src="select_sheet.js"></script><script src="home.js"></script></body></html>
+</head><body><main class="home" id="homeMain"><header><div><h1>设备总览</h1><p id="summary">正在载入设备…</p></div><div class="home-actions"><button class="connect-all" id="connectAll" title="连接各设备上次成功连接的分析仪">连接</button><button class="add" id="addChannel">＋ 设备</button><button type="button" class="icon-button home-settings-button" id="openAppSettings" aria-label="应用设置" title="应用设置" aria-controls="appSettings" aria-expanded="false"><svg aria-hidden="true" focusable="false" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div></header><p id="reconnectNotice" role="status" hidden></p><div id="channels" aria-label="设备列表"></div><div class="toolbar"><strong>电机与 IMU <span id="motorCount">0</span></strong><div class="sort-tools"><select id="filter" aria-label="筛选设备"><option value="all">所有设备</option></select></div></div><p id="sortNotice" class="note" role="status" hidden></p><div id="cards" class="grid"></div><div class="empty" id="empty" hidden><h2>尚无监控设备</h2><p>进入设备页添加电机或 IMU。</p></div><details class="config-box"><summary>配置备份与恢复</summary><div class="config-buttons"><button id="exportConfig" class="channel">导出配置</button><button id="importConfig" class="channel">导入配置</button></div><p id="configStatus" class="note" role="status"></p></details><details class="config-box"><summary>软件更新</summary><div class="config-buttons"><button id="checkUpdate" class="channel">检查更新</button><button id="installApk" class="channel">安装本地 APK</button></div><p id="updateStatus" class="note" role="status"></p></details></main>
+<main class="home home-settings" id="appSettings" aria-labelledby="appSettingsTitle" hidden>
+<header><button type="button" class="icon-button" id="closeAppSettings" aria-label="返回首页" title="返回首页"><svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button><h1 id="appSettingsTitle" tabindex="-1">应用设置</h1></header>
+<p class="hint home-settings-scope">这里的设置对所有设备生效，不添加、不连接设备也能修改。帧记录保存上限等按设备保存的设置，在设备页的「应用设置」里。</p>
+  <div class="panel">
+    <h3 id="languageLabel">语言 · Language</h3>
+    <div class="ios-segmented" id="languageControl" role="group" aria-labelledby="languageLabel">
+      <button type="button" data-language-option="auto" aria-pressed="true" onclick="setAppLanguage('auto')">跟随系统</button>
+      <button type="button" data-language-option="zh" aria-pressed="false" translate="no" onclick="setAppLanguage('zh')">中文</button>
+      <button type="button" data-language-option="en" aria-pressed="false" translate="no" onclick="setAppLanguage('en')">English</button>
+    </div>
+    <p class="hint">界面文字的语言。跟随系统时，系统语言为中文用中文，其他语言用英文。</p>
+  </div>
+  <div class="panel">
+    <h3>外观</h3>
+    <div class="setting-sub" id="themeModeLabel">界面模式</div>
+    <div class="ios-segmented" id="themeModeControl" role="group" aria-labelledby="themeModeLabel">
+      <button type="button" data-theme-option="auto" aria-pressed="true" onclick="setAppTheme('auto')">跟随系统</button>
+      <button type="button" data-theme-option="light" aria-pressed="false" onclick="setAppTheme('light')">浅色</button>
+      <button type="button" data-theme-option="dark" aria-pressed="false" onclick="setAppTheme('dark')">深色</button>
+    </div>
+    <div class="setting-sub" id="accentLabel">主题色</div>
+    <div class="accent-grid" id="accentControl" role="group" aria-labelledby="accentLabel">
+      <button type="button" class="accent-swatch" data-accent-option="#65E6CB" style="--swatch:#65E6CB" aria-pressed="true" onclick="setAppAccent('#65E6CB')"><i aria-hidden="true"></i>青绿</button>
+      <button type="button" class="accent-swatch" data-accent-option="#007AFF" style="--swatch:#007AFF" aria-pressed="false" onclick="setAppAccent('#007AFF')"><i aria-hidden="true"></i>蓝色</button>
+      <button type="button" class="accent-swatch" data-accent-option="#5856D6" style="--swatch:#5856D6" aria-pressed="false" onclick="setAppAccent('#5856D6')"><i aria-hidden="true"></i>靛蓝</button>
+      <button type="button" class="accent-swatch" data-accent-option="#AF52DE" style="--swatch:#AF52DE" aria-pressed="false" onclick="setAppAccent('#AF52DE')"><i aria-hidden="true"></i>紫色</button>
+      <button type="button" class="accent-swatch" data-accent-option="#FF2D55" style="--swatch:#FF2D55" aria-pressed="false" onclick="setAppAccent('#FF2D55')"><i aria-hidden="true"></i>粉红</button>
+      <button type="button" class="accent-swatch" data-accent-option="#FF3B30" style="--swatch:#FF3B30" aria-pressed="false" onclick="setAppAccent('#FF3B30')"><i aria-hidden="true"></i>红色</button>
+      <button type="button" class="accent-swatch" data-accent-option="#FF9500" style="--swatch:#FF9500" aria-pressed="false" onclick="setAppAccent('#FF9500')"><i aria-hidden="true"></i>橙色</button>
+      <button type="button" class="accent-swatch" data-accent-option="#34C759" style="--swatch:#34C759" aria-pressed="false" onclick="setAppAccent('#34C759')"><i aria-hidden="true"></i>绿色</button>
+      <label class="accent-swatch accent-custom" id="accentCustom" title="自定义任意颜色"><i aria-hidden="true"><input type="color" id="accentColor" value="#65E6CB" aria-label="自定义主题色" oninput="previewCustomAccent(this.value)" onchange="setAppAccent(this.value)"></i><span id="accentCustomLabel">自定义</span></label>
+    </div>
+    <div class="setting-sub" id="glassLabel">毛玻璃</div>
+    <div class="ios-segmented" id="glassControl" role="group" aria-labelledby="glassLabel">
+      <button type="button" data-appearance-key="glass" data-appearance-value="off" aria-pressed="true" onclick="setAppAppearance({glass:'off'})">关</button>
+      <button type="button" data-appearance-key="glass" data-appearance-value="light" aria-pressed="false" onclick="setAppAppearance({glass:'light'})">轻</button>
+      <button type="button" data-appearance-key="glass" data-appearance-value="strong" aria-pressed="false" onclick="setAppAppearance({glass:'strong'})">强</button>
+    </div>
+    <p class="hint" id="glassHint">卡片、面板和弹窗变成半透明磨砂，背后加一层主题色渐变。会多用一些显卡，低配设备可能变卡；系统开启「降低透明度」时自动关闭。</p>
+    <div class="setting-sub" id="darkSurfaceLabel">深色背景</div>
+    <div class="ios-segmented" id="darkSurfaceControl" role="group" aria-labelledby="darkSurfaceLabel">
+      <button type="button" data-appearance-key="darkSurface" data-appearance-value="black" aria-pressed="true" onclick="setAppAppearance({darkSurface:'black'})">纯黑</button>
+      <button type="button" data-appearance-key="darkSurface" data-appearance-value="gray" aria-pressed="false" onclick="setAppAppearance({darkSurface:'gray'})">深灰</button>
+      <button type="button" data-appearance-key="darkSurface" data-appearance-value="tinted" aria-pressed="false" onclick="setAppAppearance({darkSurface:'tinted'})">主题色调</button>
+    </div>
+    <div class="setting-sub" id="radiusLabel">圆角</div>
+    <div class="ios-segmented" id="radiusControl" role="group" aria-labelledby="radiusLabel">
+      <button type="button" data-appearance-key="radius" data-appearance-value="compact" aria-pressed="false" onclick="setAppAppearance({radius:'compact'})">紧凑</button>
+      <button type="button" data-appearance-key="radius" data-appearance-value="standard" aria-pressed="true" onclick="setAppAppearance({radius:'standard'})">标准</button>
+      <button type="button" data-appearance-key="radius" data-appearance-value="round" aria-pressed="false" onclick="setAppAppearance({radius:'round'})">圆润</button>
+    </div>
+    <div class="setting-sub" id="fontSizeLabel">字号</div>
+    <div class="ios-segmented" id="fontSizeControl" role="group" aria-labelledby="fontSizeLabel">
+      <button type="button" data-appearance-key="fontSize" data-appearance-value="small" aria-pressed="false" onclick="setAppAppearance({fontSize:'small'})">小</button>
+      <button type="button" data-appearance-key="fontSize" data-appearance-value="standard" aria-pressed="true" onclick="setAppAppearance({fontSize:'standard'})">标准</button>
+      <button type="button" data-appearance-key="fontSize" data-appearance-value="large" aria-pressed="false" onclick="setAppAppearance({fontSize:'large'})">大</button>
+    </div>
+    <div class="setting-sub" id="densityLabel">界面密度</div>
+    <div class="ios-segmented" id="densityControl" role="group" aria-labelledby="densityLabel">
+      <button type="button" data-appearance-key="density" data-appearance-value="standard" aria-pressed="true" onclick="setAppAppearance({density:'standard'})">标准</button>
+      <button type="button" data-appearance-key="density" data-appearance-value="compact" aria-pressed="false" onclick="setAppAppearance({density:'compact'})">紧凑</button>
+    </div>
+    <div class="setting-sub" id="contrastLabel">文字对比度</div>
+    <div class="ios-segmented" id="contrastControl" role="group" aria-labelledby="contrastLabel">
+      <button type="button" data-appearance-key="contrast" data-appearance-value="standard" aria-pressed="true" onclick="setAppAppearance({contrast:'standard'})">标准</button>
+      <button type="button" data-appearance-key="contrast" data-appearance-value="high" aria-pressed="false" onclick="setAppAppearance({contrast:'high'})">增强</button>
+    </div>
+    <div class="setting-sub" id="motionLabel">动效</div>
+    <div class="ios-segmented" id="motionControl" role="group" aria-labelledby="motionLabel">
+      <button type="button" data-appearance-key="motion" data-appearance-value="standard" aria-pressed="true" onclick="setAppAppearance({motion:'standard'})">标准</button>
+      <button type="button" data-appearance-key="motion" data-appearance-value="reduced" aria-pressed="false" onclick="setAppAppearance({motion:'reduced'})">减少</button>
+    </div>
+    <p class="hint">减少后关闭过渡和动画。系统开启「减少动态效果」时也会自动减少。</p>
+    <button type="button" class="secondary wide appearance-reset" onclick="resetAppAppearance()">恢复默认外观</button>
+    <p class="hint" id="appearanceStatus" role="status"></p>
+  </div>
+  <div class="panel" id="homeDeveloperPanel">
+    <h3>开发者模式</h3>
+    <label class="checkbox-option"><input type="checkbox" class="ios-switch" id="homeDeveloperSwitch">允许通过分析仪向电机发送控制指令</label>
+    <p class="hint">开启前会弹出风险提示并需要确认。开启后，从首页点进已添加的达妙或大疆（C620 / C610 / GM6020）电机，在详情页「开发者模式」标签里控制。每次启动都默认关闭。</p>
+  </div>
+  <p class="protocol"><b>Wireless CAN Analyzer v2</b> · ESP32-C5 · ESP-IDF 6.0.2<br>CAN Scope · 状态监控版 · 离线运行，无云端服务</p>
+</main><script src="motors.js"></script><script src="config_io.js"></script><script src="select_sheet.js"></script><script src="home.js"></script><script src="home_settings.js"></script></body></html>

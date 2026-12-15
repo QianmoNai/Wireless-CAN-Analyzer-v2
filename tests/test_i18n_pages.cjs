@@ -120,6 +120,11 @@ const leftover=()=>{
   assert.equal(await home.evaluate(()=>document.querySelector('.channel').textContent),'Device 1 · 连接Connected');
   assert.equal(await home.evaluate(()=>document.querySelector('.motor .source').textContent),'Device 1 · 连接 · CAN1');
   assert.equal(await home.evaluate(()=>document.querySelector('.motor h2').textContent),'设备');
+  // The home page's own App settings (no device needed) is English too.
+  await home.locator('#openAppSettings').click();
+  assert.equal(await home.locator('#appSettingsTitle').textContent(),'App settings');
+  assert.equal(await home.locator('#openAppSettings').getAttribute('aria-label'),'App settings');
+  assert.deepEqual(await home.evaluate(leftover),[]);
   // Without a native host (previews, other tests) pages stay Chinese.
   const plain=await browser.newContext();
   await plain.route('https://**/*',route=>route.fulfill({path:resolve(assets,new URL(route.request().url()).pathname.slice(1))}));

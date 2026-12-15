@@ -242,6 +242,35 @@ class Page(QWebEnginePage):
             self.parent().js_errors.append((Path(source).name, line, message))
 
 
+# App-wide settings, changed from a device page's 应用设置 or from the home page's own 应用设置.
+APP_SETTINGS = ('setDeveloperMode', 'setTheme', 'setThemeAccent', 'setLanguage', 'setThemeAppearance')
+
+
+def apply_app_setting(window, name, args):
+    if name == 'setDeveloperMode':
+        if len(args) != 1 or type(args[0]) is not bool:
+            raise ValueError('开发者模式参数无效')
+        window.set_developer_mode(args[0])
+    elif name == 'setTheme':
+        if len(args) != 1 or args[0] not in ('auto', 'light', 'dark'):
+            raise ValueError('主题模式无效')
+        window.set_theme(args[0])
+    elif name == 'setThemeAccent':
+        if len(args) != 1 or not isinstance(args[0], str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', args[0]):
+            raise ValueError('主题色无效')
+        window.set_theme_accent(args[0])
+    elif name == 'setLanguage':
+        if len(args) != 1 or args[0] not in i18n.PREFERENCES:
+            raise ValueError('界面语言无效')
+        window.set_language(args[0])
+    elif name == 'setThemeAppearance':
+        if len(args) != 1 or not isinstance(args[0], str) or len(args[0]) > 512:
+            raise ValueError('外观设置无效')
+        window.set_theme_appearance(json.loads(args[0]))
+    else:
+        raise ValueError('应用设置无效')
+
+
 class Bridge(QObject):
     def __init__(self, window, slot):
         super().__init__(window)
@@ -270,30 +299,12 @@ class Bridge(QObject):
             elif name == 'dashboard':
                 self.window.home_snapshot(self.slot, args)
                 self.window.runtime.call(self.slot, name, args)
-            elif name == 'setDeveloperMode':
-                if len(args) != 1 or type(args[0]) is not bool:
-                    raise ValueError('开发者模式参数无效')
-                self.window.set_developer_mode(args[0])
             elif name == 'setChartFullscreen':
                 if len(args) != 1 or type(args[0]) is not bool:
                     raise ValueError('全屏状态无效')
                 self.window.set_chart_fullscreen(self.slot, args[0])
-            elif name == 'setTheme':
-                if len(args) != 1 or args[0] not in ('auto', 'light', 'dark'):
-                    raise ValueError('主题模式无效')
-                self.window.set_theme(args[0])
-            elif name == 'setThemeAccent':
-                if len(args) != 1 or not isinstance(args[0], str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', args[0]):
-                    raise ValueError('主题色无效')
-                self.window.set_theme_accent(args[0])
-            elif name == 'setLanguage':
-                if len(args) != 1 or args[0] not in i18n.PREFERENCES:
-                    raise ValueError('界面语言无效')
-                self.window.set_language(args[0])
-            elif name == 'setThemeAppearance':
-                if len(args) != 1 or not isinstance(args[0], str) or len(args[0]) > 512:
-                    raise ValueError('外观设置无效')
-                self.window.set_theme_appearance(json.loads(args[0]))
+            elif name in APP_SETTINGS:
+                apply_app_setting(self.window, name, args)
             elif name == 'hostWifiScan':
                 if args:
                     raise ValueError('Wi-Fi 扫描参数无效')
@@ -307,7 +318,7 @@ class Bridge(QObject):
 class HomeBridge(QObject):
     """Native side of the shared home.html (Android's HomeAndroid interface)."""
     METHODS = ('addChannel', 'connectAll', 'openChannel', 'openMotor', 'editMotor', 'deleteMotor',
-               'checkAppUpdate', 'installLocalApk')
+               'checkAppUpdate', 'installLocalApk') + APP_SETTINGS
 
     def __init__(self, window):
         super().__init__(window)
@@ -324,7 +335,13 @@ class HomeBridge(QObject):
             args = json.loads(payload)
             if not isinstance(args, list) or name not in self.METHODS:
                 raise ValueError('首页操作无效')
-            if name == 'addChannel':
+            if name in APP_SETTINGS:
+                try:
+                    apply_app_setting(window, name, args)
+                finally:
+                    # Show the saved values again if a change failed or was cancelled.
+                    window.home_settings()
+            elif name == 'addChannel':
                 window.add_and_select_channel()
             elif name == 'connectAll':
                 window.connect_all_channels()
@@ -647,12 +664,19 @@ class Window(QMainWindow):
         self.watch_drops(self.home_view)
         self.home_ready = ok
         if ok:
-            self.home_theme()
-            payload = json.dumps(self.language_payload())
-            self.home_view.page().runJavaScript(f'window.applyAppLanguage&&applyAppLanguage({payload}.pref,{payload}.system)')
+            self.home_settings()
             self.publish_reconnect()
             self.home_dirty = True
             self.flush_home()
+
+    def home_settings(self):
+        """Push every app-wide setting into the home page (its own 应用设置 shows them)."""
+        if self.home_ready and self.home_view is not None:
+            self.home_theme()
+            payload = json.dumps(self.language_payload())
+            self.home_view.page().runJavaScript(
+                f'window.applyAppLanguage&&applyAppLanguage({payload}.pref,{payload}.system);'
+                f'window.homeDeveloperMode&&homeDeveloperMode({json.dumps(self.developer_mode)})')
 
     def home_theme(self):
         if self.home_ready and self.home_view is not None:
@@ -1072,6 +1096,8 @@ class Window(QMainWindow):
         if enabled and not self.developer_mode:
             enabled = self.confirm_action('开启开发者模式', self.DEVELOPER_WARNING, '我已了解风险，开启', destructive=True)
         self.developer_mode = enabled
+        if self.home_ready and self.home_view is not None:
+            self.home_view.page().runJavaScript(f'window.homeDeveloperMode&&homeDeveloperMode({json.dumps(enabled)})')
         for slot in self.views:
             self.runtime.call(slot, 'developerMode', [enabled])
         for slot in self.ready:

@@ -44,4 +44,15 @@ for key, values in options.items():
 home = (ASSETS/'home.js').read_text(encoding='utf-8')
 defaults = dict(re.findall(r"(\w+):'([a-z]+)'", re.search(r'defaults=\{(.*?)\}', home).group(1)))
 assert defaults == {k: v[0] for k, v in options.items()}, defaults
-print('PASS: text sizes scale, glass is opt-in, every appearance option has a control and matching home defaults.')
+# The home page's own 应用设置 (reachable with no device) offers exactly the same controls.
+home_page = (ASSETS/'home.html').read_text(encoding='utf-8')
+for attr in ('data-appearance-key="[a-zA-Z]+" data-appearance-value', 'data-theme-option', 'data-accent-option', 'data-language-option'):
+    pattern = rf'<button[^>]*{attr}="[^"]*"[^>]*>'
+    device = [re.sub(r'\s+', ' ', b) for b in re.findall(pattern, html)]
+    assert device and device == [re.sub(r'\s+', ' ', b) for b in re.findall(pattern, home_page)], attr
+for needed in ('id="accentColor"', 'resetAppAppearance()', 'id="appearanceStatus"', 'id="homeDeveloperSwitch"', '<script src="home_settings.js">'):
+    assert needed in home_page, needed
+settings_js = (ASSETS/'home_settings.js').read_text(encoding='utf-8')
+home_options = {k: re.findall(r"'([a-z]+)'", v) for k, v in re.findall(r"(\w+):\[([^\]]*)\]", re.search(r'const APPEARANCE_OPTIONS=\{(.*?)\};', settings_js).group(1))}
+assert home_options == options, home_options
+print('PASS: text sizes scale, glass is opt-in, every appearance option has a control on the device and home settings pages, and home defaults match.')
