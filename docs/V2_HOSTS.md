@@ -1,14 +1,14 @@
-# v2 2.0.4 三端适配
+# v2 三端适配与验收边界
 
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
 
-固件、Android、Windows / Linux Desktop 统一为 **2.0.4**；Android versionCode=20004。目标硬件档案 v2.1 / ESP32-C5（无线CAN分析仪v2mini）。硬件版本由构建目标决定，没有读取硬件 EEPROM 或探测实物型号。
+最初 v2mini 三端以 **2.0.4** 为统一基线；当前各组件独立版本，本仓源码为 **C5 固件 2.0.18**、**桌面端 2.0.5**、**Android 2.0.4**（`versionCode=20004`）。目标硬件档案 v2.1 / ESP32-C5（无线CAN分析仪v2mini）。硬件版本由构建目标决定，没有读取硬件 EEPROM 或探测实物型号。
 
 ## v2mini 接线与无屏操作
 
 2.0.4 的 GPIO2/7/6/5 映射与当前 EDA 复查一致；历史网表差异见 [硬件说明](ESP32_C5.md)。type28 schema 2 保持 20 字节，硬件 minor=1 区分 v2mini；不新增 panel/key 能力位。主机继续识别旧 v2.0 接线，未知身份不推断型号。UART 模式也保持周期身份。
 
-共享界面新增“设备设置 → 远程设置”，复用现有 `0x19` / type22 读取和保存 CAN/UART 数据选择与 UART 波特率（通信模式不在主机端远程修改，主机命令过滤拒绝 mask bit0），取消“去设备屏幕操作”的提示。连接切换/超时不冒充保存成功。UART 固定 H1（TX/RX GPIO11/12），GPIO0/1 为 K1/K2；协议仍为 v1。三端版本为 2.0.4，Android versionCode=20004。
+共享界面新增“设备设置 → 远程设置”，复用现有 `0x19` / type22 读取和保存 CAN/UART 数据选择与 UART 波特率（通信模式不在主机端远程修改，主机命令过滤拒绝 mask bit0），取消“去设备屏幕操作”的提示。连接切换/超时不冒充保存成功。UART 固定 H1（TX/RX GPIO11/12），GPIO0/1 为 K1/K2；协议仍为 v1。
 
 ## 实现与兼容
 
@@ -30,15 +30,15 @@ C5 Wi-Fi STA 自动双频。附近 Wi-Fi 由运行上位机的手机或电脑扫
 
 ```bash
 # 只读使用 v1 venv；不写 v1 工作区
-CAN_TEST_NO_KEY_FILES=1 PYTHONDONTWRITEBYTECODE=1 "$HOME/Documents/Project/BLE-CAN-Scope/desktop/.venv/bin/python" \
+CAN_TEST_NO_KEY_FILES=1 PYTHONDONTWRITEBYTECODE=1 desktop/.venv/bin/python \
   -m unittest discover -s desktop/tests -v
-PATH="$HOME/Documents/Project/BLE-CAN-Scope/desktop/.venv/bin:$PATH" \
+PATH="$PWD/desktop/.venv/bin:$PATH" \
   PYTHONDONTWRITEBYTECODE=1 CAN_TEST_NO_KEY_FILES=1 bash scripts/test-host.sh
 bash android/build.sh
-source "$HOME/.espressif/tools/activate_idf_v6.0.2.sh"
+source /path/to/esp-idf/export.sh
 bash firmware/idf.sh build
 QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 \
-  "$HOME/Documents/Project/BLE-CAN-Scope/desktop/.venv/bin/python" \
+  desktop/.venv/bin/python \
   desktop/main.py --smoke desktop/dist/v2-smoke.png
 ```
 
@@ -55,6 +55,6 @@ Windows 与 Linux 共用代码；当前本机为 Linux，未进行 Windows 打�
 - H1 GPIO11/12 双向字节、三颗 GPIO 活动灯（GPIO2/7/6）、GPIO5 设置灯、K1/K2、WS2812、3 kHz 无源蜂鸣器；不能把元数据支持当作外设实测。
 - 单核持续负载、NVS 写入/TLS 并发、队列丢弃、任务栈/heap 与物理 CAN 目的端收包。历史 v1 实测仍只属于原台架条件。
 
-## v2mini 本轮离线验证
+## 说明
 
-2.0.4 本轮结果见 `/home/qianmo/grokbot/v2mini-ledfix-summary.md`；构建/模拟均不代表实板验证。
+上述离线构建与模拟验证均不代表 C5 实板验收；实机验证范围以对应发布说明为准。
