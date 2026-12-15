@@ -5,7 +5,7 @@ const {readFileSync}=require('node:fs');
 const {runInNewContext}=require('node:vm');
 const assert=require('node:assert/strict');
 const assets=resolve(__dirname,'../android/app/src/main/assets');
-const Zdt=runInNewContext(readFileSync(resolve(assets,'zdt_uart.js'),'utf8')+'\nZdtUart');
+const Zdt=runInNewContext(readFileSync(resolve(assets,'zdt_uart.js'),'utf8')+'\nZdtUart',{performance});
 const bytes=hex=>Uint8Array.from(Buffer.from(hex.replace(/ /g,''),'hex'));
 // Emm42 V5.0 Rev1.3 p.50 and a synthetic X frame with distinct units and offsets.
 const emm=bytes('01 43 1F 09 5C 67 00 03 43 EB 01 00 01 00 00 00 00 00 01 00 01 00 00 01 00 00 00 08 03 03 6B');
@@ -22,6 +22,9 @@ function protocol(){
   decoder.push(emm.slice(i));
   assert.deepEqual(result.pop(),{voltage:23655,phase:3,encoder:17387,target:-360,speed:0,position:-360,error:-8*360/65536,home:3,flags:3});
  }
+ decoder.push(emm.slice(0,4),100);
+ decoder.push(bytes('01 35 01 05 DC 6B'),3100);
+ assert.deepEqual(result.splice(0),[{speed:-1500}],'passive partial frame expires after idle');
  const other=emm.slice();other[0]=2;other.set([1,0x3a,3,0x6b],4);
  for(const frame of [other,x])for(const b of frame)decoder.push(Uint8Array.of(b));
  for(const index of [2,3,10,15,18,23,30]){
@@ -117,22 +120,32 @@ async function ui(browser,desktop){
  assert(await page.isDisabled('#zdtRead'));
  assert.equal(await page.evaluate(()=>writes.length),2,'no automatic replay');
  if(desktop){
-  // Keep transport status fresh while the motor stays silent.
+  // A stale prefix just before timeout cannot swallow the next query's reply.
   await page.evaluate(()=>{
    onNative('state',{value:'ready',name:'UART'});report();
    window.heartbeat=setInterval(()=>report(),1000);
   });
-  await page.selectOption('#zdtCode','35');
+  await page.selectOption('#zdtModel','emm42');
+  await page.selectOption('#zdtCode','43');
   await page.click('#zdtRead');
   await page.evaluate(()=>{
-   onNative('uartTx',{uartTx:{id:writes.at(-1).id,confirmed:3,total:3,done:true}});
+   onNative('uartTx',{uartTx:{id:writes.at(-1).id,confirmed:4,total:4,done:true}});
    uartBatch({uart:'013a036b',first:1,last:1});
+   setTimeout(()=>uartBatch({uart:'01431f09',first:2,last:2}),1500);
   });
   assert(await page.isDisabled('#zdtRead'),'other parameters do not complete the request');
   await page.waitForFunction(()=>$('zdtStatus').innerText.includes('No matching feedback'),null,{timeout:6000});
   assert(await page.isEnabled('#zdtRead'));
   assert.equal(await page.evaluate(()=>writes.length),3,'no retry on motor timeout');
+  await page.selectOption('#zdtCode','35');
+  await page.click('#zdtRead');
   assert.equal(await page.evaluate(()=>writes.at(-1).data),'01356b');
+  await page.evaluate(()=>{
+   onNative('uartTx',{uartTx:{id:writes.at(-1).id,confirmed:3,total:3,done:true}});
+   uartBatch({uart:'01350105dc6b',first:3,last:3});
+  });
+  await page.waitForFunction(()=>$('zdtValues').innerText.includes('-1500.0 RPM'));
+  assert(await page.isEnabled('#zdtRead'));
  }
  assert.deepEqual(errors,[]);await page.close();
 }

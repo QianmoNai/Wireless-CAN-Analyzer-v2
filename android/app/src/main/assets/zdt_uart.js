@@ -47,15 +47,16 @@ const ZdtUart=(()=>{
  function create(address,profile,kind,onFrame){
   if(!Number.isInteger(address)||address<1||address>255||
      !['emm','x'].includes(profile)||!['6b','xor','crc8'].includes(kind))return null;
-  let tail=new Uint8Array();
+  let tail=new Uint8Array(),lastByteAt=0;
   function request(code){
    if(!lengths.has(code))throw RangeError('Unsupported ZDT read');
    const bytes=[address,code];
    if(code===0x43)bytes.push(0x7a);
    return Uint8Array.of(...bytes,checksum(bytes,kind));
   }
-  function push(bytes){
-   if(tail.length){
+  function push(bytes,now=performance.now()){
+   // A truncated response must not absorb the next report after a silent gap.
+   if(tail.length&&now-lastByteAt<3000){
     const joined=new Uint8Array(tail.length+bytes.length);
     joined.set(tail);joined.set(bytes,tail.length);bytes=joined;
    }
@@ -88,7 +89,7 @@ const ZdtUart=(()=>{
     i+=length;
    }
    // Keep only an incomplete candidate (at most 36 bytes), never the RX batch.
-   tail=bytes.slice(i);
+   tail=bytes.slice(i);lastByteAt=now;
   }
   return {request,push,discard(){tail=new Uint8Array();}};
  }
