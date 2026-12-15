@@ -124,7 +124,8 @@ const leftover=()=>{
   await home.locator('#openAppSettings').click();
   assert.equal(await home.locator('#appSettingsTitle').textContent(),'App settings');
   assert.equal(await home.locator('#openAppSettings').getAttribute('aria-label'),'App settings');
-  assert.deepEqual(await home.evaluate(leftover),[]);
+  // Only the settings page: the overview above keeps the user's device names as written.
+  assert.deepEqual(await home.evaluate(()=>{const CJK=/[㐀-鿿豈-﫿]/,left=[];for(const el of document.querySelectorAll('#appSettings, #appSettings *')){if(el.closest('[translate="no"],script,style'))continue;for(const n of el.childNodes)if(n.nodeType===3&&CJK.test(n.data))left.push(n.data.trim());for(const a of ['title','aria-label'])if(CJK.test(el.getAttribute(a)||''))left.push('@'+a+' '+el.getAttribute(a))}return left}),[]);
   // Without a native host (previews, other tests) pages stay Chinese.
   const plain=await browser.newContext();
   await plain.route('https://**/*',route=>route.fulfill({path:resolve(assets,new URL(route.request().url()).pathname.slice(1))}));
