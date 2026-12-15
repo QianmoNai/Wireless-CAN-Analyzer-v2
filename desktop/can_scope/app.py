@@ -366,29 +366,36 @@ def replay_status(window):
 
 
 _qt_translator = None
+_qt_translator_installed = False
 
 
 def apply_qt_language(language):
     """Qt's own text (OK/Cancel, the file dialog) in the interface language.
 
-    Chinese loads the qtbase catalogue that ships with Qt; English removes it so
-    Qt falls back to its built-in English. A missing catalogue leaves Qt in English.
+    Chinese installs the qtbase catalogue that ships with Qt; English uninstalls
+    it so Qt falls back to its built-in English. One translator is loaded once and
+    reused, so switching back and forth keeps a single catalogue in memory. A
+    missing catalogue leaves Qt in English.
     """
-    global _qt_translator
+    global _qt_translator, _qt_translator_installed
     app = QApplication.instance()
     if app is None:
         return False
-    if _qt_translator is not None:
-        app.removeTranslator(_qt_translator)
-        _qt_translator = None
     if language != 'zh':
+        if _qt_translator_installed:
+            app.removeTranslator(_qt_translator)
+            _qt_translator_installed = False
         return True
-    translator = QTranslator(app)
-    folder = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
-    if not translator.load('qtbase_zh_CN', folder):
-        return False
-    app.installTranslator(translator)
-    _qt_translator = translator
+    if _qt_translator is None:
+        translator = QTranslator(app)
+        folder = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+        if not translator.load('qtbase_zh_CN', folder):
+            translator.deleteLater()
+            return False
+        _qt_translator = translator
+    if not _qt_translator_installed:
+        app.installTranslator(_qt_translator)
+        _qt_translator_installed = True
     return True
 
 
