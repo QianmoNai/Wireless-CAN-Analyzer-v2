@@ -1,7 +1,7 @@
-> **v2mini 2.0.4**：当前 EDA 唯一 UART 连接器为 H1，TX=GPIO11（H1.1）、RX=GPIO12（H1.2），使用 UART1。GPIO0/1 为 K1/K2；单流 v1/type20 保持不变。通过主机设置 UART/波特率；旧板屏幕操作不适用。旧审查数据中的 H2 UART 编号属于历史版本。
+> **v2mini（ESP32-C5）**：当前 EDA 唯一 UART 连接器为 H1，TX=GPIO11（H1.1）、RX=GPIO12（H1.2），使用 UART1。GPIO0/1 为 K1/K2；单流 v1/type20 保持不变。通过主机设置 UART/波特率；旧板屏幕操作不适用。旧审查数据中的 H2 UART 编号属于历史版本。
 
 
-# 无线串口 · v2mini 固件 2.0.4 / App 2.0.4
+# 无线串口 · v2mini（ESP32-C5）
 
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
 
@@ -21,7 +21,7 @@
 
 ## 操作
 
-1. 更新 ESP32-C5 固件和 Android App。原蓝牙连接或 Wi-Fi 安全配网方式不变。
+1. 更新 ESP32-C5 固件与客户端（当前 C5 固件 BLE 直连免配对码，Wi-Fi 经 TLS 1.2 传输）。
 2. 在 Android 或桌面端“设备设置 → 远程设置”选择 UART。
 3. 设置“串口波特率”，与外部单片机一致。支持 9600/19200/38400/57600/115200/230400/460800/921600，默认 115200；固定 8 数据位、无校验、1 停止位，无硬件流控。
 4. App 收到设备状态后自动打开“UART 串口”。可按 HEX 或 UTF-8 文本显示接收内容，暂停显示、清空；可发送 HEX 或文本，并追加 LF/CRLF。
