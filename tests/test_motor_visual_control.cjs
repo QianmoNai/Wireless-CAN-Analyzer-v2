@@ -583,6 +583,37 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await modeAnswer(1,false);
   await page.waitForTimeout(150);
   assert.doesNotMatch(await page.locator('#mvcDriveMode').textContent(),/已读取/,'stale answer from before the drop ignored');
+  // Codex review 1 (PR 54): a manual pick ends the read. Another node on the bus
+  // asking the same drive gets a MIT answer; withdrawing the manual pick afterwards
+  // must leave the mode unknown and takeover off, not take that answer.
+  await page.waitForTimeout(3000);
+  assert.equal(await page.locator('#mvcDriveMode').textContent(),'未读到');
+  await page.selectOption('#mvcManualSelect','velocity');
+  await modeAnswer(1,false);
+  await page.waitForTimeout(450);
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/速度/,'manual pick kept');
+  await page.selectOption('#mvcManualSelect','');
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('#mvcDriveMode').textContent(),'未读到','answer after the manual pick not taken');
+  assert(await page.locator('#mvcArm').isDisabled(),'takeover stays off');
+  assert(await page.locator('#mvcManualMode').isVisible());
+  // Codex review 2 (PR 54): 重新读取 within the 250 ms after a reconnect cancels the
+  // scheduled automatic read, so one answer settles it and no second request follows.
+  await reconnect(250);
+  await page.waitForTimeout(85);
+  await page.evaluate(()=>document.getElementById('mvcReadMode').click());
+  await modeAnswer(1,false);
+  await page.waitForTimeout(150);
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/MIT（已读取）/);
+  await page.waitForTimeout(3000);
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='readMode').length,1,'manual read after reconnect: one request');
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/MIT（已读取）/,'still MIT after 3 s');
+  // Once answered, the read is over: a repeated answer (another node's query) does
+  // not rebuild the panel under a field being edited.
+  await page.evaluate(()=>{window.limitField=document.getElementById('mvcSpeedLimit');limitField.value='2'});
+  await modeAnswer(1,false);
+  await page.waitForTimeout(250);
+  assert(await page.evaluate(()=>limitField.isConnected&&limitField.value==='2'),'field not rebuilt, edit kept');
   // Reopening the detail page starts from the placeholder too.
   await page.evaluate(()=>{closeMotorDetail();openMotorDetail(watchedMotors[0])});
   assert.equal(await page.locator('#mvcManualSelect').inputValue(),'');

@@ -240,7 +240,9 @@ function linkChanged(){
  return true;
 }
 function readMode(){
- modeTimer=0;
+ // Also called by 重新读取: cancel a read already scheduled (the 250 ms one after a
+ // reconnect), or it would go out as a second request after this one is answered.
+ clearTimeout(modeTimer);modeTimer=0;
  if(!motor||!isDm()||!developer||active())return;
  // A read forgets the earlier mode at once, also while it still waits for the
  // link or the raw feed: nothing may be armed with the mode it is replacing, and
@@ -261,9 +263,9 @@ function readMode(){
 function pollMode(){
  if(!motor)return;
  // An answer to a read on this link counts also when it lands after the read
- // timed out or while a retry waits, unless a mode was picked by hand meanwhile.
+ // timed out or while a retry waits, until it is answered or a mode is picked by hand.
  if(modeReply!==null&&modeAsked&&!active()&&modeSource!=='manual'){
-  const raw=modeReply;modeReply=null;
+  const raw=modeReply;modeAsked=false;modeReply=null; // this read is over: later answers are not taken
   clearTimeout(modeTimer);modeTimer=0;modeWaitSince=0;
   el('mvcManualSelect').value='';el('mvcManualMode').hidden=true;
   driveMode=DM_MODES[raw]||null;modeSource='device';
@@ -641,6 +643,7 @@ el('mvcManualSelect').onchange=e=>{
   driveMode=null;modeSource='';el('mvcDriveMode').textContent='未读到';
   status('已撤销手动指定的驱动器模式；请重新读取或指定','unknown');rebuild();return;
  }
+ modeAsked=false;modeReply=null; // the manual pick ends the read: a later answer must not take over
  driveMode=e.target.value;modeSource='manual';status('已手动指定驱动器模式：'+DM_MODE_NAMES[driveMode],'unknown');rebuild()};
 estop.onclick=()=>stopMotor('已按急停','unknown');
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&active()){e.preventDefault();stopMotor('已按 Esc 急停','unknown')}},true);
