@@ -140,7 +140,7 @@ function watchedPacket(a,age=0){
  const port=1+((a[2]>>5)&1);
  for(const m of watchedMotors){try{const c=m.config;if(c.canPort!==port)continue;const p=Motors.profiles[c.profile];
   const f=p.family==='imu'?Motors.imuFeedback(c.feedbackId,id,data):p.family==='dji'?Motors.djiFeedback(c.profile,c.id,id,data,c.feedbackId):Motors.dmFeedback(c.id,c.master,id,data,c.limits,dmPacketContext(a,age));
-  if(!f)continue;if(!f.values){if(f.mode!==undefined)m.mode=f.mode;m.protocolNotice=motorParameterNotice(f);watchedDirty=true;continue}
+  if(!f)continue;if(!f.values){if(f.mode!==undefined){m.mode=f.mode;if(window.motorModeReply)motorModeReply(m,f.mode)}m.protocolNotice=motorParameterNotice(f);watchedDirty=true;continue}
   m.protocolNotice='';
   m.feedback=f;m.time=Date.now()-Math.max(0,age);watchedDirty=true;
  }catch(e){/* An invalid packet must not interrupt other motors or raw CAN monitoring. */}}

@@ -146,6 +146,11 @@ if(typeof document==='undefined'||!document.getElementById('view-detail'))return
 // Position unwrapping and the stale-feedback check need dense feedback.
 const PID_MAX=1e6,MIN_SAMPLE_HZ=50,STALE_MS=300,FIRST_FEEDBACK_MS=800,KEEPALIVE_MS=250,TTL_MS=300,MODE_READ_MS=1200,HISTORY_MS=10000;
 let developer=false,motor=null,key='',driveMode=null,modeSource='',modeTimer=0,modeTries=0,modeWaitSince=0;
+// modeAsked: a CTRL_MODE read went out on this link; modeReply: the drive's answer
+// since then. Kept apart from motor.mode, which telemetry mode changes and
+// connection notices clear for the roster, so an answer that lands just before
+// such a reset is not lost (that used to trigger a second read and 未读到).
+let modeAsked=false,modeReply=null;
 let nudgeScale=1,nudgeRepeat=0,nudgePress=null;
 let pendingKind=null,faultSamples=0,faultStamp=0,phase='idle',settings=null,sp=null,loop=0,keepalive=0,housekeeping=0,st=null,armedAt=0,lastTick=0,lastSample=0,history=[];
 const send=request=>{if(typeof root.motorControlSend==='function')root.motorControlSend(request)};
@@ -194,7 +199,7 @@ function setRawFeed(on){
 function isDmConfig(c){const p=Motors.profiles[c.profile];return !!p&&p.family==='dm'}
 function attach(m){
  detach(true);
- motor=m;key=JSON.stringify(m.config);driveMode=null;modeSource='';modeTries=0;history=[];
+ motor=m;key=JSON.stringify(m.config);driveMode=null;modeSource='';modeTries=0;modeAsked=false;modeReply=null;history=[];
  el('mvcManualSelect').value='';el('mvcManualMode').hidden=true;
  settings=null;sp=null;phase='idle';
  setRawFeed(isDm());
@@ -204,7 +209,7 @@ function attach(m){
 // keepRaw: another motor is attached right after, which decides the feed.
 function detach(keepRaw){
  if(active())stopMotor('已离开电机详情页');
- clearTimeout(modeTimer);modeTimer=0;modeWaitSince=0;
+ clearTimeout(modeTimer);modeTimer=0;modeWaitSince=0;modeAsked=false;modeReply=null;
  motor=null;key='';if(!keepRaw)setRawFeed(false);sync();
 }
 function scheduleModeRead(delay){clearTimeout(modeTimer);modeTimer=setTimeout(readMode,delay)}
@@ -212,7 +217,7 @@ function scheduleModeRead(delay){clearTimeout(modeTimer);modeTimer=setTimeout(re
 // be armed, and the manual field is hidden and locked, until a new read answers
 // or times out.
 function forgetMode(text){
- clearTimeout(modeTimer);modeTimer=0;modeWaitSince=0;modeTries=0;
+ clearTimeout(modeTimer);modeTimer=0;modeWaitSince=0;modeTries=0;modeAsked=false;modeReply=null;
  if(motor)motor.mode=null;
  el('mvcManualSelect').value='';el('mvcManualMode').hidden=true;
  if(driveMode||modeSource){driveMode=null;modeSource='';rebuild()}else sync();
@@ -240,6 +245,7 @@ function readMode(){
  // A read forgets the earlier mode at once, also while it still waits for the
  // link or the raw feed: nothing may be armed with the mode it is replacing, and
  // the manual field must not keep showing it (re-picking it must fire change).
+ modeAsked=false;modeReply=null;
  el('mvcManualSelect').value='';el('mvcManualMode').hidden=true;
  // sync() also locks the hidden field, so a menu left open on it is refused.
  if(driveMode||modeSource){driveMode=null;modeSource='';rebuild()}else sync();
@@ -248,17 +254,22 @@ function readMode(){
  if(root.uartMode){el('mvcDriveMode').textContent='设备为 UART 数据，切回 CAN 后读取';return}
  // Wait for the raw feed (local detail sampling) before asking.
  if(!(typeof portDetail==='function'&&portDetail())||!detailReady||(typeof monitorMode!=='undefined'&&monitorMode!==0)){scheduleModeRead(200);return}
- modeTries++;motor.mode=null;modeWaitSince=Date.now();
+ modeTries++;motor.mode=null;modeAsked=true;modeReply=null;modeWaitSince=Date.now();
  send({op:'readMode',target:motor.config});
  rebuild();
 }
 function pollMode(){
- if(!modeWaitSince||!motor)return;
- const raw=motor.mode;
- if(raw!==null&&raw!==undefined){
-  modeWaitSince=0;driveMode=DM_MODES[raw]||null;modeSource='device';
+ if(!motor)return;
+ // An answer to a read on this link counts also when it lands after the read
+ // timed out or while a retry waits, unless a mode was picked by hand meanwhile.
+ if(modeReply!==null&&modeAsked&&!active()&&modeSource!=='manual'){
+  const raw=modeReply;modeReply=null;
+  clearTimeout(modeTimer);modeTimer=0;modeWaitSince=0;
+  el('mvcManualSelect').value='';el('mvcManualMode').hidden=true;
+  driveMode=DM_MODES[raw]||null;modeSource='device';
   status('已读取驱动器模式：'+(DM_MODE_NAMES[driveMode]||raw),'success');rebuild();return;
  }
+ if(!modeWaitSince)return;
  if(Date.now()-modeWaitSince<MODE_READ_MS)return;
  modeWaitSince=0;
  if(modeTries<2){scheduleModeRead(0);return}
@@ -669,6 +680,8 @@ if(typeof originalClose==='function')root.closeMotorDetail=function(){
  return originalClose.apply(this,arguments);
 };
 root.motorControlConnectionChanged=()=>{linkChanged()};
+// CTRL_MODE answers parsed from the raw feed (motor_roster.js / motor_detail.js).
+root.motorModeReply=(m,raw)=>{if(m===motor&&modeAsked&&raw!==null&&raw!==undefined)modeReply=raw};
 housekeeping=setInterval(()=>{
  if(motor&&(typeof detailMotor==='undefined'||detailMotor!==motor||!watchedMotors.includes(motor)||JSON.stringify(motor.config)!==key)){detach();return}
  if(motor&&!connected&&active())stopMotor('设备已断开','failed');

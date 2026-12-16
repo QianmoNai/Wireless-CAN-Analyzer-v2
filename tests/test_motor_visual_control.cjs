@@ -550,6 +550,39 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
    assert.equal((await motorCallsSince()).filter(c=>c.op==='arm').length,0);
   }
   await page.evaluate(()=>clearInterval(window.feedTimer));
+  // Release check on fab83e4: after a reconnect the device confirmed the raw
+  // subscription again right after the CTRL_MODE answer, which cleared motor.mode
+  // before the 100 ms poll saw it; the read was retried and, with no second answer,
+  // the MIT just read was replaced by 未读到. The answer now counts as it arrives.
+  let answerStamp=await page.evaluate(()=>(window.feedStamp||0)+200000);
+  const modeAnswer=(raw,ack)=>{answerStamp+=10;return page.evaluate(([h,ack])=>{for(const x of h)processPacket(x,0);if(ack)onNative('telemetryMode',{mode:0,quiet:false,hz:0})},
+   [[frame(2,0x7ff,[1,0,0x33,0x0a],answerStamp),frame(1,0x11,[1,0,0x33,0x0a,raw,0,0,0],answerStamp+5)],ack])};
+  await page.waitForTimeout(3000);
+  await reconnect(250);
+  await page.waitForTimeout(450);
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='readMode').length,1);
+  await modeAnswer(1,true);
+  await page.waitForTimeout(150);
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/MIT（已读取）/,'answer kept although telemetry was confirmed right after it');
+  await page.waitForTimeout(2800);
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='readMode').length,1,'no second read after the answer');
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/MIT（已读取）/,'MIT not replaced by 未读到');
+  assert(await page.locator('#mvcManualMode').isHidden());
+  // An answer that lands after the first try timed out, while the retry waits, also counts.
+  await reconnect(250);
+  await page.waitForTimeout(1800);
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='readMode').length,2,'first try timed out, retried');
+  await modeAnswer(2,false);
+  await page.waitForTimeout(150);
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/位置速度（已读取）/);
+  await page.waitForTimeout(1500);
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='readMode').length,2);
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/位置速度（已读取）/);
+  // An answer to a read from before the drop is not taken after the reconnect.
+  await reconnect(250);
+  await modeAnswer(1,false);
+  await page.waitForTimeout(150);
+  assert.doesNotMatch(await page.locator('#mvcDriveMode').textContent(),/已读取/,'stale answer from before the drop ignored');
   // Reopening the detail page starts from the placeholder too.
   await page.evaluate(()=>{closeMotorDetail();openMotorDetail(watchedMotors[0])});
   assert.equal(await page.locator('#mvcManualSelect').inputValue(),'');
