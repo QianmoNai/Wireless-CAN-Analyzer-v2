@@ -220,13 +220,15 @@ function forgetMode(text){
 }
 // The link went down or came back: the drive may have been reconfigured
 // meanwhile, so the earlier mode is withdrawn at once and only the read waits
-// (250 ms on reconnect, for the raw feed to settle). Checked by the housekeeping
-// tick and again on takeover, so a click landing before the next tick cannot
-// arm with the mode from before the drop. True when a mode was withdrawn.
+// (250 ms on reconnect, for the raw feed to settle). Called synchronously for
+// every connection state notification (setConnection in monitor.js), so a drop
+// and its recovery delivered back to back are both seen; the housekeeping tick
+// and takeover check again as a backstop. True when a mode was withdrawn.
 let wasConnected=false;
 function linkChanged(){
  if(connected===wasConnected)return false;
  wasConnected=connected;
+ if(!connected&&active())stopMotor('设备已断开','failed');
  if(!motor||!isDm()||!developer||active())return false;
  forgetMode(connected?'读取中…':'等待连接');
  if(connected)scheduleModeRead(250);
@@ -666,6 +668,7 @@ if(typeof originalClose==='function')root.closeMotorDetail=function(){
  if(motor)detach();
  return originalClose.apply(this,arguments);
 };
+root.motorControlConnectionChanged=()=>{linkChanged()};
 housekeeping=setInterval(()=>{
  if(motor&&(typeof detailMotor==='undefined'||detailMotor!==motor||!watchedMotors.includes(motor)||JSON.stringify(motor.config)!==key)){detach();return}
  if(motor&&!connected&&active())stopMotor('设备已断开','failed');
