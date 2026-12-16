@@ -28,6 +28,22 @@ document.querySelector('.tabs').addEventListener('click',event=>{
  if(page&&!page.hidden)page.scrollIntoView({block:'start'});
 });
 function showTab(name){if(window.uartMode&&(name==='motor'||name==='live'))name='uart';else if(!window.uartMode&&name==='uart')name='motor';if(!['motor','live','settings','app-settings','uart'].includes(name))return;if(window.closeMotorDetail)closeMotorDetail(true,name);renderChannelTab(name);if(name==='settings'&&window.remoteSettingsShown)remoteSettingsShown()}
+// Phone: the bottom tab bar stays fixed while the keyboard is open, but Chromium
+// scrolls a focused field only into the viewport, so the bar could still cover
+// it (Redmi: RX 上限 hidden by ~11 px). After focus and after each resize the
+// keyboard causes, scroll the focused field clear of the bar.
+function keepFocusedFieldAboveTabs(){
+ const field=document.activeElement,bar=document.querySelector('.app > .tabs');
+ if(!field||!bar||document.body.classList.contains('desktop-app')||!field.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,[contenteditable="true"]')||field.closest('.modal,.select-sheet'))return;
+ const barRect=bar.getBoundingClientRect();if(!barRect.height||getComputedStyle(bar).position!=='fixed')return;
+ const overlap=field.getBoundingClientRect().bottom+8-barRect.top;
+ if(overlap>0)window.scrollBy(0,Math.ceil(overlap));
+}
+let focusedFieldTimer=0;
+function scheduleFocusedFieldCheck(){clearTimeout(focusedFieldTimer);focusedFieldTimer=setTimeout(keepFocusedFieldAboveTabs,120)}
+document.addEventListener('focusin',scheduleFocusedFieldCheck);
+window.addEventListener('resize',scheduleFocusedFieldCheck);
+if(window.visualViewport)visualViewport.addEventListener('resize',scheduleFocusedFieldCheck);
 function setConnection(d){
  connected=d.value==='ready';connectionPending=d.value==='connecting';$('connectionMessage').textContent=d.message||'';$('badgeText').textContent=connected?'已连接':connectionPending?'连接中':d.value==='scanning'?'扫描中':'未连接';$('connectionBadge').classList.toggle('online',connected);$('connectButton').textContent=connected?'断开连接':connectionPending?'取消连接':'连接设备';$('connectButton').disabled=false;updateFrameViewState();$('deviceName').textContent=connected?d.name:'连接 CAN 设备';if(connected)keepI18n($('deviceName'),rawI18n(d.name));
  resetMonitorMetrics();gotStatus=false;lastStatus=Date.now();rxHistory.fill(0);txHistory.fill(0);graphHead=0;graphScaleMax=4;bucketRx=bucketTx=0;
