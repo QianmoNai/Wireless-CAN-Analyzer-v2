@@ -23,8 +23,13 @@
  }
  function choose(option){
   const {select}=open;
+  // The page may disable the field while the menu is open (e.g. a busy state or a
+  // motor takeover): rows that were live when it opened must not change it then.
+  if(select.disabled||!select.isConnected){close();return}
   // The page may rebuild options while the menu is open; resolve the tapped row to the live option by value.
-  if(option.parentNode===null||!select.contains(option)){option=[...select.options].find(o=>o.value===option.value&&!o.disabled);if(!option){close();return}}const changed=select.value!==option.value||select.selectedIndex!==option.index;
+  if(option.parentNode===null||!select.contains(option)){option=[...select.options].find(o=>o.value===option.value&&!o.disabled);if(!option){close();return}}
+  if(option.disabled||(option.parentElement&&option.parentElement.disabled)){close();return}
+  const changed=select.value!==option.value||select.selectedIndex!==option.index;
   select.selectedIndex=option.index;close();
   if(changed){select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}))}
  }
@@ -61,6 +66,8 @@
    if(title){const h=document.createElement('div');h.className='select-sheet-title';h.textContent=title;panel.append(h)}
   }
   const list=document.createElement('div');list.className='select-sheet-list';list.setAttribute('role','listbox');
+  // Names such as Wi-Fi SSIDs may differ only in runs of spaces: show them as they are.
+  if(select.dataset.sheetKeepSpaces!==undefined)list.classList.add('keep-spaces');
   if(title)list.setAttribute('aria-label',title);
   let current=null;
   const addOption=(option,grouped)=>{

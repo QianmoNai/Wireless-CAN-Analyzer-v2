@@ -195,6 +195,7 @@ function isDmConfig(c){const p=Motors.profiles[c.profile];return !!p&&p.family==
 function attach(m){
  detach(true);
  motor=m;key=JSON.stringify(m.config);driveMode=null;modeSource='';modeTries=0;history=[];
+ el('mvcManualSelect').value='';el('mvcManualMode').hidden=true;
  settings=null;sp=null;phase='idle';
  setRawFeed(isDm());
  if(isDm()){m.mode=null;scheduleModeRead(250)}
@@ -207,15 +208,47 @@ function detach(keepRaw){
  motor=null;key='';if(!keepRaw)setRawFeed(false);sync();
 }
 function scheduleModeRead(delay){clearTimeout(modeTimer);modeTimer=setTimeout(readMode,delay)}
+// Forgets the mode in force (read or picked) and any read in flight: nothing can
+// be armed, and the manual field is hidden and locked, until a new read answers
+// or times out.
+function forgetMode(text){
+ clearTimeout(modeTimer);modeTimer=0;modeWaitSince=0;modeTries=0;
+ if(motor)motor.mode=null;
+ el('mvcManualSelect').value='';el('mvcManualMode').hidden=true;
+ if(driveMode||modeSource){driveMode=null;modeSource='';rebuild()}else sync();
+ el('mvcDriveMode').textContent=text;
+}
+// The link went down or came back: the drive may have been reconfigured
+// meanwhile, so the earlier mode is withdrawn at once and only the read waits
+// (250 ms on reconnect, for the raw feed to settle). Called synchronously for
+// every connection state notification (setConnection in monitor.js), so a drop
+// and its recovery delivered back to back are both seen; the housekeeping tick
+// and takeover check again as a backstop. True when a mode was withdrawn.
+let wasConnected=false;
+function linkChanged(){
+ if(connected===wasConnected)return false;
+ wasConnected=connected;
+ if(!connected&&active())stopMotor('设备已断开','failed');
+ if(!motor||!isDm()||!developer||active())return false;
+ forgetMode(connected?'读取中…':'等待连接');
+ if(connected)scheduleModeRead(250);
+ return true;
+}
 function readMode(){
  modeTimer=0;
  if(!motor||!isDm()||!developer||active())return;
+ // A read forgets the earlier mode at once, also while it still waits for the
+ // link or the raw feed: nothing may be armed with the mode it is replacing, and
+ // the manual field must not keep showing it (re-picking it must fire change).
+ el('mvcManualSelect').value='';el('mvcManualMode').hidden=true;
+ // sync() also locks the hidden field, so a menu left open on it is refused.
+ if(driveMode||modeSource){driveMode=null;modeSource='';rebuild()}else sync();
+ el('mvcDriveMode').textContent='读取中…';
  if(!connected){el('mvcDriveMode').textContent='等待连接';return}
  if(root.uartMode){el('mvcDriveMode').textContent='设备为 UART 数据，切回 CAN 后读取';return}
  // Wait for the raw feed (local detail sampling) before asking.
  if(!(typeof portDetail==='function'&&portDetail())||!detailReady||(typeof monitorMode!=='undefined'&&monitorMode!==0)){scheduleModeRead(200);return}
- modeTries++;motor.mode=null;modeWaitSince=Date.now();driveMode=null;modeSource='';
- el('mvcDriveMode').textContent='读取中…';el('mvcManualMode').hidden=true;
+ modeTries++;motor.mode=null;modeWaitSince=Date.now();
  send({op:'readMode',target:motor.config});
  rebuild();
 }
@@ -229,7 +262,7 @@ function pollMode(){
  if(Date.now()-modeWaitSince<MODE_READ_MS)return;
  modeWaitSince=0;
  if(modeTries<2){scheduleModeRead(0);return}
- el('mvcDriveMode').textContent='未读到';el('mvcManualMode').hidden=false;
+ el('mvcDriveMode').textContent='未读到';el('mvcManualMode').hidden=false;sync();
  status('未收到 CTRL_MODE 应答（驱动固件可能不支持读取，或电机未上电）；可重新读取或手动指定模式','failed');
 }
 
@@ -424,7 +457,8 @@ function sync(){
  el('mvcArm').textContent=active()?'控制中…':isDm()?'接管、使能并开始控制':'接管并开始控制';
  el('mvcClear').disabled=phase!=='running';
  el('mvcReadMode').disabled=!connected||active()||!!modeWaitSince;
- el('mvcManualSelect').disabled=active();
+ // Hidden while a read runs or after the mode was read: a menu opened earlier must not override it.
+ el('mvcManualSelect').disabled=active()||el('mvcManualMode').hidden;
  for(const b of el('mvcKinds').children)b.disabled=!ready;
  el('mvcTarget').disabled=el('mvcTargetNumber').disabled=!ready;
  for(const b of panel.querySelectorAll('.mvc-nudges button,#mvcSteps button'))b.disabled=!ready;
@@ -442,6 +476,7 @@ function sync(){
 function arm(){
  if(!motor||!sp||sp.error||sp.needMode||active())return;
  if(!connected)return toast('请先连接设备');
+ if(linkChanged())return toast('连接已恢复，正在重新读取驱动器模式');
  if(blocker())return toast(blocker());
  readSettings();
  phase='arming';sync();status('正在接管：启用设备端看门狗…');
@@ -586,7 +621,16 @@ el('mvcReadMode').onclick=()=>{modeTries=0;readMode()};
 // Locked in sync(); a late event is refused and the choice restored.
 el('mvcManualSelect').onchange=e=>{
  if(active()){e.target.value=modeSource==='manual'&&driveMode||'';const msg='控制中不能切换驱动器模式，请先急停 / 停止后再指定';status(msg,'failed');toast(msg);return}
- if(!e.target.value)return;driveMode=e.target.value;modeSource='manual';status('已手动指定驱动器模式：'+DM_MODE_NAMES[driveMode],'unknown');rebuild()};
+ // A late event from a menu opened before a re-read: the field is hidden, keep what is in force.
+ if(el('mvcManualMode').hidden){e.target.value=modeSource==='manual'&&driveMode||'';return}
+ // Back to the placeholder: withdraw the manual mode, so takeover is off until a
+ // mode is read or picked again (it must never arm with the mode no longer shown).
+ if(!e.target.value){
+  if(modeSource!=='manual')return;
+  driveMode=null;modeSource='';el('mvcDriveMode').textContent='未读到';
+  status('已撤销手动指定的驱动器模式；请重新读取或指定','unknown');rebuild();return;
+ }
+ driveMode=e.target.value;modeSource='manual';status('已手动指定驱动器模式：'+DM_MODE_NAMES[driveMode],'unknown');rebuild()};
 estop.onclick=()=>stopMotor('已按急停','unknown');
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&active()){e.preventDefault();stopMotor('已按 Esc 急停','unknown')}},true);
 window.addEventListener('pagehide',()=>{if(active())stopMotor('页面关闭')});
@@ -624,13 +668,11 @@ if(typeof originalClose==='function')root.closeMotorDetail=function(){
  if(motor)detach();
  return originalClose.apply(this,arguments);
 };
-let wasConnected=false;
+root.motorControlConnectionChanged=()=>{linkChanged()};
 housekeeping=setInterval(()=>{
  if(motor&&(typeof detailMotor==='undefined'||detailMotor!==motor||!watchedMotors.includes(motor)||JSON.stringify(motor.config)!==key)){detach();return}
  if(motor&&!connected&&active())stopMotor('设备已断开','failed');
- // The drive may have been reconfigured while the link was down: read again.
- if(motor&&connected&&!wasConnected&&isDm()&&developer&&!modeWaitSince){modeTries=0;scheduleModeRead(250)}
- wasConnected=connected;
+ linkChanged();
  pollMode();followPosition();sync();
 },100);
 (function frame(){paint();requestAnimationFrame(frame)})();

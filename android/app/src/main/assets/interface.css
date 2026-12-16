@@ -1720,6 +1720,7 @@ html[data-glass] :is(.panel, .activity) :is(.panel, .activity, .detail-plot, .co
   transform: rotate(45deg);
 }
 .select-sheet-option[aria-disabled="true"] { color: var(--ios-tertiary); cursor: default; background: none; }
+.select-sheet-list.keep-spaces .select-sheet-option { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .select-sheet-popover .select-sheet-backdrop { background: transparent; }
 .select-sheet-popover .select-sheet-panel {

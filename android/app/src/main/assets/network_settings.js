@@ -63,4 +63,6 @@ window.networkEvent=function(type,d){
 };
 const previousDeviceConnection=window.deviceConnection;
 window.deviceConnection=function(){if(previousDeviceConnection)previousDeviceConnection();if(!connected)wifiBusy=false;refreshNetworkControls();invoke('networkState');};
+// Two SSIDs that differ only in runs of spaces must not look the same in the picker.
+$('wifiNetworks').dataset.sheetKeepSpaces='';
 refreshNetworkControls();invoke('networkState');

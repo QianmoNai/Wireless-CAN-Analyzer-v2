@@ -31,7 +31,7 @@ function showTab(name){if(window.uartMode&&(name==='motor'||name==='live'))name=
 function setConnection(d){
  connected=d.value==='ready';connectionPending=d.value==='connecting';$('connectionMessage').textContent=d.message||'';$('badgeText').textContent=connected?'已连接':connectionPending?'连接中':d.value==='scanning'?'扫描中':'未连接';$('connectionBadge').classList.toggle('online',connected);$('connectButton').textContent=connected?'断开连接':connectionPending?'取消连接':'连接设备';$('connectButton').disabled=false;updateFrameViewState();$('deviceName').textContent=connected?d.name:'连接 CAN 设备';if(connected)keepI18n($('deviceName'),rawI18n(d.name));
  resetMonitorMetrics();gotStatus=false;lastStatus=Date.now();rxHistory.fill(0);txHistory.fill(0);graphHead=0;graphScaleMax=4;bucketRx=bucketTx=0;
- if(window.deviceConnection)deviceConnection();if(window.resetWatchedFeedback)resetWatchedFeedback();if(window.androidManualConnectionChanged)androidManualConnectionChanged();
+ if(window.deviceConnection)deviceConnection();if(window.resetWatchedFeedback)resetWatchedFeedback();if(window.androidManualConnectionChanged)androidManualConnectionChanged();if(window.motorControlConnectionChanged)motorControlConnectionChanged();
  if(connected)closeDevices();else $('busStatus').textContent='未连接';if(d.value==='idle')$('scanHint').textContent=d.message||'';
 }
 function u32(a,o){return (a[o]|a[o+1]<<8|a[o+2]<<16|a[o+3]<<24)>>>0}
@@ -722,7 +722,8 @@ window.createIosSegmented=function(selectEl,ariaLabel){
   const btn=document.createElement('button');
   btn.type='button';btn.dataset.value=opt.value;btn.textContent=opt.dataset.short||opt.textContent;
   btn.onclick=()=>{
-   if(btn.disabled||selectEl.value===opt.value)return;
+   // The select may have been disabled by a script since the last sync: check it live.
+   if(btn.disabled||selectEl.disabled||opt.disabled||selectEl.value===opt.value){sync();return}
    selectEl.value=opt.value;sync();
    selectEl.dispatchEvent(new Event('change',{bubbles:true}));
   };

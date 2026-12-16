@@ -53,6 +53,32 @@ const assets=resolve(__dirname,'../android/app/src/main/assets');
   assert.ok(await page.evaluate(()=>SelectSheet.isOpen()&&probe.selectedIndex===0));
   await page.keyboard.press('Escape');
   assert.ok(await page.evaluate(()=>[...document.querySelectorAll('select.ios-segmented-native')].length>0));
+  // A field disabled while its sheet is open: the rows that were live no longer change it.
+  await page.evaluate(()=>{probe.innerHTML='<option>a</option><option>c</option>';probe.selectedIndex=0;window.probeChanges=0;probe.addEventListener('change',()=>probeChanges++)});
+  await page.locator('#probe').tap();await page.waitForTimeout(350);
+  await page.evaluate(()=>{probe.disabled=true});
+  await page.locator('.select-sheet-option',{hasText:'c'}).tap();
+  assert.ok(await page.evaluate(()=>!SelectSheet.isOpen()&&probe.selectedIndex===0&&probeChanges===0),'disabled field ignores a stale row');
+  // An option disabled after the sheet opened is refused the same way.
+  await page.evaluate(()=>{probe.disabled=false});
+  await page.locator('#probe').tap();await page.waitForTimeout(350);
+  await page.evaluate(()=>{probe.options[1].disabled=true});
+  await page.locator('.select-sheet-option',{hasText:'c'}).tap();
+  assert.ok(await page.evaluate(()=>!SelectSheet.isOpen()&&probe.selectedIndex===0&&probeChanges===0),'option disabled after opening');
+  // Segmented buttons check the select live, even before the page re-syncs them.
+  assert.ok(await page.evaluate(()=>{
+   const s=document.getElementById('androidSendChannel');if(!s||!s._iosSegmented)return false;
+   window.segChanges=0;s.addEventListener('change',()=>segChanges++);s.value='1';s.disabled=true;
+   const b=s._iosSegmented.querySelector('button[data-value="2"]');b.click();
+   const ok=s.value==='1'&&segChanges===0&&b.disabled;s.disabled=false;s._syncSegmented();return ok;
+  }),'disabled segmented select');
+  // Wi-Fi names that differ only in runs of spaces stay distinguishable in the sheet.
+  await page.evaluate(()=>networkEvent('hostWifiScan',{scanning:false,rows:[{ssid:'Lab A',rssi:-40,secure:true},{ssid:'Lab  A',rssi:-40,secure:true}]}));
+  await page.evaluate(()=>SelectSheet.open(document.getElementById('wifiNetworks')));
+  const wifiRows=await page.locator('.select-sheet-option').evaluateAll(rows=>rows.map(r=>r.innerText));
+  assert.equal(wifiRows.length,3);
+  assert.ok(wifiRows[1].startsWith('Lab A ')&&wifiRows[2].startsWith('Lab  A '),'runs of spaces kept: '+JSON.stringify(wifiRows));
+  await page.keyboard.press('Escape');
 
   const desktop=await browser.newContext({viewport:{width:1200,height:800},colorScheme:'light'});
   await desktop.route('https://app.local/**',route=>route.fulfill({path:resolve(assets,new URL(route.request().url()).pathname.slice(1))}));
