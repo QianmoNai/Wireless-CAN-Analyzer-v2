@@ -273,7 +273,14 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   await page.evaluate(()=>{calls.length=0;onNative('state',{value:'idle',message:'已断开'})});
   await page.waitForTimeout(150);
   assert.equal(await phase(),'未接管');assert((await motorCalls()).some(c=>c.op==='stop'));
-  await page.evaluate(()=>{onNative('state',{value:'ready',name:'CAN',transport:'ble'});onNative('telemetryMode',{mode:0,quiet:false,hz:0})});
+  await page.evaluate(()=>{calls.length=0;onNative('state',{value:'ready',name:'CAN',transport:'ble'});onNative('telemetryMode',{mode:0,quiet:false,hz:0})});
+  // The mode read before the drop is withdrawn on reconnect: takeover waits for the re-read.
+  assert(await page.locator('#mvcArm').isDisabled(),'no takeover with the mode from before the drop');
+  await page.waitForTimeout(450);
+  assert.equal((await motorCalls()).filter(c=>c.op==='readMode').length,1,'re-read after reconnect');
+  {const s=await page.evaluate(()=>(window.feedStamp||0)+100000);await feed(frame(2,0x7ff,[1,0,0x33,0x0a],s),frame(1,0x11,[1,0,0x33,0x0a,1,0,0,0],s+5))}
+  await page.waitForTimeout(150);
+  assert.match(await page.locator('#mvcDriveMode').textContent(),/MIT（已读取）/);
   await rearm();
   await page.evaluate(()=>{calls.length=0;detailHome()});
   assert((await motorCalls()).some(c=>c.op==='stop'),'leaving the page stops the motor');
@@ -472,6 +479,52 @@ function dmStatus(id,pos,vel,torque,l={p:12.5,v:30,t:10}){
   assert(!(await page.locator('#mvcManualSelect').isDisabled()),'manual choice usable again');
   await page.selectOption('#mvcManualSelect','velocity');
   assert.deepEqual(await page.locator('#mvcKinds button').allTextContents(),['转速控制']);
+  // Reconnect: the drive may have been reconfigured while the link was down. The
+  // manual mode from before the drop is withdrawn as soon as the link changes,
+  // before the delayed re-read goes out: a takeover click right after the reconnect
+  // (Codex measured ~157 ms) sends nothing, then the read goes out once, and the
+  // manual choice is offered again only after that read times out.
+  const reconnect=async(gapMs)=>{
+   await page.evaluate(()=>onNative('state',{value:'idle',message:'已断开'}));
+   await page.waitForTimeout(gapMs);
+   await page.evaluate(()=>{window.seen=calls.length;onNative('state',{value:'ready',name:'CAN',transport:'ble'});onNative('telemetryMode',{mode:0,quiet:false,hz:0})});
+  };
+  await startFeed();await page.waitForTimeout(200);
+  assert(!(await page.locator('#mvcArm').isDisabled()),'armable with the manual mode before the drop');
+  await reconnect(250);
+  // Click before the 100 ms housekeeping tick has seen the reconnect: refused at the click.
+  await page.evaluate(()=>document.getElementById('mvcArm').click());
+  await page.waitForTimeout(150);
+  await page.evaluate(()=>document.getElementById('mvcArm').click());
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='arm').length,0,'no takeover with the mode from before the drop');
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='readMode').length,0,'read still delayed');
+  assert(await page.locator('#mvcArm').isDisabled());
+  assert(await page.locator('#mvcManualMode').isHidden());
+  assert(await page.locator('#mvcManualSelect').isDisabled(),'manual field locked until the re-read ends');
+  assert.equal(await page.locator('#mvcManualSelect').inputValue(),'');
+  assert.doesNotMatch(await page.locator('#mvcDriveMode').textContent(),/手动指定|速度/);
+  await page.waitForTimeout(300);
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='readMode').length,1,'then the read goes out');
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='arm').length,0);
+  await page.waitForTimeout(3000);
+  assert(await page.locator('#mvcManualMode').isVisible(),'manual choice offered after the read times out');
+  assert(!(await page.locator('#mvcManualSelect').isDisabled()));
+  // A menu opened before the drop: picking its stale row right after the reconnect
+  // and then takeover also sends nothing.
+  await page.selectOption('#mvcManualSelect','velocity');
+  assert(!(await page.locator('#mvcArm').isDisabled()));
+  await page.evaluate(()=>SelectSheet.open(document.getElementById('mvcManualSelect')));
+  await reconnect(250);
+  await page.locator('.select-sheet-option',{hasText:/^速度$/}).click();
+  await page.evaluate(()=>document.getElementById('mvcArm').click());
+  await page.waitForTimeout(150);
+  await page.evaluate(()=>document.getElementById('mvcArm').click());
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='arm').length,0,'stale menu row and takeover refused after reconnect');
+  assert.equal(await page.locator('#mvcManualSelect').inputValue(),'');
+  assert.doesNotMatch(await page.locator('#mvcDriveMode').textContent(),/手动指定|速度/);
+  await page.waitForTimeout(300);
+  assert.equal((await motorCallsSince()).filter(c=>c.op==='readMode').length,1,'one read after the reconnect');
+  await page.evaluate(()=>clearInterval(window.feedTimer));
   // Reopening the detail page starts from the placeholder too.
   await page.evaluate(()=>{closeMotorDetail();openMotorDetail(watchedMotors[0])});
   assert.equal(await page.locator('#mvcManualSelect').inputValue(),'');

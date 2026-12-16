@@ -208,6 +208,30 @@ function detach(keepRaw){
  motor=null;key='';if(!keepRaw)setRawFeed(false);sync();
 }
 function scheduleModeRead(delay){clearTimeout(modeTimer);modeTimer=setTimeout(readMode,delay)}
+// Forgets the mode in force (read or picked) and any read in flight: nothing can
+// be armed, and the manual field is hidden and locked, until a new read answers
+// or times out.
+function forgetMode(text){
+ clearTimeout(modeTimer);modeTimer=0;modeWaitSince=0;modeTries=0;
+ if(motor)motor.mode=null;
+ el('mvcManualSelect').value='';el('mvcManualMode').hidden=true;
+ if(driveMode||modeSource){driveMode=null;modeSource='';rebuild()}else sync();
+ el('mvcDriveMode').textContent=text;
+}
+// The link went down or came back: the drive may have been reconfigured
+// meanwhile, so the earlier mode is withdrawn at once and only the read waits
+// (250 ms on reconnect, for the raw feed to settle). Checked by the housekeeping
+// tick and again on takeover, so a click landing before the next tick cannot
+// arm with the mode from before the drop. True when a mode was withdrawn.
+let wasConnected=false;
+function linkChanged(){
+ if(connected===wasConnected)return false;
+ wasConnected=connected;
+ if(!motor||!isDm()||!developer||active())return false;
+ forgetMode(connected?'读取中…':'等待连接');
+ if(connected)scheduleModeRead(250);
+ return true;
+}
 function readMode(){
  modeTimer=0;
  if(!motor||!isDm()||!developer||active())return;
@@ -450,6 +474,7 @@ function sync(){
 function arm(){
  if(!motor||!sp||sp.error||sp.needMode||active())return;
  if(!connected)return toast('请先连接设备');
+ if(linkChanged())return toast('连接已恢复，正在重新读取驱动器模式');
  if(blocker())return toast(blocker());
  readSettings();
  phase='arming';sync();status('正在接管：启用设备端看门狗…');
@@ -641,13 +666,10 @@ if(typeof originalClose==='function')root.closeMotorDetail=function(){
  if(motor)detach();
  return originalClose.apply(this,arguments);
 };
-let wasConnected=false;
 housekeeping=setInterval(()=>{
  if(motor&&(typeof detailMotor==='undefined'||detailMotor!==motor||!watchedMotors.includes(motor)||JSON.stringify(motor.config)!==key)){detach();return}
  if(motor&&!connected&&active())stopMotor('设备已断开','failed');
- // The drive may have been reconfigured while the link was down: read again.
- if(motor&&connected&&!wasConnected&&isDm()&&developer&&!modeWaitSince){modeTries=0;scheduleModeRead(250)}
- wasConnected=connected;
+ linkChanged();
  pollMode();followPosition();sync();
 },100);
 (function frame(){paint();requestAnimationFrame(frame)})();

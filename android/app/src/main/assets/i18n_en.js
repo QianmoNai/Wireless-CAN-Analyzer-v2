@@ -807,6 +807,7 @@ window.CAN_I18N_EN={
 "控制中": "In control",
 "控制中…": "Controlling…",
 "控制中不能切换驱动器模式，请先急停 / 停止后再指定": "Cannot change the driver mode while controlling; use emergency stop / stop before specifying it",
+"连接已恢复，正在重新读取驱动器模式": "Reconnected; reading the driver mode again",
 "控制参数": "Control parameters",
 "控制参数 {s0}": "Control parameters {s0}",
 "控制参数保存失败：{s0}": "Failed to save control parameters: {s0}",
