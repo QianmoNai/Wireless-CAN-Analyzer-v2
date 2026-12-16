@@ -112,6 +112,27 @@ final class ThemeColors {
         return colors;
     }
 
+    /** A translucent fill over an opaque background, as drawn. */
+    static int composite(int fill, double alpha, int background) { return mix(background, fill, alpha); }
+
+    /** Opacity of the plate (fill) behind texts on the glass bar: the lowest, from lowest up in
+     *  steps of 0.05, at which every text reads on it over every bar colour as well as on the
+     *  opaque plate, up to 4.5:1. Opaque always qualifies, so text colours never change.
+     *  Same rule as plate_alpha() in the desktop app. */
+    static double plateAlpha(int[] texts, int fill, int[] colors, double lowest) {
+        for (int step = (int) Math.round(lowest * 20); step < 20; step++) {
+            double alpha = step / 20.0;
+            boolean good = true;
+            for (int text : texts) {
+                double need = Math.min(4.5, contrast(text, fill)) - 1e-9;
+                for (int c : colors) if (contrast(text, composite(fill, alpha, c)) < need) { good = false; break; }
+                if (!good) break;
+            }
+            if (good) return alpha;
+        }
+        return 1.0;
+    }
+
     /** Selected-chip fill in the dark theme, one step above the background. */
     static int darkRaised(String appearance, String accent) {
         String surface = appearanceValue(appearance, "darkSurface");

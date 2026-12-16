@@ -159,6 +159,7 @@ node tests/test_uart_waveform.cjs
 node tests/test_theme_sync.cjs
 node tests/test_home_settings.cjs
 node tests/test_keyboard_tabs.cjs
+node tests/test_glass_chrome.cjs
 python3 tests/test_appearance_assets.py
 node tests/test_i18n.cjs
 node tests/test_i18n_pages.cjs

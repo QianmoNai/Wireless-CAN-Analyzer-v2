@@ -129,20 +129,76 @@ def glass_wash(appearance):
 GLASS_TOP_EDGE = (0.80, 0.60, 0, 0, 0.13)
 
 
-def glass_bar_gradient(appearance, accent, base):
-    """Qt gradient for the top chrome under glass, continuing the wash at the top of the page."""
-    wash = glass_wash(appearance)
+def glass_bar_colors(appearance, accent, base, strength=1.0):
+    """The five evenly spaced colours of the top chrome under glass, or [] when glass is off.
+    strength < 1 tones the wash down (see glass_strength)."""
+    wash = glass_wash(appearance) * strength
     if not wash:
-        return None
+        return []
     rgb, under = _channels(accent), _channels(base)
-    stops = ', '.join(f'stop:{i / 4:g} ' + _hex([b + (a - b) * wash * k for a, b in zip(rgb, under)])
-                      for i, k in enumerate(GLASS_TOP_EDGE))
+    return [_hex([b + (a - b) * wash * k for a, b in zip(rgb, under)]) for k in GLASS_TOP_EDGE]
+
+
+def plate_alpha(texts, fill, colors, lowest=0.45):
+    """Opacity of the plate (fill) behind texts drawn on the glass bar: the lowest, from
+    `lowest` up, at which every text reads on it over every bar colour as well as on the
+    opaque plate, up to 4.5:1. Opaque (1.0) always qualifies, so text colours never change."""
+    def good(alpha):
+        return all(min(_contrast(_channels(text), _channels(composite(fill, alpha, c))) for c in colors)
+                   >= min(4.5, _contrast(_channels(text), _channels(fill))) - 1e-9 for text in texts)
+    for step in range(round(lowest * 20), 20):
+        if good(step / 20):
+            return step / 20
+    return 1.0
+
+
+def composite(fill, alpha, background):
+    """A translucent fill over an opaque background, as drawn."""
+    f, b = _channels(fill), _channels(background)
+    return _hex([y + (x - y) * alpha for x, y in zip(f, b)])
+
+
+def glass_bar_gradient(appearance, accent, base, strength=1.0):
+    """Qt gradient for the top chrome under glass, continuing the wash at the top of the page."""
+    colors = glass_bar_colors(appearance, accent, base, strength)
+    if not colors:
+        return None
+    stops = ', '.join(f'stop:{i / 4:g} {c}' for i, c in enumerate(colors))
     return f'qlineargradient(x1:0, y1:0, x2:1, y2:0, {stops})'
 
 
 def _rgba(value, alpha):
     r, g, b = _channels(value)
     return f'rgba({r}, {g}, {b}, {alpha})'
+
+
+def glass_chrome_rules(t, appearance, accent):
+    """Style sheet rules for the toolbar and tab strip under glass ('' when glass is off).
+
+    The bars continue the page's accent wash. Buttons and tabs sit on translucent plates
+    whose opacity is chosen so their usual text colours read as well as on the plain bars
+    (up to 4.5:1) over every colour of the wash; hover is opaque, like the plain bars."""
+    colors = glass_bar_colors(appearance, accent, t['bg'])
+    if not colors:
+        return ''
+    gradient = glass_bar_gradient(appearance, accent, t['bg'])
+    # Text keeps its usual colours (red delete, accent tabs); the plate under it is only as
+    # translucent as that allows, so the wash shows around and faintly through it.
+    button = plate_alpha([t['ink'], t['muted'], t['accent']], t['bar'], colors)
+    danger = plate_alpha([t['danger']], t['bar'], colors)
+    tab_alpha = plate_alpha([t['muted']], t['track'], colors)
+    selected_alpha = plate_alpha([t['accent']], t['surface'], colors, 0.6)
+    return f"""
+            QToolBar {{ background: {gradient}; border-bottom: 1px solid {_rgba(t['separator'], 0.5)}; }}
+            QToolBar QToolButton {{ background: {_rgba(t['bar'], button)}; }}
+            QToolBar QToolButton#dangerAction {{ background: {_rgba(t['bar'], danger)}; }}
+            QToolBar QToolButton#dangerAction:hover, QToolBar QToolButton#dangerAction:pressed {{ background: {composite(t['danger'], 0.15, t['bar'])}; }}
+            QToolBar QToolButton:hover, QToolBar QToolButton:pressed {{ background: {composite(accent, 0.14, t['bar'])}; }}
+            QTabWidget {{ background: {gradient}; }}
+            QTabBar {{ background: transparent; }}
+            QTabBar::tab {{ background: {_rgba(t['track'], tab_alpha)}; }}
+            QTabBar::tab:selected {{ background: {_rgba(t['surface'], selected_alpha)}; border: 1px solid {_rgba(t['separator'], 0.6)}; }}
+        """
 
 
 def dark_surface_palette(t, surface, accent):
@@ -353,7 +409,7 @@ class Bridge(QObject):
 class HomeBridge(QObject):
     """Native side of the shared home.html (Android's HomeAndroid interface)."""
     METHODS = ('addChannel', 'connectAll', 'openChannel', 'openMotor', 'editMotor', 'deleteMotor',
-               'checkAppUpdate', 'installLocalApk') + APP_SETTINGS
+               'checkAppUpdate', 'installLocalApk', 'reducedTransparency') + APP_SETTINGS
 
     def __init__(self, window):
         super().__init__(window)
@@ -376,6 +432,11 @@ class HomeBridge(QObject):
                 finally:
                     # Show the saved values again if a change failed or was cancelled.
                     window.home_settings()
+            elif name == 'reducedTransparency':
+                # The system 降低透明度 switch as the page sees it (home.js), at load and on change.
+                if len(args) != 1 or type(args[0]) is not bool:
+                    raise ValueError('首页操作无效')
+                window.set_system_reduced_transparency(args[0])
             elif name == 'addChannel':
                 window.add_and_select_channel()
             elif name == 'connectAll':
@@ -928,7 +989,8 @@ class Window(QMainWindow):
         name = resolved_mode if resolved_mode in ('light', 'dark') else ('dark' if self._is_dark_theme() else 'light')
         # Re-style when either the palette or the accent changes; the accent picker calls this too.
         appearance = getattr(self, '_ios_appearance', None) or normalize_appearance({})
-        key = (name, getattr(self, '_ios_theme_accent', None), appearance['darkSurface'], appearance['glass'], appearance['contrast'])
+        key = (name, getattr(self, '_ios_theme_accent', None), appearance['darkSurface'], appearance['glass'], appearance['contrast'],
+               getattr(self, '_system_reduced_transparency', False))
         if key == getattr(self, '_ios_theme_key', None):
             return resolved_mode
         self._ios_theme_key = key
@@ -945,14 +1007,10 @@ class Window(QMainWindow):
         t['tint'] = f'rgba({rgb[0]}, {rgb[1]}, {rgb[2]}, 0.14)'
         # Glass: the toolbar and the tab strip continue the accent wash at the top of the
         # page instead of flat bars; the tabs become translucent chips on it.
-        glass = glass_bar_gradient(appearance, raw_accent, t['bg'])
-        glass_rules = '' if not glass else f"""
-            QToolBar {{ background: {glass}; border-bottom: 1px solid {_rgba(t['separator'], 0.5)}; }}
-            QTabWidget {{ background: {glass}; }}
-            QTabBar {{ background: transparent; }}
-            QTabBar::tab {{ background: {_rgba(t['track'], 0.45)}; }}
-            QTabBar::tab:selected {{ background: {_rgba(t['surface'], 0.72)}; border: 1px solid {_rgba(t['separator'], 0.6)}; }}
-        """
+        # The system 降低透明度 switch (reported by the home page) turns glass off here too,
+        # without changing the saved choice.
+        shown = dict(appearance, glass='off') if getattr(self, '_system_reduced_transparency', False) else appearance
+        glass_rules = glass_chrome_rules(t, shown, raw_accent)
         self.setStyleSheet(f"""
             QWidget {{ font-family: "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif; }}
             QMainWindow, QTabWidget, QTabWidget::pane {{ background: {t['bg']}; color: {t['ink']}; border: 0; }}
@@ -1304,6 +1362,13 @@ class Window(QMainWindow):
         self.home_theme()
         for slot in self.ready:
             self.deliver(slot, 'themeAccent', json.dumps({'accent': accent}))
+
+    def set_system_reduced_transparency(self, reduced):
+        """Glass is off in the native bars while the system reduces transparency; the saved
+        choice is kept and comes back when the switch is turned off."""
+        if reduced != getattr(self, '_system_reduced_transparency', False):
+            self._system_reduced_transparency = reduced
+            self.apply_ios_theme()
 
     def set_theme_appearance(self, value):
         appearance = normalize_appearance(value)

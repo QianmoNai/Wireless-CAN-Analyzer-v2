@@ -55,7 +55,11 @@ public class MainActivity extends Activity {
     private int accentColor() { return 0xFF000000 | ThemeColors.ink(themeAccent, darkTheme() ? 0x1C1C1E : 0xFFFFFF, 4.5); }
     // Glass: the native top chrome (status bar and device tabs) continues the accent wash
     // that the WebView paints at the top of the page, instead of a flat surface colour.
+    // The system 降低透明度 switch as the home page sees it (HomeBridge.reducedTransparency):
+    // glass is off in the native bars meanwhile, and the saved choice is kept.
+    private volatile boolean systemReducedTransparency;
     private int[] glassBarColors() {
+        if (systemReducedTransparency) return new int[0];
         int[] colors = ThemeColors.glassBar(themeAppearance, themeAccent, surfaceColor() & 0xFFFFFF);
         for (int i = 0; i < colors.length; i++) colors[i] |= 0xFF000000;
         return colors;
@@ -89,6 +93,11 @@ public class MainActivity extends Activity {
     private void applyWebLook(WebView view) {
         view.evaluateJavascript("window.applyAppAccent && window.applyAppAccent(" + JSONObject.quote(themeAccent) +
             ",{persist:false});window.applyAppAppearance && window.applyAppAppearance(" + themeAppearance + ",{persist:false})", null);
+    }
+    private void refreshChrome() {
+        applyBarColors();
+        rootLayout.setBackground(chromeBackground());
+        renderTabs();
     }
     private void refreshTheme() {
         applyBarColors();
@@ -390,6 +399,9 @@ public class MainActivity extends Activity {
         publishReconnectStatus();
     }
     private class HomeBridge extends ThemeBridge {
+        @JavascriptInterface public void reducedTransparency(boolean reduced){
+            runOnUiThread(()->{if(reduced==systemReducedTransparency)return;systemReducedTransparency=reduced;refreshChrome();});
+        }
         @JavascriptInterface public void exportConfig(){runOnUiThread(()->beginExport());}
         @JavascriptInterface public void importConfig(){runOnUiThread(()->beginImport());}
         @JavascriptInterface public void checkAppUpdate(){runOnUiThread(()->appUpdater.check());}
@@ -495,11 +507,17 @@ public class MainActivity extends Activity {
         button.setTextColor(active ? accentColor() : secondary);
         GradientDrawable shape = new GradientDrawable();
         int selectedColor = raisedColor();
-        // Under glass the tabs sit on the tinted strip: no opaque plate behind idle tabs, and
-        // the selected one is a translucent raised chip, like the glass cards in the page.
-        boolean glass = glassBarColors().length > 0;
-        shape.setColor(glass ? (active ? (selectedColor & 0xFFFFFF) | 0xB3000000 : Color.TRANSPARENT)
-            : active ? selectedColor : surfaceColor());
+        // Under glass the tabs sit on translucent plates over the tinted strip, only as clear
+        // as their text colours allow (as readable as on the plain bar, up to 4.5:1).
+        int[] bar = glassBarColors();
+        int fill = active ? selectedColor : surfaceColor();
+        if (bar.length > 0) {
+            int[] colors = new int[bar.length];
+            for (int i = 0; i < bar.length; i++) colors[i] = bar[i] & 0xFFFFFF;
+            double alpha = ThemeColors.plateAlpha(new int[]{secondary & 0xFFFFFF, accentColor() & 0xFFFFFF}, fill & 0xFFFFFF, colors, active ? 0.6 : 0.3);
+            fill = (fill & 0xFFFFFF) | ((int) Math.round(alpha * 255) << 24);
+        }
+        shape.setColor(fill);
         shape.setCornerRadius(dp(13));
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x19000000 | (accentColor() & 0xFFFFFF)), shape, null));
         return button;
