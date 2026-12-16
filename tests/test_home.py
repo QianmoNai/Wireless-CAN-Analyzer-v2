@@ -29,7 +29,7 @@ with sync_playwright() as p:
  assert home.evaluate("document.querySelector('#connectAll').getBoundingClientRect().right<=document.querySelector('#addChannel').getBoundingClientRect().left")
 
  assert home.locator('.motor').count()==4
- assert home.locator('.source').first.inner_text()=='设备 1 · 底盘-CAN'
+ assert home.locator('.source').first.inner_text()=='设备 1 · 底盘-CAN · CAN1'
  assert home.locator('.status.live').count()==4
  assert home.locator('.motor-temperature strong').all_text_contents()==['35 °C']*4
  assert home.locator('.values,.query-toggle,.query-hz,.state').count()==0
@@ -80,12 +80,14 @@ with sync_playwright() as p:
  page.evaluate('h=>processPacket(h)',config(7));page.evaluate('h=>processPacket(h)',name_event('ESP32-CAN'))
  assert page.locator('#bleNameInput').input_value()=='ESP32-CAN'
  page.fill('#bleNameInput','底盘-CAN');page.locator('#saveBleName').click()
- command=bytes.fromhex(page.evaluate('sent[0]'));assert command[:3]==bytes([1,0x13,len('底盘-CAN'.encode())]);assert command[4:4+command[2]].decode()=='底盘-CAN'
+ # Opening the settings tab first reads the remote settings (0x19) once per connection.
+ names="sent.filter(h=>h.startsWith('0113'))"
+ command=bytes.fromhex(page.evaluate(names+'[0]'));assert command[:3]==bytes([1,0x13,len('底盘-CAN'.encode())]);assert command[4:4+command[2]].decode()=='底盘-CAN'
  page.evaluate("onNative('writeDone',{success:true})");assert page.evaluate('nameSaving')
  page.evaluate('h=>processPacket(h)',name_event('ESP32-CAN',0));assert page.evaluate('nameSaving')
  page.evaluate('h=>processPacket(h)',name_event('底盘-CAN',1));assert not page.evaluate('nameSaving')
  assert '永久保存' in page.locator('#bleNameResult').inner_text()
- page.fill('#bleNameInput','一二三四五六');page.locator('#saveBleName').click();assert page.evaluate('sent.length')==1
+ page.fill('#bleNameInput','一二三四五六');page.locator('#saveBleName').click();assert page.evaluate(names+'.length')==1
  assert '16' in page.locator('#bleNameResult').inner_text()
  page.fill('#bleNameInput','关节');page.locator('#saveBleName').click();page.evaluate('h=>processPacket(h)',name_event('底盘-CAN',2))
  assert '失败' in page.locator('#bleNameResult').inner_text()

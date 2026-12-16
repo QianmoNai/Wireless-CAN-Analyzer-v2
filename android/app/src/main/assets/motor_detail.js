@@ -121,7 +121,7 @@ function appendDetailSample(m,a,age,fromPort=false){
  const c=m.config,p=Motors.profiles[c.profile],data=Array.from(a.slice(8,8+a[3]));let f;
  try{f=p.family==='imu'?Motors.imuFeedback(c.feedbackId,c.feedbackId,data):p.family==='dji'?Motors.djiFeedback(c.profile,c.id,c.feedbackId,data,c.feedbackId):Motors.dmFeedback(c.id,c.feedbackId,c.feedbackId,data,c.limits,dmPacketContext(a,age))}catch(e){return}
  if(!f)return;
- if(!f.values){if(f.mode!==undefined)m.mode=f.mode;m.protocolNotice=motorParameterNotice(f);requestDetailPaint();return}
+ if(!f.values){if(f.mode!==undefined){m.mode=f.mode;if(window.motorModeReply)motorModeReply(m,f.mode)}m.protocolNotice=motorParameterNotice(f);requestDetailPaint();return}
  m.protocolNotice='';
  const stamp=u32(a,16);
  if(fromPort){
