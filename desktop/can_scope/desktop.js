@@ -220,21 +220,13 @@ function desktopCsvPayload(frames){
  }
  // Desktop UART owns the complete transfer in Python, one physical ACK at a time.
  let uartRequest=0,uartActive=null;
- function uartControls(){if(uartActive){$('uartSend').disabled=true;$('uartCancel').hidden=false;}}
- $('uartSend').onclick=()=>{
+ function uartControls(){if(uartActive){$('uartSend').disabled=true;$('uartCancel').hidden=false;if(window.uartMotor)uartMotor.controls();}}
+ window.uartSendBytes=data=>{
   if($('uartSend').disabled||uartActive)return;
   try{
-   const value=$('uartInput').value,hex=value.replace(/\s/g,'');let data;
-   if($('uartFormat').value==='hex'){
-    if(!hex||hex.length%2||!/^[0-9a-f]+$/i.test(hex))throw Error('请输入完整的十六进制字节，例如 01 02 FF');
-    data=Uint8Array.from(hex.match(/../g),v=>parseInt(v,16));
-   }else data=new TextEncoder().encode(value);
-   const ending=$('uartEnding').value,tail=ending==='lf'?[10]:ending==='crlf'?[13,10]:[];
-   data=Uint8Array.from([...data,...tail]);
-   if(!data.length||data.length>4096)throw Error('发送长度须为 1–4096 字节');
    uartRequest=uartRequest%0x7fffffff+1;uartActive=uartRequest;
    $('uartResult').textContent='正在发送…';uartControls();invoke('uartSend',uartActive,hexOf(data));
-  }catch(e){$('uartResult').textContent=e.message;}
+  }catch(e){uartActive=null;uartRefreshControls();$('uartResult').textContent=e.message;}
  };
  $('uartCancel').onclick=()=>{if(uartActive){invoke('uartCancel',uartActive);$('uartResult').textContent='正在停止后续发送，等待已提交分段的结果…';}};
  const original=window.onNative;

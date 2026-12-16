@@ -2,6 +2,8 @@
 
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Index](README.md).
 
+张大头 Emm42 V5.0、X42S（Emm / X 固件）在 [UART 串口页面](UART.md#张大头电机) 选择型号和地址。下表仅列 CAN 设备。
+
 保留 M3508/C620、M2006/C610、GM6020、DM4310、自定义达妙及 DM-IMU-L1。新增大疆 GM3510 和下列达妙 SDK 预设，均用于经典 CAN 状态监控，不增加运动控制功能。
 
 | 新增达妙型号/版本 | P_MAX（rad） | V_MAX（rad/s） | T_MAX（N·m） |
