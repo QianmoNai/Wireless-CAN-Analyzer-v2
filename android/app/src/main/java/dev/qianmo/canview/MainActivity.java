@@ -50,6 +50,16 @@ public class MainActivity extends Activity {
         int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         return "dark".equals(themeMode) || ("auto".equals(themeMode) && night == Configuration.UI_MODE_NIGHT_YES);
     }
+    /** MIUI and other skins recolor views in system dark mode; the app draws its own themes, so opt out everywhere. */
+    @SuppressWarnings("deprecation")
+    static void keepOwnColors(View view){
+        if(Build.VERSION.SDK_INT>=29)view.setForceDarkAllowed(false);
+        if(view instanceof WebView){
+            WebSettings settings=((WebView)view).getSettings();
+            if(Build.VERSION.SDK_INT>=33)settings.setAlgorithmicDarkeningAllowed(false);
+            else if(Build.VERSION.SDK_INT>=29)settings.setForceDark(WebSettings.FORCE_DARK_OFF);
+        }
+    }
     private int surfaceColor() { return darkTheme() ? 0xFF000000 | ThemeColors.darkBackground(themeAppearance, themeAccent) : SURFACE; }
     private int raisedColor() { return darkTheme() ? 0xFF000000 | ThemeColors.darkRaised(themeAppearance, themeAccent) : Color.WHITE; }
     private int accentColor() { return 0xFF000000 | ThemeColors.ink(themeAccent, darkTheme() ? 0x1C1C1E : 0xFFFFFF, 4.5); }
@@ -261,7 +271,7 @@ public class MainActivity extends Activity {
         themeAppearance = ThemeColors.normalizeAppearance(getPreferences(MODE_PRIVATE).getString(APPEARANCE_PREFERENCE, null));
         languagePreference = I18n.normalizePreference(getPreferences(MODE_PRIVATE).getString(LANGUAGE_PREFERENCE, I18n.AUTO));
         applyBarColors();
-        rootLayout=new LinearLayout(this);rootLayout.setOrientation(LinearLayout.VERTICAL);
+        rootLayout=new LinearLayout(this);rootLayout.setOrientation(LinearLayout.VERTICAL);keepOwnColors(rootLayout);keepOwnColors(getWindow().getDecorView());
         rootLayout.setBackground(chromeBackground());
         rootLayout.setOnApplyWindowInsetsListener((view,insets)->{
             if(Build.VERSION.SDK_INT>=30){
@@ -311,7 +321,7 @@ public class MainActivity extends Activity {
         return "text/html";
     }
     private void createHome(){
-        home=new WebView(this);home.setBackgroundColor(surfaceColor());
+        home=new WebView(this);home.setBackgroundColor(surfaceColor());keepOwnColors(home);
         home.getSettings().setJavaScriptEnabled(true);home.getSettings().setDomStorageEnabled(true);home.getSettings().setAllowFileAccess(false);home.getSettings().setAllowContentAccess(false);
         home.addJavascriptInterface(new HomeBridge(),"HomeAndroid");
         home.setWebViewClient(new WebViewClient(){
@@ -1568,6 +1578,7 @@ public class MainActivity extends Activity {
         history=new ReconnectHistory(getPreferences(MODE_PRIVATE).getString("last_success_address_"+slot,""),getPreferences(MODE_PRIVATE).getString("last_success_name_"+slot,"ESP32-CAN"));
         origin = slot == 1 ? "https://app.local/" : "https://channel-" + slot + ".local/";
         web = new WebView(MainActivity.this);
+        keepOwnColors(web);
         web.setBackgroundColor(surfaceColor());
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
