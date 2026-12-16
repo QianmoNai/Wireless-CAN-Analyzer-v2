@@ -105,6 +105,12 @@ class ReducedTransparencyChrome(unittest.TestCase):
         shell.set_system_reduced_transparency(True)  # turned on while running
         self.assertNotIn('qlineargradient', shell.styleSheet())
         self.assertEqual(shell._ios_appearance['glass'], 'strong', 'saved choice kept')
+        # Reported from a device page (Bridge) through the shared app-setting path as well.
+        from can_scope.app import apply_app_setting
+        apply_app_setting(shell, 'reducedTransparency', [False])
+        self.assertIn('qlineargradient', shell.styleSheet())
+        with self.assertRaises(ValueError):
+            apply_app_setting(shell, 'reducedTransparency', ['yes'])
 
 
 if __name__ == '__main__':

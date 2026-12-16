@@ -146,6 +146,11 @@ public class MainActivity extends Activity {
         renderTabs();
     }
     private class ThemeBridge {
+        // The system 降低透明度 switch as the visible page (home or device) sees it, at load,
+        // when shown again and on change: the native bars follow it without a page switch.
+        @JavascriptInterface public void reducedTransparency(boolean reduced){
+            runOnUiThread(()->{if(reduced==systemReducedTransparency)return;systemReducedTransparency=reduced;refreshChrome();});
+        }
         @JavascriptInterface public String getLanguage() { return languageJson(); }
         @JavascriptInterface public void setLanguage(String value) {
             String next = I18n.normalizePreference(value);
@@ -399,9 +404,6 @@ public class MainActivity extends Activity {
         publishReconnectStatus();
     }
     private class HomeBridge extends ThemeBridge {
-        @JavascriptInterface public void reducedTransparency(boolean reduced){
-            runOnUiThread(()->{if(reduced==systemReducedTransparency)return;systemReducedTransparency=reduced;refreshChrome();});
-        }
         @JavascriptInterface public void exportConfig(){runOnUiThread(()->beginExport());}
         @JavascriptInterface public void importConfig(){runOnUiThread(()->beginImport());}
         @JavascriptInterface public void checkAppUpdate(){runOnUiThread(()->appUpdater.check());}

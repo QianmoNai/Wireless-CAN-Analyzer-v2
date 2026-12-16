@@ -334,10 +334,18 @@ class Page(QWebEnginePage):
 
 
 # App-wide settings, changed from a device page's 应用设置 or from the home page's own 应用设置.
-APP_SETTINGS = ('setDeveloperMode', 'setTheme', 'setThemeAccent', 'setLanguage', 'setThemeAppearance')
+# reducedTransparency is the system 降低透明度 switch as the visible page sees it (not saved).
+APP_SETTINGS = ('setDeveloperMode', 'setTheme', 'setThemeAccent', 'setLanguage', 'setThemeAppearance', 'reducedTransparency')
 
 
 def apply_app_setting(window, name, args):
+    if name == 'reducedTransparency':
+        # Reported by whichever page is visible (home.js / monitor.js), at load, when it is
+        # shown again and when the switch changes, so the native bars follow without a tab switch.
+        if len(args) != 1 or type(args[0]) is not bool:
+            raise ValueError('透明度参数无效')
+        window.set_system_reduced_transparency(args[0])
+        return
     if name == 'setDeveloperMode':
         if len(args) != 1 or type(args[0]) is not bool:
             raise ValueError('开发者模式参数无效')
@@ -409,7 +417,7 @@ class Bridge(QObject):
 class HomeBridge(QObject):
     """Native side of the shared home.html (Android's HomeAndroid interface)."""
     METHODS = ('addChannel', 'connectAll', 'openChannel', 'openMotor', 'editMotor', 'deleteMotor',
-               'checkAppUpdate', 'installLocalApk', 'reducedTransparency') + APP_SETTINGS
+               'checkAppUpdate', 'installLocalApk') + APP_SETTINGS
 
     def __init__(self, window):
         super().__init__(window)
@@ -432,11 +440,6 @@ class HomeBridge(QObject):
                 finally:
                     # Show the saved values again if a change failed or was cancelled.
                     window.home_settings()
-            elif name == 'reducedTransparency':
-                # The system 降低透明度 switch as the page sees it (home.js), at load and on change.
-                if len(args) != 1 or type(args[0]) is not bool:
-                    raise ValueError('首页操作无效')
-                window.set_system_reduced_transparency(args[0])
             elif name == 'addChannel':
                 window.add_and_select_channel()
             elif name == 'connectAll':

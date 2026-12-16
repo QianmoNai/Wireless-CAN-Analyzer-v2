@@ -59,8 +59,10 @@ let lastAppearance={};
 window.applyAppAppearance=function(value){const v=value&&typeof value==='object'?value:{},root=document.documentElement,defaults={darkSurface:'black',radius:'standard',contrast:'standard',glass:'off',fontSize:'standard',density:'standard',motion:'standard'};let clearGlass=false;try{clearGlass=window.matchMedia('(prefers-reduced-transparency: reduce)').matches}catch(e){}for(const key in defaults){const shown=key==='glass'&&clearGlass?defaults.glass:(key==='glass'&&v.glass===undefined?'strong':v[key]);if(typeof shown==='string'&&/^[a-z]+$/.test(shown)&&shown!==defaults[key])root.dataset[key]=shown;else delete root.dataset[key]}lastAppearance=v;return v};
 // Follow the system 降低透明度 switch live, like the channel pages: re-apply the last values when it changes.
 try{const reducedTransparency=window.matchMedia('(prefers-reduced-transparency: reduce)');
- // The native top bars (status bar, device tabs / toolbar) follow the same switch: tell the app at load and on change.
- const report=()=>callNative('reducedTransparency',!!reducedTransparency.matches);report();
+ // The native top bars (status bar, device tabs / toolbar) follow the same switch. The visible page
+ // reports it (device pages do the same in monitor.js), read live, at load, when shown and on change.
+ const report=()=>{if(document.visibilityState!=='hidden')callNative('reducedTransparency',!!reducedTransparency.matches)};report();
+ document.addEventListener('visibilitychange',report);
  const reapply=()=>{window.applyAppAppearance(lastAppearance);report()};if(reducedTransparency.addEventListener)reducedTransparency.addEventListener('change',reapply);else if(reducedTransparency.addListener)reducedTransparency.addListener(reapply)}catch(e){}
 // Same as monitor.js: derive readable roles from one user accent: the raw colour fills buttons, text on it picks dark or white,
 // and accent-coloured text is darkened (light) or lightened (dark) until it reaches WCAG AA 4.5:1.
