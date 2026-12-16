@@ -90,6 +90,28 @@ final class ThemeColors {
         return 0x000000;
     }
 
+    /** Strength of the accent wash behind the page (--glass-wash in interface.css); 0 when glass is off. */
+    static double glassWash(String appearance) {
+        String glass = appearanceValue(appearance, "glass");
+        if (glass == null || "off".equals(glass)) return 0;
+        if ("high".equals(appearanceValue(appearance, "contrast"))) return 0.22;
+        return "strong".equals(glass) ? 0.46 : 0.30;
+    }
+
+    // Accent share along the page's top edge at 0, 25, 50, 75 and 100 % of the width, per unit
+    // of wash: measured from the radial gradients of html[data-glass] body::before.
+    private static final double[] GLASS_TOP_EDGE = {0.80, 0.60, 0, 0, 0.13};
+
+    /** Colours of the native top bar under glass, left to right, evenly spaced, so the bar
+     *  continues the accent wash at the top of the page below it. Empty when glass is off. */
+    static int[] glassBar(String appearance, String accent, int surface) {
+        double wash = glassWash(appearance);
+        if (wash <= 0) return new int[0];
+        int[] colors = new int[GLASS_TOP_EDGE.length];
+        for (int i = 0; i < colors.length; i++) colors[i] = mix(surface, parse(accent), wash * GLASS_TOP_EDGE[i]);
+        return colors;
+    }
+
     /** Selected-chip fill in the dark theme, one step above the background. */
     static int darkRaised(String appearance, String accent) {
         String surface = appearanceValue(appearance, "darkSurface");

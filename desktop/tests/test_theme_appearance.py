@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from can_scope.app import APPEARANCE_DEFAULTS, APPEARANCE_OPTIONS, accent_ink, accent_on, dark_surface_palette, normalize_appearance
+from can_scope.app import APPEARANCE_DEFAULTS, APPEARANCE_OPTIONS, accent_ink, accent_on, dark_surface_palette, glass_bar_gradient, glass_wash, normalize_appearance
 
 
 class ThemeAppearanceTests(unittest.TestCase):
@@ -38,6 +38,19 @@ class ThemeAppearanceTests(unittest.TestCase):
         self.assertEqual(dark_surface_palette({}, 'gray', '#65E6CB')['bg'], '#1C1C1E')
         self.assertEqual(dark_surface_palette({}, 'tinted', '#65E6CB')['bg'], '#050C0A')
         self.assertEqual(dark_surface_palette({'bg': '#000000'}, 'black', '#65E6CB'), {'bg': '#000000'})
+
+
+    def test_glass_top_bar(self):
+        # Same wash as interface.css and ThemeColors.java; off keeps the flat bars.
+        self.assertEqual(glass_wash(normalize_appearance({})), 0.46)
+        self.assertEqual(glass_wash(normalize_appearance({'glass': 'light'})), 0.30)
+        self.assertEqual(glass_wash(normalize_appearance({'contrast': 'high'})), 0.22)
+        self.assertIsNone(glass_bar_gradient(normalize_appearance({'glass': 'off'}), '#65E6CB', '#F2F2F7'))
+        gradient = glass_bar_gradient(normalize_appearance({}), '#65E6CB', '#F2F2F7')
+        # Left edge of the page top measured in Chromium: (189, 237, 230); middle is the plain background.
+        self.assertIn('stop:0 #BEEEE7', gradient)
+        self.assertIn('stop:0.5 #F2F2F7', gradient)
+        self.assertTrue(gradient.startswith('qlineargradient(x1:0, y1:0, x2:1, y2:0'))
 
 
 if __name__ == '__main__':

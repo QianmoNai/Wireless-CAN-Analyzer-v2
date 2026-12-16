@@ -20,6 +20,15 @@ public class ThemeColorsTest {
   check(ThemeColors.darkBackground(gray,"#65E6CB")==0x1C1C1E,"gray background");
   check(ThemeColors.darkBackground(tinted,"#65E6CB")==0x050C0A,"tinted background matches CSS");
   check(ThemeColors.darkBackground(ThemeColors.normalizeAppearance("{}"),"#65E6CB")==0,"black background");
-  System.out.println("PASS: accent/appearance normalisation, AA ink matching the WebView, dark surface variants.");
+  // Native top bar under glass continues the page's accent wash (interface.css --glass-wash).
+  String strong=ThemeColors.normalizeAppearance(null),light=ThemeColors.normalizeAppearance("{\"glass\":\"light\"}");
+  check(ThemeColors.glassWash(strong)==0.46&&ThemeColors.glassWash(light)==0.30,"wash per glass level");
+  check(ThemeColors.glassWash(ThemeColors.normalizeAppearance("{\"contrast\":\"high\"}"))==0.22,"high contrast: weaker wash");
+  check(ThemeColors.glassBar(ThemeColors.normalizeAppearance("{\"glass\":\"off\"}"),"#65E6CB",0xF2F2F7).length==0,"glass off: flat bar");
+  int[] bar=ThemeColors.glassBar(strong,"#65E6CB",0xF2F2F7);
+  // Top row of the page measured in Chromium (light, strong, default accent): left (189,237,230), middle surface.
+  int left=bar[0];check(Math.abs(((left>>16)&255)-189)<=2&&Math.abs(((left>>8)&255)-237)<=2&&Math.abs((left&255)-230)<=2,"left stop matches the page");
+  check(bar.length==5&&bar[2]==0xF2F2F7&&bar[3]==0xF2F2F7,"middle of the bar is the plain surface");
+  System.out.println("PASS: accent/appearance normalisation, AA ink matching the WebView, dark surface variants, glass top bar.");
  }
 }

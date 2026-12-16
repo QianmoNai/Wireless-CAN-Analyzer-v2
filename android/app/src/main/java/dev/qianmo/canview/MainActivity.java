@@ -53,10 +53,26 @@ public class MainActivity extends Activity {
     private int surfaceColor() { return darkTheme() ? 0xFF000000 | ThemeColors.darkBackground(themeAppearance, themeAccent) : SURFACE; }
     private int raisedColor() { return darkTheme() ? 0xFF000000 | ThemeColors.darkRaised(themeAppearance, themeAccent) : Color.WHITE; }
     private int accentColor() { return 0xFF000000 | ThemeColors.ink(themeAccent, darkTheme() ? 0x1C1C1E : 0xFFFFFF, 4.5); }
+    // Glass: the native top chrome (status bar and device tabs) continues the accent wash
+    // that the WebView paints at the top of the page, instead of a flat surface colour.
+    private int[] glassBarColors() {
+        int[] colors = ThemeColors.glassBar(themeAppearance, themeAccent, surfaceColor() & 0xFFFFFF);
+        for (int i = 0; i < colors.length; i++) colors[i] |= 0xFF000000;
+        return colors;
+    }
+    // A left-to-right gradient is the same at every height, so the status bar (drawn
+    // from the window background) and the tab strip below it line up exactly.
+    private android.graphics.drawable.Drawable chromeBackground() {
+        int[] colors = glassBarColors();
+        return colors.length == 0 ? new android.graphics.drawable.ColorDrawable(surfaceColor())
+            : new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, colors);
+    }
     private void applyBarColors() {
         int surface = surfaceColor();
         Window window = getWindow();
-        window.setStatusBarColor(surface);
+        boolean glass = glassBarColors().length > 0;
+        window.setBackgroundDrawable(chromeBackground());
+        window.setStatusBarColor(glass ? Color.TRANSPARENT : surface);
         window.setNavigationBarColor(surface);
         View decor = window.getDecorView();
         int lightBars = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
@@ -76,7 +92,7 @@ public class MainActivity extends Activity {
     }
     private void refreshTheme() {
         applyBarColors();
-        rootLayout.setBackgroundColor(surfaceColor());
+        rootLayout.setBackground(chromeBackground());
         if (home != null) applyWebTheme(home);
         for (DevicePanel panel : panels) applyWebTheme(panel.web);
         renderTabs();
@@ -232,7 +248,7 @@ public class MainActivity extends Activity {
         languagePreference = I18n.normalizePreference(getPreferences(MODE_PRIVATE).getString(LANGUAGE_PREFERENCE, I18n.AUTO));
         applyBarColors();
         rootLayout=new LinearLayout(this);rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(surfaceColor());
+        rootLayout.setBackground(chromeBackground());
         rootLayout.setOnApplyWindowInsetsListener((view,insets)->{
             if(Build.VERSION.SDK_INT>=30){
                 int types=chartFullscreen?WindowInsets.Type.displayCutout():WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout();
@@ -479,7 +495,11 @@ public class MainActivity extends Activity {
         button.setTextColor(active ? accentColor() : secondary);
         GradientDrawable shape = new GradientDrawable();
         int selectedColor = raisedColor();
-        shape.setColor(active ? selectedColor : surfaceColor());
+        // Under glass the tabs sit on the tinted strip: no opaque plate behind idle tabs, and
+        // the selected one is a translucent raised chip, like the glass cards in the page.
+        boolean glass = glassBarColors().length > 0;
+        shape.setColor(glass ? (active ? (selectedColor & 0xFFFFFF) | 0xB3000000 : Color.TRANSPARENT)
+            : active ? selectedColor : surfaceColor());
         shape.setCornerRadius(dp(13));
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x19000000 | (accentColor() & 0xFFFFFF)), shape, null));
         return button;

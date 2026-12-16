@@ -115,6 +115,36 @@ def normalize_appearance(value):
             for key, choices in APPEARANCE_OPTIONS.items()}
 
 
+def glass_wash(appearance):
+    """Strength of the page's accent wash (--glass-wash in interface.css); 0 when glass is off."""
+    if appearance.get('glass') not in ('light', 'strong'):
+        return 0
+    if appearance.get('contrast') == 'high':
+        return 0.22
+    return 0.46 if appearance['glass'] == 'strong' else 0.30
+
+
+# Accent share along the page's top edge at 0, 25, 50, 75 and 100 % of the width, per unit of
+# wash, measured from html[data-glass] body::before (same table as ThemeColors.java).
+GLASS_TOP_EDGE = (0.80, 0.60, 0, 0, 0.13)
+
+
+def glass_bar_gradient(appearance, accent, base):
+    """Qt gradient for the top chrome under glass, continuing the wash at the top of the page."""
+    wash = glass_wash(appearance)
+    if not wash:
+        return None
+    rgb, under = _channels(accent), _channels(base)
+    stops = ', '.join(f'stop:{i / 4:g} ' + _hex([b + (a - b) * wash * k for a, b in zip(rgb, under)])
+                      for i, k in enumerate(GLASS_TOP_EDGE))
+    return f'qlineargradient(x1:0, y1:0, x2:1, y2:0, {stops})'
+
+
+def _rgba(value, alpha):
+    r, g, b = _channels(value)
+    return f'rgba({r}, {g}, {b}, {alpha})'
+
+
 def dark_surface_palette(t, surface, accent):
     """Match the WebView's gray / accent-tinted dark backgrounds in the Qt chrome."""
     if surface == 'gray':
@@ -506,6 +536,8 @@ class Window(QMainWindow):
         self.runtime.message.connect(self.deliver)
         self.runtime.removed.connect(self.channel_removed)
         self.tabs = QTabWidget()
+        # Lets the style sheet paint the strip beside the tabs (glass gradient, apply_ios_theme).
+        self.tabs.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.tabs.currentChanged.connect(self.channel_changed)
         self.setCentralWidget(self.tabs)
         toolbar = QToolBar()
@@ -896,7 +928,7 @@ class Window(QMainWindow):
         name = resolved_mode if resolved_mode in ('light', 'dark') else ('dark' if self._is_dark_theme() else 'light')
         # Re-style when either the palette or the accent changes; the accent picker calls this too.
         appearance = getattr(self, '_ios_appearance', None) or normalize_appearance({})
-        key = (name, getattr(self, '_ios_theme_accent', None), appearance['darkSurface'])
+        key = (name, getattr(self, '_ios_theme_accent', None), appearance['darkSurface'], appearance['glass'], appearance['contrast'])
         if key == getattr(self, '_ios_theme_key', None):
             return resolved_mode
         self._ios_theme_key = key
@@ -911,6 +943,16 @@ class Window(QMainWindow):
         t['accent'] = accent_ink(raw_accent, t['bar'])
         t['accent_deep'] = _hex([v * 0.88 for v in rgb])
         t['tint'] = f'rgba({rgb[0]}, {rgb[1]}, {rgb[2]}, 0.14)'
+        # Glass: the toolbar and the tab strip continue the accent wash at the top of the
+        # page instead of flat bars; the tabs become translucent chips on it.
+        glass = glass_bar_gradient(appearance, raw_accent, t['bg'])
+        glass_rules = '' if not glass else f"""
+            QToolBar {{ background: {glass}; border-bottom: 1px solid {_rgba(t['separator'], 0.5)}; }}
+            QTabWidget {{ background: {glass}; }}
+            QTabBar {{ background: transparent; }}
+            QTabBar::tab {{ background: {_rgba(t['track'], 0.45)}; }}
+            QTabBar::tab:selected {{ background: {_rgba(t['surface'], 0.72)}; border: 1px solid {_rgba(t['separator'], 0.6)}; }}
+        """
         self.setStyleSheet(f"""
             QWidget {{ font-family: "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif; }}
             QMainWindow, QTabWidget, QTabWidget::pane {{ background: {t['bg']}; color: {t['ink']}; border: 0; }}
@@ -942,7 +984,7 @@ class Window(QMainWindow):
             QMessageBox QPushButton:hover {{ background: {t['tint']}; color: {t['accent']}; }}
             QMessageBox QPushButton:focus {{ border: 1px solid {t['accent']}; }}
             QMessageBox QPushButton#dangerButton {{ background: {t['danger_tint']}; color: {t['danger']}; font-weight: 600; }}
-        """)
+        """ + glass_rules)
         bg_color = QColor(t['bg'])
         self._ios_theme_bg = t['bg']
         for view in (*getattr(self, 'views', {}).values(), getattr(self, 'home_view', None)):
