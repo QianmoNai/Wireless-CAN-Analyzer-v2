@@ -725,6 +725,7 @@ window.CAN_I18N_EN={
 "当前型号不支持可视化控制；支持达妙电机和大疆 C620 / C610 / GM6020。": "Visual control is not supported for this model; supported: DAMIAO motors and DJI C620 / C610 / GM6020.",
 "当前射频信道，未证明关联）": "current RF channel; association not confirmed)",
 "当前是从源码运行，无法替换程序文件。请用 git 更新源码，或解压新安装包后运行其中的 CAN-Scope。": "The app is running from source, so its files can't be replaced. Update the source with git, or extract the new package and run the CAN-Scope inside it.",
+"当前是浅色界面，深色背景只在深色时生效。选一个会把界面模式切到深色。": "The interface is light right now, and the dark background only applies in dark mode. Picking one switches the interface mode to Dark.",
 "当前本地端口：{s0} · 板上 {s1} 路，支持两路同时监控；{s2}": "Current local port: {s0} · {s1} on board, two can be monitored at once; {s2}",
 "当前构建：{s0}…": "Current build: {s0}…",
 "当前没有接管的电机": "No motor is currently under control",

@@ -104,10 +104,15 @@ APPEARANCE_OPTIONS = {
 }
 
 
+# The first choice is the plain look; these start a fresh install elsewhere (APPEARANCE_DEFAULTS in monitor.js).
+APPEARANCE_DEFAULTS = {'glass': 'strong'}
+
+
 def normalize_appearance(value):
     """Keep only known appearance keys/values (same rules as normalizeAppearance in monitor.js)."""
     value = value if isinstance(value, dict) else {}
-    return {key: value.get(key) if value.get(key) in choices else choices[0] for key, choices in APPEARANCE_OPTIONS.items()}
+    return {key: value.get(key) if value.get(key) in choices else APPEARANCE_DEFAULTS.get(key, choices[0])
+            for key, choices in APPEARANCE_OPTIONS.items()}
 
 
 def dark_surface_palette(t, surface, accent):

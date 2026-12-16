@@ -28,7 +28,8 @@ final class ThemeColors {
     static String normalizeAppearance(String json) {
         StringBuilder out = new StringBuilder("{");
         for (String[] option : APPEARANCE) {
-            String chosen = option[1];
+            // option[1] is the plain look; glass starts at 强 (APPEARANCE_DEFAULTS in monitor.js).
+            String chosen = "glass".equals(option[0]) ? "strong" : option[1];
             if (json != null) {
                 Matcher m = Pattern.compile("\"" + option[0] + "\"\\s*:\\s*\"([a-z]+)\"").matcher(json);
                 if (m.find()) for (int i = 1; i < option.length; i++) if (option[i].equals(m.group(1))) chosen = option[i];

@@ -21,7 +21,12 @@ const assets=resolve(__dirname,'../android/app/src/main/assets');
   assert.deepEqual(groups,await page.evaluate(()=>[...watchProfile.querySelectorAll('optgroup')].map(g=>g.label)));
   assert.equal(await page.locator('.select-sheet-option[aria-selected="true"]').textContent(),await page.evaluate(()=>watchProfile.selectedOptions[0].textContent));
   // Theme tokens reach the panel: dark surface and accent ink on the selected row.
-  assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.select-sheet-panel')).backgroundColor),'rgb(28, 28, 30)');
+  // Glass starts at 强, so the panel is the dark surface frosted; with glass off it is the plain dark surface.
+  const panelLook=()=>page.evaluate(()=>{const s=getComputedStyle(document.querySelector('.select-sheet-panel'));return[s.backgroundColor,s.backdropFilter.includes('blur')]});
+  assert.deepEqual(await panelLook(),['color(srgb 0.109804 0.109804 0.117647 / 0.62)',true]);
+  await page.evaluate(()=>setAppAppearance({glass:'off'}));
+  assert.deepEqual(await panelLook(),['rgb(28, 28, 30)',false]);
+  await page.evaluate(()=>setAppAppearance({glass:'strong'}));
   await page.locator('.select-sheet-option',{hasText:'GM6020'}).tap();
   assert.equal(await page.evaluate(()=>watchProfile.value),'gm6020');
   assert.deepEqual(await page.evaluate(()=>changes),['gm6020']);

@@ -675,13 +675,15 @@ try{
 }catch(e){}
 window.applyAppTheme(readStoredThemeMode(),{force:true,persist:true});
 window.applyAppAccent(readStoredAccent(),{persist:false});
-// Extra appearance options beyond mode + accent. Defaults leave no attribute on <html>.
+// Extra appearance options beyond mode + accent. Plain values leave no attribute on <html>.
 const APPEARANCE_STORAGE_KEY='canScopeAppearanceV1';
 const APPEARANCE_OPTIONS={darkSurface:['black','gray','tinted'],radius:['standard','compact','round'],contrast:['standard','high'],glass:['off','light','strong'],fontSize:['standard','small','large'],density:['standard','compact'],motion:['standard','reduced']};
 // The system's "reduce transparency" switch turns glass off without changing the saved choice.
 function systemReducesTransparency(){try{return !!(window.matchMedia&&window.matchMedia('(prefers-reduced-transparency: reduce)').matches)}catch(e){return false}}
 window.prefersReducedMotion=function(){if(document.documentElement.dataset.motion==='reduced')return true;try{return !!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)}catch(e){return false}};
-function normalizeAppearance(value){const v=value&&typeof value==='object'?value:{},out={};for(const key in APPEARANCE_OPTIONS){const choices=APPEARANCE_OPTIONS[key];out[key]=choices.includes(v[key])?v[key]:choices[0]}return out}
+// The first choice of each option is the plain look (no attribute on <html>); a fresh install starts from these defaults instead.
+const APPEARANCE_DEFAULTS={glass:'strong'};
+function normalizeAppearance(value){const v=value&&typeof value==='object'?value:{},out={};for(const key in APPEARANCE_OPTIONS){const choices=APPEARANCE_OPTIONS[key];out[key]=choices.includes(v[key])?v[key]:(APPEARANCE_DEFAULTS[key]||choices[0])}return out}
 function readStoredAppearance(){const v=nativeThemeValue('getThemeAppearance');if(v){try{return normalizeAppearance(JSON.parse(v))}catch(e){}}try{return normalizeAppearance(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)||'{}'))}catch(e){return normalizeAppearance({})}}
 let currentAppearance=normalizeAppearance({});
 window.applyAppAppearance=function(value,options){
@@ -693,11 +695,20 @@ window.applyAppAppearance=function(value,options){
  window.dispatchEvent(new CustomEvent('can-appearance-change',{detail:next}));
  return next;
 };
-window.setAppAppearance=function(partial){const next=window.applyAppAppearance(Object.assign({},currentAppearance,partial),{persist:true});if(themeChannel){try{themeChannel.postMessage({appearance:next})}catch(e){}}if(native()&&typeof native().setThemeAppearance==='function'){try{native().setThemeAppearance(JSON.stringify(next))}catch(e){}}return next};
+// 深色背景 only shows in a dark interface, so picking one while the interface is light also switches it to 深色.
+// The desktop shell (desktop.js) replaces setAppAppearance and calls this too.
+window.followDarkSurfacePick=function(partial){if(partial&&Object.keys(partial).length===1&&APPEARANCE_OPTIONS.darkSurface.includes(partial.darkSurface)&&resolveThemeMode(currentThemeMode||'auto')!=='dark')window.setAppTheme('dark')};
+window.setAppAppearance=function(partial){
+ window.followDarkSurfacePick(partial);
+ const next=window.applyAppAppearance(Object.assign({},currentAppearance,partial),{persist:true});if(themeChannel){try{themeChannel.postMessage({appearance:next})}catch(e){}}if(native()&&typeof native().setThemeAppearance==='function'){try{native().setThemeAppearance(JSON.stringify(next))}catch(e){}}return next};
 window.getAppAppearance=function(){return Object.assign({},currentAppearance)};
 window.resetAppAppearance=function(){window.setAppTheme('auto');window.setAppAccent(ACCENT_PRESETS.cyan);window.setAppAppearance(normalizeAppearance({}));toast('已恢复默认外观')};
 window.addEventListener('storage',event=>{if(event.key===APPEARANCE_STORAGE_KEY)window.applyAppAppearance(readStoredAppearance(),{persist:false})});
 window.applyAppAppearance(readStoredAppearance(),{persist:false});
+// In a light interface 深色背景 has no effect: dim it and say so, rather than look like a choice that contradicts 浅色.
+function syncDarkSurfaceAvailability(){const light=resolveThemeMode(currentThemeMode||'auto')!=='dark',group=document.getElementById('darkSurfaceControl'),hint=document.getElementById('darkSurfaceHint');if(group)group.classList.toggle('theme-inactive',light);if(hint)hint.hidden=!light}
+window.addEventListener('can-theme-change',syncDarkSurfaceAvailability);
+syncDarkSurfaceAvailability();
 try{const m=window.matchMedia&&window.matchMedia('(prefers-reduced-transparency: reduce)');if(m&&typeof m.addEventListener==='function')m.addEventListener('change',()=>window.applyAppAppearance(currentAppearance,{persist:false}))}catch(e){}
 window.createIosSegmented=function(selectEl,ariaLabel){
  if(!selectEl||selectEl._iosSegmented)return selectEl&&selectEl._syncSegmented||(()=>{});

@@ -3,9 +3,10 @@
 // Relies on home.js (callNative, themeChannel, lastAppearance, normalizeAccent, ACCENT_PRESETS).
 (()=>{
 const homeMain=$('homeMain'),page=$('appSettings'),openButton=$('openAppSettings'),closeButton=$('closeAppSettings'),title=$('appSettingsTitle');
-// Same choices as monitor.js; the first one is the default.
+// Same choices and defaults as monitor.js; the first choice is the plain look, APPEARANCE_DEFAULTS starts a fresh install.
 const APPEARANCE_OPTIONS={darkSurface:['black','gray','tinted'],radius:['standard','compact','round'],contrast:['standard','high'],glass:['off','light','strong'],fontSize:['standard','small','large'],density:['standard','compact'],motion:['standard','reduced']};
-function normalizeAppearance(value){const v=value&&typeof value==='object'?value:{},out={};for(const key in APPEARANCE_OPTIONS){const choices=APPEARANCE_OPTIONS[key];out[key]=choices.includes(v[key])?v[key]:choices[0]}return out}
+const APPEARANCE_DEFAULTS={glass:'strong'};
+function normalizeAppearance(value){const v=value&&typeof value==='object'?value:{},out={};for(const key in APPEARANCE_OPTIONS){const choices=APPEARANCE_OPTIONS[key];out[key]=choices.includes(v[key])?v[key]:(APPEARANCE_DEFAULTS[key]||choices[0])}return out}
 function syncPressed(selector,isActive){document.querySelectorAll(selector).forEach(btn=>{const active=!!isActive(btn);btn.setAttribute('aria-pressed',String(active));btn.classList.toggle('active',active)})}
 function syncTheme(mode){syncPressed('#themeModeControl button[data-theme-option]',btn=>btn.dataset.themeOption===mode)}
 function syncAccent(value){
@@ -24,6 +25,8 @@ window.applyAppAccent=function(value,options){const next=applyAccent(value,optio
 window.applyAppAppearance=function(value){const next=normalizeAppearance(value);applyAppearance(next);currentAppearance=next;syncAppearance(next);return next};
 window.getAppAppearance=function(){return Object.assign({},currentAppearance)};
 window.setAppAppearance=function(partial){
+ // Same as monitor.js: picking a 深色背景 while the interface is light also switches it to 深色.
+ if(partial&&Object.keys(partial).length===1&&APPEARANCE_OPTIONS.darkSurface.includes(partial.darkSurface)&&resolveThemeMode(window.getAppTheme())!=='dark')window.setAppTheme('dark');
  const next=window.applyAppAppearance(Object.assign({},currentAppearance,partial));
  if(themeChannel){try{themeChannel.postMessage({appearance:next})}catch(e){}}
  callNative('setThemeAppearance',JSON.stringify(next));
@@ -35,6 +38,10 @@ window.previewCustomAccent=function(value){if(/^#[0-9a-fA-F]{6}$/.test(value))ap
 let statusTimer=0;
 function showStatus(text){const node=$('appearanceStatus');if(!node)return;clearTimeout(statusTimer);node.textContent=text;statusTimer=setTimeout(()=>{node.textContent=''},4000)}
 window.resetAppAppearance=function(){window.setAppTheme('auto');window.setAppAccent(ACCENT_PRESETS.cyan);window.setAppAppearance(normalizeAppearance({}));showStatus('已恢复默认外观')};
+// In a light interface 深色背景 has no effect: dim it and say so (same as the device page).
+function syncDarkSurfaceAvailability(){const light=resolveThemeMode(window.getAppTheme())!=='dark',group=$('darkSurfaceControl'),hint=$('darkSurfaceHint');if(group)group.classList.toggle('theme-inactive',light);if(hint)hint.hidden=!light}
+window.addEventListener('can-theme-change',syncDarkSurfaceAvailability);
+syncDarkSurfaceAvailability();
 syncTheme(window.getAppTheme());syncAccent(normalizeAccent(window.getAppAccent()));syncAppearance(currentAppearance);
 
 // 开发者模式：开关只反映原生端的结果，确认弹窗由原生端负责，取消后保持关闭。

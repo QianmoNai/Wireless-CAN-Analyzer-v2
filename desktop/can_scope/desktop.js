@@ -259,6 +259,8 @@ function desktopCsvPayload(frames){
  if(typeof window.applyAppAppearance==='function'){
   // Appearance is stored by the desktop shell and pushed to every channel tab.
   window.setAppAppearance=function(partial){
+   // Same as the shared page: a 深色背景 picked in a light interface switches the interface to 深色 first.
+   if(typeof window.followDarkSurfacePick==='function')window.followDarkSurfacePick(partial);
    const next=window.applyAppAppearance(Object.assign({},window.getAppAppearance(),partial),{persist:true});
    try{invoke('setThemeAppearance',JSON.stringify(next));}catch(e){}
    return next;

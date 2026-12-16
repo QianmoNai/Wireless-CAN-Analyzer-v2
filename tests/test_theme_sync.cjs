@@ -20,12 +20,12 @@ const bridge=()=>{window.calls=[];window.CanAndroid={getTheme(){return 'dark'},g
   await page.evaluate(()=>{localStorage.setItem('canScopeAccentV1','#FF9500');localStorage.setItem('canScopeAppearanceV1','{"radius":"compact"}')});
   await page.reload();
   assert.equal(await page.evaluate(()=>getAppAccent()),'#5856D6');
-  assert.deepEqual(await page.evaluate(()=>getAppAppearance()),{darkSurface:'gray',radius:'round',contrast:'standard',glass:'off',fontSize:'standard',density:'standard',motion:'standard'});
+  assert.deepEqual(await page.evaluate(()=>getAppAppearance()),{darkSurface:'gray',radius:'round',contrast:'standard',glass:'strong',fontSize:'standard',density:'standard',motion:'standard'});
   assert.equal(await page.evaluate(()=>document.documentElement.dataset.radius),'round');
   await page.locator('.tab[data-tab="app-settings"]').click();
   await page.locator('#radiusControl [data-appearance-value="compact"]').click();
   await page.locator('[data-accent-option="#34C759"]').click();
-  assert.deepEqual((await page.evaluate(()=>calls)).slice(-2),[['appearance',{darkSurface:'gray',radius:'compact',contrast:'standard',glass:'off',fontSize:'standard',density:'standard',motion:'standard'}],['accent','#34C759']]);
+  assert.deepEqual((await page.evaluate(()=>calls)).slice(-2),[['appearance',{darkSurface:'gray',radius:'compact',contrast:'standard',glass:'strong',fontSize:'standard',density:'standard',motion:'standard'}],['accent','#34C759']]);
   // Native broadcasts (refreshTheme → applyAppAccent/applyAppAppearance with persist:false) do not echo back.
   const before=(await page.evaluate(()=>calls)).length;
   await page.evaluate(()=>{applyAppAccent('#FF2D55',{persist:false});applyAppAppearance({darkSurface:'tinted'},{persist:false})});
