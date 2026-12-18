@@ -110,6 +110,26 @@ const leftover=()=>{
   // An empty log shows the waiting text in the current language.
   await page.evaluate(()=>document.getElementById('uartClear').click());
   await page.waitForFunction(()=>!/[㐀-鿿]/.test(document.getElementById('uartLog').textContent));
+  // A page that opens in Chinese never fetches the English dictionary; choosing English loads it and switches.
+  {
+   const zhContext=await browser.newContext({viewport:{width:360,height:780}});
+   const fetched=[];
+   await zhContext.route('https://**/*',route=>{fetched.push(new URL(route.request().url()).pathname);route.fulfill({path:resolve(assets,new URL(route.request().url()).pathname.slice(1))})});
+   await zhContext.addInitScript(()=>{window.CanAndroid={getLanguage(){return JSON.stringify({pref:'auto',system:'zh'})},setLanguage(){},networkState(){},scan(){}};window.HomeAndroid=window.CanAndroid;});
+   const zhPage=await zhContext.newPage();zhPage.on('pageerror',e=>errors.push(e.message));
+   await zhPage.goto('https://channel-1.local/index.html');
+   await zhPage.waitForTimeout(300);
+   assert.equal(await zhPage.evaluate(()=>document.documentElement.lang),'zh-CN');
+   assert.ok(!fetched.includes('/i18n_en.js'),fetched.join(' '));
+   assert.equal(await zhPage.evaluate(()=>window.CAN_I18N_EN),undefined);
+   await zhPage.evaluate(()=>showTab('app-settings'));
+   await zhPage.locator('#languageControl [data-language-option="en"]').click();
+   await zhPage.waitForFunction(()=>document.querySelector('.tab[data-tab="motor"]').innerText.trim()==='Motor configuration');
+   assert.ok(fetched.includes('/i18n_en.js'));
+   assert.equal(await zhPage.locator('#languageControl [data-language-option="en"]').getAttribute('aria-pressed'),'true');
+   assert.deepEqual(await zhPage.evaluate(leftover),[]);
+   await zhContext.close();
+  }
   // The overview page.
   const home=await context.newPage();home.on('pageerror',e=>errors.push(e.message));
   await home.goto('https://home.local/home.html');
@@ -133,6 +153,27 @@ const leftover=()=>{
   await preview.goto('https://app.local/index.html');
   assert.equal((await preview.locator('.tab[data-tab="motor"]').innerText()).trim(),'电机配置');
   await plain.close();
+  // English at start but the dictionary fails to load, on both pages: one failure is
+  // retried by the page itself; after two, choosing English again asks once more.
+  for(const url of ['https://channel-1.local/index.html','https://home.local/home.html'])for(const failures of [1,2]){
+   const ctx=await browser.newContext({viewport:{width:360,height:780}});
+   let requests=0;
+   await ctx.route('https://**/*',route=>{const path=new URL(route.request().url()).pathname;if(path==='/i18n_en.js'&&++requests<=failures)return route.abort();return route.fulfill({path:resolve(assets,path.slice(1))})});
+   await ctx.addInitScript(bridge);
+   const p=await ctx.newPage();p.on('pageerror',e=>errors.push(e.message));
+   await p.goto(url);
+   if(failures===2){
+    await p.waitForTimeout(300);
+    assert.equal(await p.evaluate(()=>document.documentElement.lang),'zh-CN',url);
+    assert.equal(requests,2,url);
+    await p.evaluate(()=>{setAppLanguage('zh');setAppLanguage('en')});
+   }
+   await p.waitForFunction(()=>document.documentElement.lang==='en');
+   await p.waitForTimeout(200);
+   assert.equal(requests,failures+1,url);
+   assert.deepEqual(await p.evaluate(leftover),[],url);
+   await ctx.close();
+  }
   assert.deepEqual(errors,[]);
   console.log('PASS: pages switch between Chinese and English, follow the native choice, and stay Chinese without a host.');
  }finally{await browser.close()}
