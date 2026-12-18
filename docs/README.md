@@ -64,7 +64,7 @@ Host commands: [tests/README.md](../tests/README.md). Script groups: [scripts/RE
 | Guide | What it covers |
 | --- | --- |
 | [RELEASING.md](RELEASING.md) | What a full suite release must attach |
-| [ANDROID_SIGNING.md](ANDROID_SIGNING.md) | Release signing key for the Android APK: generate, back up, rotate, CI secrets |
+| [ANDROID_SIGNING.md](ANDROID_SIGNING.md) | Release signing key for the Android APK: keep the original key, back it up, CI secrets, optional rotation |
 | [releases/](releases/) | Notes from past suite releases |
 | [DEPENDENCIES.md](DEPENDENCIES.md) | Where toolchains and protocol references come from |
 
@@ -134,7 +134,7 @@ Host commands: [tests/README.md](../tests/README.md). Script groups: [scripts/RE
 | 文档 | 内容 |
 | --- | --- |
 | [RELEASING.md](RELEASING.md) | Release 交付要求 |
-| [ANDROID_SIGNING.md](ANDROID_SIGNING.md) | Android 正式签名：生成、离线备份、密钥轮换和 CI secrets |
+| [ANDROID_SIGNING.md](ANDROID_SIGNING.md) | Android 正式签名：沿用原签名、离线备份、CI secrets，可选密钥轮换 |
 | [releases/](releases/) | 历次套件发布说明 |
 | [DEPENDENCIES.md](DEPENDENCIES.md) | 依赖与协议来源 |
 

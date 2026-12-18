@@ -7,7 +7,10 @@ build_dir="${CAN_ANDROID_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/can-scope-an
 key_dir="$HOME/.local/share/can-scope"
 tools_dir="$sdk_dir/build-tools/35.0.0"
 android_jar="$sdk_dir/platforms/android-35/android.jar"
-mkdir -p "$build_dir" "$project_dir/dist" "$key_dir"
+# CAN_ANDROID_DIST_DIR lets a self-test publish somewhere other than the real
+# android/dist, so it never replaces or deletes an APK already built there.
+dist_dir="${CAN_ANDROID_DIST_DIR:-$project_dir/dist}"
+mkdir -p "$build_dir" "$dist_dir" "$key_dir"
 exec 9>"$build_dir/build.lock"
 flock -n 9 || { printf 'Another Android build is using %s\n' "$build_dir" >&2; exit 1; }
 # Deleted/renamed Java classes and obsolete multidex files must not enter an APK.
@@ -64,8 +67,8 @@ else
 fi
 "$tools_dir/apksigner" sign "${sign_args[@]}" --out "$build_dir/signed.apk" "$build_dir/aligned.apk"
 "$tools_dir/apksigner" verify --verbose --print-certs "$build_dir/signed.apk"
-publish_apk="$(mktemp "$project_dir/dist/.CAN-Scope-v2-XXXXXX.apk")"
+publish_apk="$(mktemp "$dist_dir/.CAN-Scope-v2-XXXXXX.apk")"
 trap 'rm -f -- "$publish_apk"' EXIT
 cp -- "$build_dir/signed.apk" "$publish_apk"
-mv -f -- "$publish_apk" "$project_dir/dist/$apk_name"
-printf '\nAPK: %s\n' "$project_dir/dist/$apk_name"
+mv -f -- "$publish_apk" "$dist_dir/$apk_name"
+printf '\nAPK: %s\n' "$dist_dir/$apk_name"

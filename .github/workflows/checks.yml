@@ -97,7 +97,14 @@ jobs:
       - name: Build debug APK
         run: bash android/build.sh
       - name: Release signing with throwaway keys
-        run: bash scripts/android-signing-check.sh
+        # A same-named APK already in android/dist must come through unchanged.
+        run: |
+          version="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/app/src/main/AndroidManifest.xml | head -n 1)"
+          placeholder="android/dist/CAN-Scope-v2-$version.apk"
+          printf 'existing release build\n' > "$placeholder"; before="$(sha256sum < "$placeholder")"
+          bash scripts/android-signing-check.sh
+          [ "$(sha256sum < "$placeholder")" = "$before" ] || { echo "the self-test changed $placeholder" >&2; exit 1; }
+          rm -f -- "$placeholder"
       - uses: actions/upload-artifact@v4
         with:
           name: android-debug-apk

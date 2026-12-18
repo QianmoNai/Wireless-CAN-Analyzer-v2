@@ -54,13 +54,24 @@ elif name=='jar':
     with zipfile.ZipFile(a[1],'w'):pass
 elif name=='d8':Path(value('--output'),'classes.dex').write_bytes(b'fresh-dex')
 elif name=='zipalign':shutil.copyfile(a[-2],a[-1])
+elif name=='keytool':Path(value('-keystore')).write_text(value('-dname'))
 elif name=='apksigner':
     if a[0]=='verify' and os.environ.get('CAN_TEST_BAD_SIGNATURE'):sys.exit(1)
     if a[0]=='sign':
         if os.environ.get('CAN_TEST_SIGN_RECORD'):Path(os.environ['CAN_TEST_SIGN_RECORD']).write_text(json.dumps(a))
-        shutil.copyfile(a[-1],value('--out'))
+        if any(arg.startswith('env:') and os.environ.get(arg[4:])=='wrong' for arg in a):sys.exit(1)
+        # The signed file carries the certificate names (the fake keystores hold only their dname).
+        certs=[Path(a[i+1]).read_text(errors='replace') for i,arg in enumerate(a) if arg=='--ks']
+        Path(value('--out')).write_bytes(Path(a[-1]).read_bytes()+('\\n'+'\\n'.join(certs)+('\\nv3' if '--lineage' in a else '')).encode())
+    elif a[0]=='verify':
+        text=Path(a[-1]).read_bytes().decode('latin-1');print(text)
+        if 'v3' in text.split('\\n'):print('Verified using v3 scheme (APK Signature Scheme v3): true')
+    elif a[0]=='lineage':print(Path(value('--in')).read_bytes().decode('latin-1'))
+    elif a[0]=='rotate':Path(value('--out')).write_text('lineage')
 ''');fake.chmod(0o755)
-    for name in ['javac','jar']:(tools/name).symlink_to(fake)
+    for name in ['javac','jar','keytool']:(tools/name).symlink_to(fake)
+    # The debug keystore goes under HOME: keep it inside this temp folder.
+    env['HOME']=str(base/'home')
     for name in ['aapt2','d8','zipalign','apksigner']:(sdktools/name).symlink_to(fake)
     build=base/'android-build';(build/'classes').mkdir(parents=True);(build/'dex').mkdir()
     (build/'classes/Stale.class').write_bytes(b'stale');(build/'dex/classes2.dex').write_bytes(b'stale')
@@ -96,7 +107,26 @@ elif name=='apksigner':
     env['CAN_ANDROID_RELEASE_KEY_ALIAS']='canscope';release_ks.unlink();assert android_run().returncode!=0
     for key in ['CAN_TEST_SIGN_RECORD','CAN_ANDROID_RELEASE_KEYSTORE','CAN_ANDROID_RELEASE_KEY_ALIAS','CAN_ANDROID_RELEASE_STORE_PASS','CAN_ANDROID_RELEASE_KEY_PASS','CAN_ANDROID_SIGNING_LINEAGE','CAN_ANDROID_OLD_KEYSTORE','CAN_ANDROID_OLD_STORE_PASS']:env.pop(key)
     assert not list(keys.glob('*.keystore')) and (android/'dist/CAN-Scope-v2-debug.apk').read_bytes()==before
-print('PASS: ASCII firmware cache, saved sdkconfig migration, concurrent build exclusion, stale class/DEX removal, publish only after signature verification, and release signing from the environment (with key rotation).')
+    # CAN_ANDROID_DIST_DIR publishes elsewhere: an APK already in android/dist stays as it is.
+    owner_apk=android/'dist/CAN-Scope-v2-2.0.14.apk';owner_apk.write_bytes(b'owner release build');owner=owner_apk.read_bytes()
+    elsewhere=base/'elsewhere';env.update(CAN_ANDROID_DIST_DIR=str(elsewhere),CAN_ANDROID_RELEASE_KEYSTORE=str(old_ks),CAN_ANDROID_RELEASE_KEY_ALIAS='canscope',CAN_ANDROID_RELEASE_STORE_PASS='secret-store')
+    result=android_run();assert result.returncode==0,result.stderr
+    assert (elsewhere/'CAN-Scope-v2-2.0.14.apk').read_bytes() and owner_apk.read_bytes()==owner
+    env['CAN_TEST_BAD_SIGNATURE']='1';assert android_run().returncode!=0;assert owner_apk.read_bytes()==owner
+    for key in ['CAN_TEST_BAD_SIGNATURE','CAN_ANDROID_DIST_DIR','CAN_ANDROID_RELEASE_KEYSTORE','CAN_ANDROID_RELEASE_KEY_ALIAS','CAN_ANDROID_RELEASE_STORE_PASS']:env.pop(key)
+    # The signing self-test itself, with fake tools: it passes, and a same-named APK in
+    # android/dist keeps its exact bytes whether the self-test passes or fails.
+    (project/'scripts').mkdir();shutil.copy(ROOT/'scripts/android-signing-check.sh',project/'scripts/android-signing-check.sh')
+    def signing_check():return subprocess.run(['bash',str(project/'scripts/android-signing-check.sh')],env=env,capture_output=True,text=True)
+    result=signing_check();assert result.returncode==0,result.stdout+result.stderr
+    assert 'Key rotation signing OK' in result.stdout and 'Wrong password fails' in result.stdout
+    assert owner_apk.read_bytes()==owner and sorted(p.name for p in (android/'dist').iterdir())==['CAN-Scope-v2-2.0.14.apk','CAN-Scope-v2-debug.apk']
+    env['CAN_TEST_BAD_SIGNATURE']='1';result=signing_check();assert result.returncode!=0
+    assert owner_apk.read_bytes()==owner and sorted(p.name for p in (android/'dist').iterdir())==['CAN-Scope-v2-2.0.14.apk','CAN-Scope-v2-debug.apk']
+    env.pop('CAN_TEST_BAD_SIGNATURE')
+    # Without an APK there the self-test also leaves none behind.
+    owner_apk.unlink();assert signing_check().returncode==0;assert not owner_apk.exists()
+print('PASS: ASCII firmware cache, saved sdkconfig migration, concurrent build exclusion, stale class/DEX removal, publish only after signature verification, release signing from the environment (with key rotation), and a signing self-test that never touches android/dist.')
 
 # Launcher black box: no real Python environment, Qt process or installer runs.
 with tempfile.TemporaryDirectory(prefix='can-launch-check-') as temp:

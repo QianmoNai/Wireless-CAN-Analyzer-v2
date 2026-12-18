@@ -4,7 +4,7 @@
 
 每次发布完整套件，必须提供可安装或可运行的附件：
 
-1. Android：已签名、可直接安装的 APK，沿用现有签名以支持升级。正式签名和密钥轮换见 [ANDROID_SIGNING.md](ANDROID_SIGNING.md)。
+1. Android：已签名、可直接安装的 APK，沿用现有签名以支持升级。签名密钥的备份和 CI 设置见 [ANDROID_SIGNING.md](ANDROID_SIGNING.md)，换新密钥（密钥轮换）是其中的可选步骤。
 2. Linux：包含完整依赖目录的 x64 TAR.GZ，保留可执行权限。
 3. Windows：包含 EXE 和完整依赖目录的 x64 ZIP。
 4. ESP32-C5（v2）：包含 bootloader、分区表、应用 BIN、实际 flash_args、Linux/Windows 烧录脚本及中文地址说明的 ZIP。不能只提供 ELF 或源码；只采用 C5 构建的 `flash_args`（bootloader 偏移不同于 S3）；所有脚本必须显式 `--chip esp32c5` 并保留工具的芯片校验，不得使用 `--force` 绕过。不复用 v1 镜像、烧录地址或下载入口。默认分段烧录保留 NVS。
