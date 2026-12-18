@@ -20,6 +20,26 @@ public class ThemeColorsTest {
   check(ThemeColors.darkBackground(gray,"#65E6CB")==0x1C1C1E,"gray background");
   check(ThemeColors.darkBackground(tinted,"#65E6CB")==0x050C0A,"tinted background matches CSS");
   check(ThemeColors.darkBackground(ThemeColors.normalizeAppearance("{}"),"#65E6CB")==0,"black background");
-  System.out.println("PASS: accent/appearance normalisation, AA ink matching the WebView, dark surface variants.");
+  // Native top bar under glass continues the page's accent wash (interface.css --glass-wash).
+  String strong=ThemeColors.normalizeAppearance(null),light=ThemeColors.normalizeAppearance("{\"glass\":\"light\"}");
+  check(ThemeColors.glassWash(strong)==0.46&&ThemeColors.glassWash(light)==0.30,"wash per glass level");
+  check(ThemeColors.glassWash(ThemeColors.normalizeAppearance("{\"contrast\":\"high\"}"))==0.22,"high contrast: weaker wash");
+  check(ThemeColors.glassBar(ThemeColors.normalizeAppearance("{\"glass\":\"off\"}"),"#65E6CB",0xF2F2F7).length==0,"glass off: flat bar");
+  int[] bar=ThemeColors.glassBar(strong,"#65E6CB",0xF2F2F7);
+  // Top row of the page measured in Chromium (light, strong, default accent): left (189,237,230), middle surface.
+  int left=bar[0];check(Math.abs(((left>>16)&255)-189)<=2&&Math.abs(((left>>8)&255)-237)<=2&&Math.abs((left&255)-230)<=2,"left stop matches the page");
+  check(bar.length==5&&bar[2]==0xF2F2F7&&bar[3]==0xF2F2F7,"middle of the bar is the plain surface");
+  // Tabs on the glass bar keep their text colours: the plate under them is as opaque as needed
+  // (review on PR 55: #AEAEB2 fell to 3.25:1 on gray + cyan + strong).
+  for(String accent:new String[]{"#65E6CB","#FFFFFF","#000000","#AF52DE"})for(String look:new String[]{"{\"darkSurface\":\"gray\"}","{}","{\"darkSurface\":\"tinted\"}"}){
+   String app=ThemeColors.normalizeAppearance(look);int bg=ThemeColors.darkBackground(app,accent),surface=bg,raised=ThemeColors.darkRaised(app,accent);
+   int[] colors=ThemeColors.glassBar(app,accent,bg);int secondary=0xAEAEB2,ink=ThemeColors.ink(accent,0x1C1C1E,4.5);
+   for(int fill:new int[]{surface,raised}){
+    double a=ThemeColors.plateAlpha(new int[]{secondary,ink},fill,colors,0.3);
+    for(int c:colors)for(int text:new int[]{secondary,ink})check(ThemeColors.contrast(text,ThemeColors.composite(fill,a,c))>=Math.min(4.5,ThemeColors.contrast(text,fill))-1e-9,"tab text readable on glass plate "+accent+look);
+   }
+  }
+  check(ThemeColors.plateAlpha(new int[]{0x000000},0xFFFFFF,new int[]{0xFFFFFF},0.3)==0.3,"no wash: plate as clear as allowed");
+  System.out.println("PASS: accent/appearance normalisation, AA ink matching the WebView, dark surface variants, glass top bar.");
  }
 }

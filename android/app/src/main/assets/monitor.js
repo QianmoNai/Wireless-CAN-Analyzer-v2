@@ -725,7 +725,11 @@ window.applyAppAppearance(readStoredAppearance(),{persist:false});
 function syncDarkSurfaceAvailability(){const light=resolveThemeMode(currentThemeMode||'auto')!=='dark',group=document.getElementById('darkSurfaceControl'),hint=document.getElementById('darkSurfaceHint');if(group)group.classList.toggle('theme-inactive',light);if(hint)hint.hidden=!light}
 window.addEventListener('can-theme-change',syncDarkSurfaceAvailability);
 syncDarkSurfaceAvailability();
-try{const m=window.matchMedia&&window.matchMedia('(prefers-reduced-transparency: reduce)');if(m&&typeof m.addEventListener==='function')m.addEventListener('change',()=>window.applyAppAppearance(currentAppearance,{persist:false}))}catch(e){}
+// The native top bars follow the same switch: the visible page reports it (home.js does the same), read live,
+// at load, when shown again and on change, so a device page open while it changes updates them at once.
+function reportReducedTransparency(){if(document.visibilityState==='hidden')return;const n=native();if(n&&typeof n.reducedTransparency==='function'){try{n.reducedTransparency(systemReducesTransparency())}catch(e){}}}
+try{const m=window.matchMedia&&window.matchMedia('(prefers-reduced-transparency: reduce)');if(m&&typeof m.addEventListener==='function')m.addEventListener('change',()=>{window.applyAppAppearance(currentAppearance,{persist:false});reportReducedTransparency()})}catch(e){}
+document.addEventListener('visibilitychange',reportReducedTransparency);reportReducedTransparency();
 window.createIosSegmented=function(selectEl,ariaLabel){
  if(!selectEl||selectEl._iosSegmented)return selectEl&&selectEl._syncSegmented||(()=>{});
  selectEl.classList.add('ios-segmented-native');

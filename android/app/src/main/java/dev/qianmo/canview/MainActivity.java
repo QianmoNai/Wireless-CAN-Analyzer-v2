@@ -50,13 +50,43 @@ public class MainActivity extends Activity {
         int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         return "dark".equals(themeMode) || ("auto".equals(themeMode) && night == Configuration.UI_MODE_NIGHT_YES);
     }
+    /** MIUI and other skins recolor views in system dark mode; the app draws its own themes, so opt out everywhere. */
+    @SuppressWarnings("deprecation")
+    static void keepOwnColors(View view){
+        if(Build.VERSION.SDK_INT>=29)view.setForceDarkAllowed(false);
+        if(view instanceof WebView){
+            WebSettings settings=((WebView)view).getSettings();
+            if(Build.VERSION.SDK_INT>=33)settings.setAlgorithmicDarkeningAllowed(false);
+            else if(Build.VERSION.SDK_INT>=29)settings.setForceDark(WebSettings.FORCE_DARK_OFF);
+        }
+    }
     private int surfaceColor() { return darkTheme() ? 0xFF000000 | ThemeColors.darkBackground(themeAppearance, themeAccent) : SURFACE; }
     private int raisedColor() { return darkTheme() ? 0xFF000000 | ThemeColors.darkRaised(themeAppearance, themeAccent) : Color.WHITE; }
     private int accentColor() { return 0xFF000000 | ThemeColors.ink(themeAccent, darkTheme() ? 0x1C1C1E : 0xFFFFFF, 4.5); }
+    // Glass: the native top chrome (status bar and device tabs) continues the accent wash
+    // that the WebView paints at the top of the page, instead of a flat surface colour.
+    // The system 降低透明度 switch as the home page sees it (HomeBridge.reducedTransparency):
+    // glass is off in the native bars meanwhile, and the saved choice is kept.
+    private volatile boolean systemReducedTransparency;
+    private int[] glassBarColors() {
+        if (systemReducedTransparency) return new int[0];
+        int[] colors = ThemeColors.glassBar(themeAppearance, themeAccent, surfaceColor() & 0xFFFFFF);
+        for (int i = 0; i < colors.length; i++) colors[i] |= 0xFF000000;
+        return colors;
+    }
+    // A left-to-right gradient is the same at every height, so the status bar (drawn
+    // from the window background) and the tab strip below it line up exactly.
+    private android.graphics.drawable.Drawable chromeBackground() {
+        int[] colors = glassBarColors();
+        return colors.length == 0 ? new android.graphics.drawable.ColorDrawable(surfaceColor())
+            : new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, colors);
+    }
     private void applyBarColors() {
         int surface = surfaceColor();
         Window window = getWindow();
-        window.setStatusBarColor(surface);
+        boolean glass = glassBarColors().length > 0;
+        window.setBackgroundDrawable(chromeBackground());
+        window.setStatusBarColor(glass ? Color.TRANSPARENT : surface);
         window.setNavigationBarColor(surface);
         View decor = window.getDecorView();
         int lightBars = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
@@ -74,9 +104,14 @@ public class MainActivity extends Activity {
         view.evaluateJavascript("window.applyAppAccent && window.applyAppAccent(" + JSONObject.quote(themeAccent) +
             ",{persist:false});window.applyAppAppearance && window.applyAppAppearance(" + themeAppearance + ",{persist:false})", null);
     }
+    private void refreshChrome() {
+        applyBarColors();
+        rootLayout.setBackground(chromeBackground());
+        renderTabs();
+    }
     private void refreshTheme() {
         applyBarColors();
-        rootLayout.setBackgroundColor(surfaceColor());
+        rootLayout.setBackground(chromeBackground());
         if (home != null) applyWebTheme(home);
         for (DevicePanel panel : panels) applyWebTheme(panel.web);
         renderTabs();
@@ -121,6 +156,11 @@ public class MainActivity extends Activity {
         renderTabs();
     }
     private class ThemeBridge {
+        // The system 降低透明度 switch as the visible page (home or device) sees it, at load,
+        // when shown again and on change: the native bars follow it without a page switch.
+        @JavascriptInterface public void reducedTransparency(boolean reduced){
+            runOnUiThread(()->{if(reduced==systemReducedTransparency)return;systemReducedTransparency=reduced;refreshChrome();});
+        }
         @JavascriptInterface public String getLanguage() { return languageJson(); }
         @JavascriptInterface public void setLanguage(String value) {
             String next = I18n.normalizePreference(value);
@@ -231,8 +271,8 @@ public class MainActivity extends Activity {
         themeAppearance = ThemeColors.normalizeAppearance(getPreferences(MODE_PRIVATE).getString(APPEARANCE_PREFERENCE, null));
         languagePreference = I18n.normalizePreference(getPreferences(MODE_PRIVATE).getString(LANGUAGE_PREFERENCE, I18n.AUTO));
         applyBarColors();
-        rootLayout=new LinearLayout(this);rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(surfaceColor());
+        rootLayout=new LinearLayout(this);rootLayout.setOrientation(LinearLayout.VERTICAL);keepOwnColors(rootLayout);keepOwnColors(getWindow().getDecorView());
+        rootLayout.setBackground(chromeBackground());
         rootLayout.setOnApplyWindowInsetsListener((view,insets)->{
             if(Build.VERSION.SDK_INT>=30){
                 int types=chartFullscreen?WindowInsets.Type.displayCutout():WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout();
@@ -281,7 +321,7 @@ public class MainActivity extends Activity {
         return "text/html";
     }
     private void createHome(){
-        home=new WebView(this);home.setBackgroundColor(surfaceColor());
+        home=new WebView(this);home.setBackgroundColor(surfaceColor());keepOwnColors(home);
         home.getSettings().setJavaScriptEnabled(true);home.getSettings().setDomStorageEnabled(true);home.getSettings().setAllowFileAccess(false);home.getSettings().setAllowContentAccess(false);
         home.addJavascriptInterface(new HomeBridge(),"HomeAndroid");
         home.setWebViewClient(new WebViewClient(){
@@ -479,7 +519,17 @@ public class MainActivity extends Activity {
         button.setTextColor(active ? accentColor() : secondary);
         GradientDrawable shape = new GradientDrawable();
         int selectedColor = raisedColor();
-        shape.setColor(active ? selectedColor : surfaceColor());
+        // Under glass the tabs sit on translucent plates over the tinted strip, only as clear
+        // as their text colours allow (as readable as on the plain bar, up to 4.5:1).
+        int[] bar = glassBarColors();
+        int fill = active ? selectedColor : surfaceColor();
+        if (bar.length > 0) {
+            int[] colors = new int[bar.length];
+            for (int i = 0; i < bar.length; i++) colors[i] = bar[i] & 0xFFFFFF;
+            double alpha = ThemeColors.plateAlpha(new int[]{secondary & 0xFFFFFF, accentColor() & 0xFFFFFF}, fill & 0xFFFFFF, colors, active ? 0.6 : 0.3);
+            fill = (fill & 0xFFFFFF) | ((int) Math.round(alpha * 255) << 24);
+        }
+        shape.setColor(fill);
         shape.setCornerRadius(dp(13));
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x19000000 | (accentColor() & 0xFFFFFF)), shape, null));
         return button;
@@ -1528,6 +1578,7 @@ public class MainActivity extends Activity {
         history=new ReconnectHistory(getPreferences(MODE_PRIVATE).getString("last_success_address_"+slot,""),getPreferences(MODE_PRIVATE).getString("last_success_name_"+slot,"ESP32-CAN"));
         origin = slot == 1 ? "https://app.local/" : "https://channel-" + slot + ".local/";
         web = new WebView(MainActivity.this);
+        keepOwnColors(web);
         web.setBackgroundColor(surfaceColor());
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
