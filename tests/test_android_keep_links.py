@@ -1,0 +1,44 @@
+"""Android keeps device links across window changes that are not the user leaving the app.
+
+Without these configChanges, split screen, folding/unfolding, freeform resizing
+and a system language change recreate MainActivity, which closes every BLE/LAN
+link and drops the monitor history. This guards the manifest flags, the
+language refresh in onConfigurationChanged, the keep-screen-on hold while a
+device is linked, and the export picker grace period in onStop.
+"""
+from pathlib import Path
+import re
+
+root = Path(__file__).resolve().parents[1]
+manifest = (root / 'android/app/src/main/AndroidManifest.xml').read_text(encoding='utf-8')
+source = (root / 'android/app/src/main/java/dev/qianmo/canview/MainActivity.java').read_text(encoding='utf-8')
+
+flags = set(re.search(r'android:name="dev\.qianmo\.canview\.MainActivity"[^>]*android:configChanges="([^"]+)"', manifest).group(1).split('|'))
+for flag in ('orientation', 'screenSize', 'smallestScreenSize', 'screenLayout', 'keyboardHidden', 'uiMode', 'locale', 'layoutDirection'):
+    assert flag in flags, f'configChanges lacks {flag}'
+# Density and font scale change dp/sp sizes built in Java; let those recreate.
+assert 'density' not in flags and 'fontScale' not in flags
+
+start = source.index('@Override public void onConfigurationChanged(')
+body = source[start:source.index('\n', start)]
+assert 'systemLanguage()' in body and 'refreshLanguage()' in body, 'a system language change must refresh page text'
+assert 'renderTabs()' in body, 'a size change must redraw the tab strip'
+
+start = source.index('void updateScreenHold()')
+hold = source[start:source.index('\n    }', start)]
+assert 'firmwareOta != null' in hold and 'p.ready' in hold and 'p.gatt != null' in hold
+assert 'FLAG_KEEP_SCREEN_ON' in hold
+# Every other place leaves the flag to updateScreenHold so the OTA end cannot clear it under a live link.
+outside = source[:start] + source[start + len(hold):]
+assert 'FLAG_KEEP_SCREEN_ON' not in outside, 'only updateScreenHold may set or clear FLAG_KEEP_SCREEN_ON'
+state = source[source.index('void state(String value, String message)'):]
+state = state[:state.index('\n    }')]
+assert 'updateScreenHold()' in state
+
+start = source.index('@Override protected void onStop()')
+stop = source[start:source.index('@Override protected void onDestroy()', start)]
+assert 'exportPickerOpen' in stop and 'releaseMotor(' in stop and 'EXPORT_PICKER_GRACE_MS' in stop
+assert 'updateScreenHold()' in stop
+assert re.search(r'exportPickerOpen=true;startActivityForResult\(intent,EXPORT_CONFIG\)', source)
+assert 'if(request==EXPORT_CONFIG)exportPickerOpen=false;' in source
+print('Android keep links: window changes keep links, screen stays on while linked, export picker grace PASS')
