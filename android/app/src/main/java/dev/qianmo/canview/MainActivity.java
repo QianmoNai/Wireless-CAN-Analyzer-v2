@@ -116,8 +116,8 @@ public class MainActivity extends Activity {
         } catch (JSONException ignored) {}
     }
     private String lastSystemLanguage = "";
-    /** True while the app's own config export picker is in front: links stay open, motor control is released. */
-    private boolean exportPickerOpen;
+    /** Open while the app's own config export picker is in front: links stay open, motor control is released. */
+    private final PickerGrace exportPicker = new PickerGrace();
     private static final long EXPORT_PICKER_GRACE_MS = 120000;
     /** Keep the screen on while a device is linked or a firmware update runs, so a screen timeout does not end a capture. */
     void updateScreenHold() {
@@ -518,7 +518,7 @@ public class MainActivity extends Activity {
                         if(manualResumePanel==p)manualResumePanel=null;
                         finishReconnectAttempt(p,false,"设备已移除");p.clearReconnectHistory();
                         p.shutdown();content.removeView(p.web);panels.remove(p);
-                        if(panels.isEmpty())createChannel(1);saveChannels();showHome();
+                        if(panels.isEmpty())createChannel(1);saveChannels();updateScreenHold();showHome();
                     }).setNegativeButton("取消",null),true);return true;
             });
             tabs.addView(tab,new LinearLayout.LayoutParams(-2,-2));
@@ -602,7 +602,7 @@ public class MainActivity extends Activity {
         reconnectMessage=result.toString();publishReconnectStatus();
     }
     private void cancelReconnect(String reason){reconnectGate.cancel();reconnectLaunching=false;reconnectAttempts.clear();reconnectMessage=reason;publishReconnectStatus();}
-    @Override protected void onStart(){super.onStart();foreground=true;reconnectGate.foreground();}
+    @Override protected void onStart(){super.onStart();foreground=true;exportPicker.returned();reconnectGate.foreground();}
     @Override protected void onResume(){super.onResume();if(foreground){DevicePanel p=manualResumePanel;manualResumePanel=null;if(p!=null&&panels.contains(p)&&!p.closed)p.beginScan();resumeReconnect();}}
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
         super.onRequestPermissionsResult(request,permissions,results);
@@ -624,7 +624,7 @@ public class MainActivity extends Activity {
         if(appUpdater.onActivityResult(request,result,data))return;
         if(request==RECONNECT_ENABLE){if(!reconnectGate.waiting(ReconnectHistory.Gate.ENABLE)){publishReconnectStatus();return;}if(reconnectGate.result(ReconnectHistory.Gate.ENABLE,result==RESULT_OK)){if(foreground)resumeReconnect();}else cancelReconnect("已取消开启蓝牙或连接请求，点击连接可重试");return;}
         if(request==FIRMWARE_PICK){int operation=firmwarePickOperation;firmwarePickOperation=0;firmwarePicked(operation,result==RESULT_OK&&data!=null?data.getData():null);return;}
-        if(request==EXPORT_CONFIG)exportPickerOpen=false;
+        if(request==EXPORT_CONFIG)exportPicker.closed();
         if(request==EXPORT_CONFIG||request==IMPORT_CONFIG){
             if(result!=RESULT_OK||data==null||data.getData()==null){configGeneration++;exportText=null;configNotice("已取消，当前配置未改变",false);return;}
             if(request==EXPORT_CONFIG)writeExport(data.getData());else readImport(data.getData());return;
@@ -642,12 +642,13 @@ public class MainActivity extends Activity {
         if(!manualPermissionWaiting&&!manualEnableWaiting){permissionPanel=null;manualResumePanel=null;}
         if(!hostWifiPermissionWaiting)finishHostWifi(null,"App 已进入后台，Wi-Fi 扫描已取消");
         super.onStop();
+        final int pickerTicket=exportPicker.leave();
         for(DevicePanel p:panels){
             if(p.networkBusy()){int session=p.generation;ui.postDelayed(()->{if(!foreground&&session==p.generation){p.disconnectDevice();p.state("idle","配网界面已关闭，请重新连接");}},65000);}
             // Saving an exported config opens the system file picker over this
             // Activity; keep the links (motor control is released) unless the
             // user leaves the picker for somewhere else.
-            else if(exportPickerOpen){int session=p.generation;p.releaseMotor("正在保存配置，已停机");ui.postDelayed(()->{if(!foreground&&session==p.generation){p.disconnectDevice();p.state("idle","App 已进入后台，请重新连接");}},EXPORT_PICKER_GRACE_MS);}
+            else if(pickerTicket>=0){int session=p.generation;p.releaseMotor("正在保存配置，已退出接管");ui.postDelayed(()->{if(!foreground&&session==p.generation&&exportPicker.holds(pickerTicket)){p.disconnectDevice();p.state("idle","App 已进入后台，请重新连接");}},EXPORT_PICKER_GRACE_MS);}
             else{p.disconnectDevice();p.state("idle","App 已进入后台，请重新连接");}
         }
         updateScreenHold();
@@ -761,8 +762,8 @@ public class MainActivity extends Activity {
             try{
                 JSONObject backup=new JSONObject();backup.put("format","can-scope-config");backup.put("version",1);backup.put("exportedAt",java.time.Instant.now().toString());backup.put("channels",configs);exportText=backup.toString(2);
                 Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json");
-                intent.putExtra(Intent.EXTRA_TITLE,"CAN-Scope-config-"+java.time.LocalDate.now()+".json");exportPickerOpen=true;startActivityForResult(intent,EXPORT_CONFIG);configNotice("请选择配置文件保存位置",true);
-            }catch(Exception e){exportText=null;exportPickerOpen=false;configNotice("无法导出："+e.getMessage(),false);}return;
+                intent.putExtra(Intent.EXTRA_TITLE,"CAN-Scope-config-"+java.time.LocalDate.now()+".json");exportPicker.opened();startActivityForResult(intent,EXPORT_CONFIG);configNotice("请选择配置文件保存位置",true);
+            }catch(Exception e){exportText=null;exportPicker.closed();configNotice("无法导出："+e.getMessage(),false);}return;
         }
         DevicePanel p=source.get(index);
         // Selected metadata may describe a failed attempt. Only the separate
@@ -1045,7 +1046,9 @@ public class MainActivity extends Activity {
         lanConnecting=true;state("connecting","正在连接局域网设备…");networkState();
         final int lanSession=generation;
         LanTransport next=new LanTransport(new LanTransport.Listener(){
-            public void connected(LanTransport source){main.post(()->{if(!LanWriteSlot.current(source,lanSession,lan,generation)||closed||!foreground){source.close();return;}synchronized(transportLock){ready=true;lanConnecting=false;}state("ready","局域网已连接 · "+networkIp);networkState();scheduleReceiveDrain();});}
+            public void connected(LanTransport source){main.post(()->{if(!LanWriteSlot.current(source,lanSession,lan,generation)||closed){source.close();return;}
+                // Behind the export picker the link may complete; elsewhere in the background it is released fully so it can be reconnected.
+                if(!foreground&&!exportPicker.open()){disconnectDevice();state("idle","App 已进入后台，请重新连接");return;}synchronized(transportLock){ready=true;lanConnecting=false;}state("ready","局域网已连接 · "+networkIp);networkState();scheduleReceiveDrain();});}
             public void packet(LanTransport source,byte[] packet){
                 long arrived=SystemClock.elapsedRealtime();
                 lanIngress.receive(source,lanSession,packet,arrived);

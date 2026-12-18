@@ -37,8 +37,23 @@ assert 'updateScreenHold()' in state
 
 start = source.index('@Override protected void onStop()')
 stop = source[start:source.index('@Override protected void onDestroy()', start)]
-assert 'exportPickerOpen' in stop and 'releaseMotor(' in stop and 'EXPORT_PICKER_GRACE_MS' in stop
+assert 'exportPicker.leave()' in stop and 'releaseMotor(' in stop and 'EXPORT_PICKER_GRACE_MS' in stop
+# A delayed disconnect only fires for the picker visit that scheduled it (PickerGraceTest covers the tickets).
+assert 'exportPicker.holds(pickerTicket)' in stop
 assert 'updateScreenHold()' in stop
-assert re.search(r'exportPickerOpen=true;startActivityForResult\(intent,EXPORT_CONFIG\)', source)
-assert 'if(request==EXPORT_CONFIG)exportPickerOpen=false;' in source
+assert re.search(r'exportPicker\.opened\(\);startActivityForResult\(intent,EXPORT_CONFIG\)', source)
+assert 'if(request==EXPORT_CONFIG)exportPicker.closed();' in source
+start = source.index('@Override protected void onStart()')
+assert 'exportPicker.returned()' in source[start:source.index('\n', start)]
+# The release reason is shown even when the stop write failed, so it must not claim the motor stopped.
+assert '已停机' not in stop
+
+# A LAN handshake finishing behind the picker completes; elsewhere in the background it is fully released.
+start = source.index('public void connected(LanTransport source)')
+connected = source[start:source.index('public void packet(', start)]
+assert '!foreground&&!exportPicker.open()' in connected and 'disconnectDevice()' in connected
+
+# Closing a device tab re-evaluates the screen hold (the last linked device may be gone).
+start = source.index('.setPositiveButton("关闭"')
+assert 'updateScreenHold()' in source[start:source.index('.setNegativeButton(', start)]
 print('Android keep links: window changes keep links, screen stays on while linked, export picker grace PASS')
