@@ -3,6 +3,7 @@ import asyncio
 from collections import deque
 from dataclasses import dataclass
 import json
+import logging
 import re
 import time
 from .protocol import TX_CANCELLED_STATUS, tx_cancelled, WriteRefused, packet, u32, setting_command, can_command, ipv4, device_settings_command, device_settings_status, ble_pairing_command, ble_pairing_status, wifi_commands
@@ -12,6 +13,11 @@ from .polling_status import message as polling_message
 from .i18n import raw
 from . import motor_control as mc
 from . import host_wifi
+
+LOG = logging.getLogger('can_scope')
+# A worker that fails more than this often within the window is not restarted again.
+WORKER_RESTARTS = 3
+WORKER_FAILURE_WINDOW = 60
 
 FIRMWARE_COMMANDS = ('firmwareUpdate', 'usbFlash')
 
@@ -111,6 +117,7 @@ class Channel:
         self.deliveries = {}
         self.delivery_token = 0
         self.tasks = []
+        self.task_failures = deque()
         self.closed = False
         self.busy = False
         self.current = None
@@ -148,10 +155,34 @@ class Channel:
         self.wifi_diagnostics = WifiDiagnostics(self, log, slot)
 
     def start(self):
-        self.tasks = [asyncio.create_task(self.owner()), asyncio.create_task(self.flush()), asyncio.create_task(self.maintenance()),
-                      asyncio.create_task(self.control_loop())]
+        for worker in (self.owner, self.flush, self.maintenance, self.control_loop):
+            self.spawn(worker)
         if self.wifi_diagnostics:
-            self.tasks.append(asyncio.create_task(self.wifi_diagnostics.run()))
+            self.spawn(self.wifi_diagnostics.run)
+
+    def spawn(self, worker):
+        task = asyncio.create_task(worker(), name=f'channel {worker.__name__}')
+        self.tasks.append(task)
+        task.add_done_callback(lambda done: self.worker_stopped(done, worker))
+        return task
+
+    def worker_stopped(self, task, worker):
+        """A background worker ended on its own: log it, restart it, tell the user."""
+        if task in self.tasks:
+            self.tasks.remove(task)
+        if self.closed or task.cancelled() or task.exception() is None:
+            return
+        exc = task.exception()
+        LOG.error('channel worker %s stopped', worker.__name__, exc_info=(type(exc), exc, exc.__traceback__))
+        now = time.monotonic()
+        while self.task_failures and now - self.task_failures[0] > WORKER_FAILURE_WINDOW:
+            self.task_failures.popleft()
+        self.task_failures.append(now)
+        if len(self.task_failures) > WORKER_RESTARTS:
+            self.emit('error', dict(message='后台任务反复出错，已停止自动恢复；请删除设备后重新添加。详情已写入日志'))
+            return
+        self.spawn(worker)
+        self.emit('error', dict(message='后台任务出错，已自动恢复；详情已写入日志'))
 
     def next_token(self):
         self.token = (self.token + 1) & 0x7fffffff

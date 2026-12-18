@@ -22,6 +22,7 @@ from .engine import Channel
 from .connection_store import load_connection, save_connection
 from . import __version__
 from . import csv_export
+from . import fault_log
 from . import i18n
 from .i18n import tr
 
@@ -135,6 +136,8 @@ def accent_on(accent):
 class Runtime(QObject):
     message = Signal(int, str, str)
     removed = Signal(int, str, bool)
+    # An error no channel caught (asyncio task, callback): logged, then shown in the window.
+    fault = Signal()
     def __init__(self, folder):
         super().__init__()
         self.folder = folder
@@ -142,6 +145,7 @@ class Runtime(QObject):
         self.channels = {}
         self.removals = {}
         self.loop = asyncio.new_event_loop()
+        self.loop.set_exception_handler(fault_log.loop_handler(self.fault.emit))
         self.thread = threading.Thread(target=self.loop.run_forever, name='CAN transports', daemon=True)
         self.thread.start()
 
@@ -233,6 +237,9 @@ class LocalOnly(QWebEngineUrlRequestInterceptor):
         info.block(not allowed)
 
 
+JS_ERROR_LIMIT = 100
+
+
 class Page(QWebEnginePage):
     def __init__(self, profile, parent, entry='index.html'):
         super().__init__(profile, parent)
@@ -244,7 +251,11 @@ class Page(QWebEnginePage):
     def javaScriptConsoleMessage(self, level, message, line, source):
         # No payloads or credentials are printed to the terminal.
         if level == QWebEnginePage.JavaScriptConsoleMessageLevel.ErrorMessageLevel:
-            self.parent().js_errors.append((Path(source).name, line, message))
+            errors = self.parent().js_errors
+            # Kept for the smoke report and the log; a page that keeps failing must not grow it forever.
+            if len(errors) < JS_ERROR_LIMIT:
+                errors.append((Path(source).name, line, message))
+                fault_log.LOG.error('page error %s:%s %s', Path(source).name, line, message[:160])
 
 
 # App-wide settings, changed from a device page's 应用设置 or from the home page's own 应用设置.
@@ -454,6 +465,8 @@ def dropped_firmware(mime):
 
 class Window(QMainWindow):
     csv_finished = Signal(int, object, str, str)
+    # Uncaught exception anywhere in the app (thread-safe: emitted from any thread).
+    fault = Signal()
     def __init__(self, folder, smoke=False, diagnostic_log=None, system_language='zh'):
         super().__init__()
         # Interface language: saved choice (auto / zh / en); auto follows the
@@ -505,6 +518,9 @@ class Window(QMainWindow):
         self.runtime.diagnostic_log = diagnostic_log
         self.runtime.message.connect(self.deliver)
         self.runtime.removed.connect(self.channel_removed)
+        self.log_path = None
+        self.fault.connect(self.background_fault)
+        self.runtime.fault.connect(self.background_fault)
         self.tabs = QTabWidget()
         self.tabs.currentChanged.connect(self.channel_changed)
         self.setCentralWidget(self.tabs)
@@ -1348,6 +1364,15 @@ class Window(QMainWindow):
         elif kind == 'error':
             show_status(self, json.loads(payload)['message'], 8000)
 
+    @Slot()
+    def background_fault(self):
+        if self.closing:
+            return
+        if self.log_path:
+            show_status(self, '程序后台出错，详情已写入日志：' + str(self.log_path), 15000)
+        else:
+            show_status(self, '程序后台出错，已尝试继续运行', 15000)
+
     DROP_EVENTS = (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop)
 
     def eventFilter(self, watched, event):
@@ -1631,6 +1656,8 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     if os.name != 'nt':
         folder.chmod(0o700)
+    log_path = fault_log.setup(folder)
+    fault_log.LOG.info('CAN Scope Desktop %s started', __version__)
     diagnostic_log = None
     if options.wifi_diag_log:
         if sys.platform != 'linux' or options.smoke:
@@ -1640,12 +1667,15 @@ def main():
     # The smoke run checks the Chinese interface, so it does not follow the system language.
     system_language = 'zh' if options.smoke else i18n.system_language(QLocale.system().uiLanguages())
     window = Window(folder, bool(options.smoke), diagnostic_log, system_language)
+    window.log_path = log_path
+    restore_hooks = fault_log.install_hooks(window.fault.emit)
     window.show()
     if options.smoke:
         options.smoke.parent.mkdir(parents=True, exist_ok=True)
         from .smoke import run
         run(app, window, options.smoke)
     code = app.exec()
+    restore_hooks()
     if options.smoke:
         print("Smoke event loop exited", flush=True)
     # Destroy pages before profiles so Chromium releases its storage handles.
