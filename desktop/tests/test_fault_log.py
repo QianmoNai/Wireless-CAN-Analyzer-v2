@@ -166,5 +166,71 @@ class WorkerRestartTests(unittest.TestCase):
         self.assertNotIn('error', [kind for kind, _ in events])
 
 
+class OwnerGivenUpTests(unittest.TestCase):
+    def test_queued_and_later_upgrades_are_released(self):
+        events = []
+
+        async def scenario():
+            channel = Channel(lambda kind, data: events.append((kind, data)))
+
+            async def broken_owner():
+                await asyncio.sleep(0)
+                raise RuntimeError('owner failed')
+            channel.owner = broken_owner
+            # Queued before the worker gives up: an upgrade that never started.
+            channel.submit('usbFlash', ['firmware.bin', 7])
+            self.assertTrue(channel.ota_queued)
+            channel.start()
+            for _ in range(100):
+                await asyncio.sleep(.02)
+                if channel.owner_stopped:
+                    break
+            self.assertTrue(channel.owner_stopped)
+            self.assertFalse(channel.ota_queued)
+            self.assertTrue(channel.commands.empty())
+            # Submitted after the worker stopped: refused at once, nothing stays queued.
+            channel.submit('firmwareUpdate', ['firmware.bin', 8])
+            self.assertFalse(channel.ota_queued)
+            self.assertTrue(channel.commands.empty())
+            channel.submit('networkState', [])
+            channel.submit('subscribe', [])
+            channel.submit('subscribe', [])
+            await channel.close()
+
+        asyncio.run(scenario())
+        results = [data for kind, data in events if kind == 'otaResult']
+        self.assertEqual([r['operation'] for r in results], [7, 8])
+        self.assertTrue(all('后台任务已停止，升级未开始' in r['message'] for r in results))
+        errors = [data['message'] for kind, data in events if kind == 'error']
+        self.assertIn(GAVE_UP, errors)
+        # Repeated refusals are reported once, not once per command.
+        self.assertEqual(errors.count('后台任务已停止，请删除设备后重新添加'), 1)
+
+
+class DeliveryFailureTests(unittest.TestCase):
+    def test_failed_send_releases_its_lane_only(self):
+        sent = []
+        calls = []
+
+        def emit(kind, data):
+            calls.append(kind)
+            if len(calls) == 2:   # the first data batch never reaches the page
+                raise RuntimeError('signal failed')
+            sent.append(data['delivery'])
+
+        channel = Channel(emit)
+        channel.deliver_batch('control', [])          # still waiting for its receipt
+        with self.assertRaises(RuntimeError):
+            channel.deliver_batch('data', [{'hex': '00'}])
+        self.assertFalse(channel.ui_pending)
+        self.assertTrue(channel.control_pending)
+        self.assertEqual(list(channel.deliveries.values()), ['control'])
+        # The next data batch goes out instead of waiting forever.
+        channel.deliver_batch('data', [{'hex': '01'}])
+        self.assertTrue(channel.ui_pending)
+        self.assertEqual(sorted(channel.deliveries.values()), ['control', 'data'])
+        self.assertEqual(len(sent), 2)
+
+
 if __name__ == '__main__':
     unittest.main()

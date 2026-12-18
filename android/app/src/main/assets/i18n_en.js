@@ -322,6 +322,8 @@ window.CAN_I18N_EN={
 "原始编码器": "Raw encoder",
 "后台任务出错，已自动恢复；详情已写入日志": "A background task failed and was restarted. Details are in the log.",
 "后台任务反复出错，已停止自动恢复；请删除设备后重新添加。详情已写入日志": "A background task keeps failing, so it was not restarted again. Remove the device and add it again. Details are in the log.",
+"后台任务已停止，升级未开始": "Background task stopped; update not started",
+"后台任务已停止，请删除设备后重新添加": "Background task stopped. Remove the device and add it again.",
 "回零失败": "Homing failed",
 "回零状态": "Homing status",
 "堵转": "Stalled",

@@ -238,6 +238,7 @@ class LocalOnly(QWebEngineUrlRequestInterceptor):
 
 
 JS_ERROR_LIMIT = 100
+FAULT_NOTICE_SECONDS = 30
 
 
 class Page(QWebEnginePage):
@@ -251,11 +252,13 @@ class Page(QWebEnginePage):
     def javaScriptConsoleMessage(self, level, message, line, source):
         # No payloads or credentials are printed to the terminal.
         if level == QWebEnginePage.JavaScriptConsoleMessageLevel.ErrorMessageLevel:
-            errors = self.parent().js_errors
+            window = self.parent()
+            errors = window.js_errors
             # Kept for the smoke report and the log; a page that keeps failing must not grow it forever.
             if len(errors) < JS_ERROR_LIMIT:
                 errors.append((Path(source).name, line, message))
                 fault_log.LOG.error('page error %s:%s %s', Path(source).name, line, message[:160])
+            window.background_fault()
 
 
 # App-wide settings, changed from a device page's 应用设置 or from the home page's own 应用设置.
@@ -519,6 +522,7 @@ class Window(QMainWindow):
         self.runtime.message.connect(self.deliver)
         self.runtime.removed.connect(self.channel_removed)
         self.log_path = None
+        self.fault_shown = -FAULT_NOTICE_SECONDS
         self.fault.connect(self.background_fault)
         self.runtime.fault.connect(self.background_fault)
         self.tabs = QTabWidget()
@@ -1366,8 +1370,12 @@ class Window(QMainWindow):
 
     @Slot()
     def background_fault(self):
-        if self.closing:
+        # A fault that repeats (a page timer, a failing loop) must not keep
+        # overwriting the status bar: tell the user at most every 30 s.
+        now = time.monotonic()
+        if self.closing or now - self.fault_shown < FAULT_NOTICE_SECONDS:
             return
+        self.fault_shown = now
         if self.log_path:
             show_status(self, '程序后台出错，详情已写入日志：' + str(self.log_path), 15000)
         else:
