@@ -17,6 +17,7 @@ on:
       - 'android/app/src/main/AndroidManifest.xml'
       - 'android/app/src/main/res/**'
       - 'android/build.sh'
+      - 'android/signing/**'
       - '.github/workflows/checks.yml'
   pull_request:
     paths:
@@ -30,6 +31,7 @@ on:
       - 'android/app/src/main/AndroidManifest.xml'
       - 'android/app/src/main/res/**'
       - 'android/build.sh'
+      - 'android/signing/**'
       - '.github/workflows/checks.yml'
 
 permissions:
@@ -82,6 +84,8 @@ jobs:
     # only here; the host tests above compile the plain-Java helpers.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      HAS_RELEASE_KEY: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -92,11 +96,54 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" "platforms;android-35" > /dev/null
       - name: Build debug APK
         run: bash android/build.sh
+      - name: Release signing with throwaway keys
+        # A same-named APK already in android/dist must come through unchanged.
+        run: |
+          version="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/app/src/main/AndroidManifest.xml | head -n 1)"
+          placeholder="android/dist/CAN-Scope-v2-$version.apk"
+          printf 'existing release build\n' > "$placeholder"; before="$(sha256sum < "$placeholder")"
+          bash scripts/android-signing-check.sh
+          [ "$(sha256sum < "$placeholder")" = "$before" ] || { echo "the self-test changed $placeholder" >&2; exit 1; }
+          rm -f -- "$placeholder"
       - uses: actions/upload-artifact@v4
         with:
           name: android-debug-apk
           retention-days: 7
           path: android/dist/CAN-Scope-v2-debug.apk
+      # Release-signed APK: only outside pull requests and only when the owner
+      # has stored the release key as repository secrets (docs/ANDROID_SIGNING.md).
+      # The key is never generated here.
+      - name: Build release-signed APK
+        id: release
+        if: github.event_name != 'pull_request' && env.HAS_RELEASE_KEY == 'true'
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          OLD_KEYSTORE_B64: ${{ secrets.ANDROID_OLD_KEYSTORE_B64 }}
+          CAN_ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          CAN_ANDROID_RELEASE_STORE_PASS: ${{ secrets.ANDROID_RELEASE_STORE_PASS }}
+          CAN_ANDROID_RELEASE_KEY_PASS: ${{ secrets.ANDROID_RELEASE_KEY_PASS }}
+          CAN_ANDROID_OLD_STORE_PASS: ${{ secrets.ANDROID_OLD_STORE_PASS }}
+        run: |
+          umask 077
+          keys="$RUNNER_TEMP/android-keys"; mkdir -p "$keys"
+          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 -d > "$keys/release.jks"
+          export CAN_ANDROID_RELEASE_KEYSTORE="$keys/release.jks"
+          if [ -f android/signing/lineage ]; then
+            if [ -z "$OLD_KEYSTORE_B64" ]; then echo 'android/signing/lineage needs the ANDROID_OLD_KEYSTORE_B64 secret' >&2; exit 1; fi
+            printf '%s' "$OLD_KEYSTORE_B64" | base64 -d > "$keys/old.jks"
+            export CAN_ANDROID_OLD_KEYSTORE="$keys/old.jks" CAN_ANDROID_SIGNING_LINEAGE="$PWD/android/signing/lineage"
+          fi
+          bash android/build.sh
+          echo "apk=$(ls android/dist/CAN-Scope-v2-[0-9]*.apk)" >> "$GITHUB_OUTPUT"
+      - name: Remove release key files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/android-keys"
+      - uses: actions/upload-artifact@v4
+        if: steps.release.outcome == 'success'
+        with:
+          name: android-release-apk
+          retention-days: 7
+          path: ${{ steps.release.outputs.apk }}
 
   android-launch:
     # The host tests run the plain-Java helpers on the JVM, which accepts regex
