@@ -1079,6 +1079,7 @@ window.CAN_I18N_EN={
 "正在传输固件 {s0}%": "Transferring firmware {s0}%",
 "正在保存到 ESP32…": "Saving to ESP32…",
 "正在保存配置文件…": "Saving configuration file…",
+"正在保存配置，已停机": "Saving configuration, motor stopped",
 "正在停止后续发送，等待已提交分段的结果…": "Stopping further sends, waiting for results of submitted segments…",
 "正在停止查询，请等待停止确认或查询租约到期后重开": "Stopping polling. Wait for the stop confirmation or polling lease expiry before restarting.",
 "正在关闭以完成更新…": "Closing to finish the update…",
