@@ -217,6 +217,15 @@ function requestDictionary(){
  const current=document.currentScript;
  if(document.readyState==='loading'&&current&&!current.async&&!current.defer&&typeof document.write==='function'){
   document.write('<script src="'+DICTIONARY_URL.replace(/"/g,'&quot;')+'"><\/script>');
+  // A script written in while parsing has no error callback. By
+  // DOMContentLoaded it has either run or failed; if it failed, release the
+  // lock and try once more in the background. If that fails too, its error
+  // callback releases the lock, so choosing English again asks once more.
+  document.addEventListener('DOMContentLoaded',()=>{
+   if(dictionary!==null)return;
+   dictionaryRequested=false;
+   if((preference==='auto'?systemLanguage:preference)==='en')requestDictionary();
+  },{once:true});
   return;
  }
  const script=document.createElement('script');

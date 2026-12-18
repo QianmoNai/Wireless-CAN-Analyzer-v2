@@ -82,13 +82,14 @@ function lazyPage({host,readyState}){
  const window={CAN_SCOPE_LANGUAGE:host,dispatchEvent:e=>events.push(e.detail)};
  const head={appendChild:el=>appended.push(el)};
  const document={documentElement:{lang:'zh-CN'},head,readyState,currentScript:{src:'https://home.local/i18n.js',async:false,defer:false},
-  addEventListener(){},querySelectorAll:()=>[],write:html=>written.push(html),createElement:tag=>({tag,remove(){}})};
+  listeners:{},addEventListener(type,fn){(this.listeners[type]=this.listeners[type]||[]).push(fn)},querySelectorAll:()=>[],write:html=>written.push(html),createElement:tag=>({tag,remove(){}})};
  const ctx={window,document,localStorage:{getItem:()=>null,setItem(){},removeItem(){}},
   CustomEvent:class{constructor(type,init){this.type=type;this.detail=init&&init.detail}},console};
  vm.createContext(ctx);
  vm.runInContext('var window=this.window;'+fs.readFileSync(resolve(assets,'i18n.js'),'utf8'),ctx,{filename:'i18n.js'});
  const runDictionary=()=>vm.runInContext('var window=this.window;'+fs.readFileSync(resolve(assets,'i18n_en.js'),'utf8'),ctx,{filename:'i18n_en.js'});
- return {window,document,written,appended,events,runDictionary};
+ const loaded=()=>{document.readyState='interactive';document.currentScript=null;for(const fn of document.listeners.DOMContentLoaded||[])fn()};
+ return {window,document,written,appended,events,runDictionary,loaded};
 }
 {
  // Chinese: nothing is fetched, nothing is translated.
@@ -124,9 +125,44 @@ function lazyPage({host,readyState}){
  en.runDictionary();
  assert.equal(en.window.canI18n.language(),'en');assert.equal(en.window.canI18n.t('保存'),'Save');
 }
+{
+ // English before the page opened, but the dictionary written in fails to load:
+ // the page retries once in the background when it has loaded.
+ const en=lazyPage({host:{pref:'auto',system:'en'},readyState:'loading'});
+ assert.equal(en.written.length,1);
+ en.loaded();
+ assert.equal(en.appended.length,1,'retried after the parse-time load failed');
+ assert.equal(en.window.canI18n.language(),'zh');
+ en.runDictionary();en.appended[0].onload();
+ assert.equal(en.window.canI18n.language(),'en');assert.equal(en.window.canI18n.t('保存'),'Save');
+}
+{
+ // Both loads fail: switching to Chinese and back to English asks once more.
+ const en=lazyPage({host:{pref:'auto',system:'en'},readyState:'loading'});
+ en.loaded();assert.equal(en.appended.length,1);
+ en.appended[0].onerror();
+ en.window.setAppLanguage('zh');en.window.setAppLanguage('en');
+ assert.equal(en.appended.length,2,'a later switch to English retries');
+ en.window.setAppLanguage('en');assert.equal(en.appended.length,2,'still one request at a time');
+ en.runDictionary();
+ assert.equal(en.window.canI18n.language(),'en');
+}
+{
+ // The parse-time load worked: no second request.
+ const en=lazyPage({host:{pref:'auto',system:'en'},readyState:'loading'});
+ en.runDictionary();en.loaded();
+ assert.deepEqual(en.appended,[]);assert.equal(en.window.canI18n.language(),'en');
+}
+{
+ // It failed but the user picked Chinese meanwhile: nothing is fetched until English is chosen.
+ const zh=lazyPage({host:{pref:'auto',system:'en'},readyState:'loading'});
+ zh.window.applyAppLanguage('zh');zh.loaded();
+ assert.deepEqual(zh.appended,[]);
+ zh.window.applyAppLanguage('en');assert.equal(zh.appended.length,1);
+}
 for(const name of ['index.html','home.html']){
  const html=fs.readFileSync(resolve(assets,name),'utf8');
  assert.ok(html.includes('<script src="i18n.js"></script>'),name);
  assert.ok(!html.includes('i18n_en.js'),`${name} must not load the English dictionary up front`);
 }
-console.log('PASS: page translator matches shared samples; every entry translates; language follows host, choice and storage; the dictionary loads only for English.');
+console.log('PASS: page translator matches shared samples; every entry translates; language follows host, choice and storage; the dictionary loads only for English and is retried after a failed load.');
