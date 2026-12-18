@@ -17,6 +17,28 @@ def touch(root, name, data=b'x'):
     return path
 
 
+def make_elf(needed, cut=False):
+    """A minimal 64-bit shared object with a PT_DYNAMIC segment and no section headers."""
+    import struct
+    strtab = b'\0' + b''.join(n.encode() + b'\0' for n in needed)
+    offsets, at = [], 1
+    for n in needed:
+        offsets.append(at)
+        at += len(n) + 1
+    dynamic_at = 64 + 2 * 56
+    entries = [(1, o) for o in offsets] + [(5, 0), (10, len(strtab))]
+    if not cut:
+        entries.append((0, 0))
+    strtab_at = dynamic_at + 16 * len(entries)
+    entries = [(5, strtab_at) if tag == 5 else (tag, value) for tag, value in entries]
+    dynamic = b''.join(struct.pack('<qQ', tag, value) for tag, value in entries)
+    size = strtab_at + len(strtab)
+    header = struct.pack('<16sHHIQQQIHHHHHH', b'\x7fELF\x02\x01\x01' + b'\0' * 9, 3, 62, 1, 0, 64, 0, 0, 64, 56, 2, 64, 0, 0)
+    load = struct.pack('<IIQQQQQQ', 1, 5, 0, 0, 0, size, size, 0x1000)
+    dyn = struct.pack('<IIQQQQQQ', 2, 6, dynamic_at, dynamic_at, dynamic_at, len(dynamic), len(dynamic), 8)
+    return header + load + dyn + dynamic + strtab
+
+
 class FakeLinuxTree(unittest.TestCase):
     """A Linux-layout package with made-up link tables."""
 
@@ -125,6 +147,47 @@ class Readers(unittest.TestCase):
             self.assertIsInstance(names, list)
             self.assertTrue(all('.so' in n for n in names), names)
             self.assertIsNone(package_trim.elf_needed(b'MZ' + b'\0' * 64))
+
+
+    @unittest.skipIf(os.name == 'nt', 'ELF')
+    def test_reader_without_section_headers(self):
+        """Stripping the section headers leaves the loader's view, and the reader's, unchanged."""
+        import _ctypes
+        import struct
+        data = bytearray(Path(_ctypes.__file__).read_bytes())
+        names = package_trim.elf_needed(bytes(data))
+        if names is None:
+            self.skipTest('not a 64-bit ELF Python')
+        self.assertTrue(names)
+        struct.pack_into('<Q', data, 0x28, 0)  # e_shoff
+        struct.pack_into('<HH', data, 0x3c, 0, 0)  # e_shnum, e_shstrndx
+        self.assertEqual(package_trim.elf_needed(bytes(data)), names)
+        self.assertEqual(package_trim.elf_needed(make_elf(['libQt6Core.so.6', 'libc.so.6'])), ['libQt6Core.so.6', 'libc.so.6'])
+        self.assertIsNone(package_trim.elf_needed(make_elf(['libQt6Core.so.6'], cut=True)))
+        self.assertIsNone(package_trim.elf_needed(make_elf(['libQt6Core.so.6'])[:200]))
+
+    @unittest.skipIf(os.name == 'nt', 'ELF')
+    def test_trim_reads_binaries_without_section_headers(self):
+        """The real reader: an extension with no section headers still keeps the Qt libraries it links."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            touch(root, 'CAN-Scope', make_elf(['libc.so.6']))
+            touch(root, '_internal/PySide6/QtWebEngineWidgets.abi3.so', make_elf(['libQt6WebEngineWidgets.so.6']))
+            touch(root, '_internal/PySide6/Qt/lib/libQt6WebEngineWidgets.so.6', make_elf(['libQt6QuickWidgets.so.6']))
+            touch(root, '_internal/PySide6/Qt/lib/libQt6QuickWidgets.so.6', make_elf([]))
+            touch(root, '_internal/PySide6/Qt/lib/libQt6Charts.so.6', make_elf([]))
+            job = package_trim.Trim(root, 'linux')
+            job.libraries()
+            lib = root / '_internal/PySide6/Qt/lib'
+            self.assertTrue((lib / 'libQt6WebEngineWidgets.so.6').exists())
+            self.assertTrue((lib / 'libQt6QuickWidgets.so.6').exists())
+            self.assertFalse((lib / 'libQt6Charts.so.6').exists())
+            # A dynamic table the reader cannot follow keeps every library.
+            touch(root, '_internal/PySide6/QtWebEngineWidgets.abi3.so', make_elf(['libQt6WebEngineWidgets.so.6'], cut=True))
+            touch(root, '_internal/PySide6/Qt/lib/libQt6Charts.so.6', make_elf([]))
+            job = package_trim.Trim(root, 'linux')
+            job.libraries()
+            self.assertEqual(job.removed, [])
 
 
 if __name__ == '__main__':

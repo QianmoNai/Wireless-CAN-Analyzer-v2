@@ -13,7 +13,7 @@ QML, no PDF and no DevTools, and shows Chinese or English. ``trim`` deletes:
   the QML tree, QML debug / positioning / PDF / virtual keyboard plug-ins and the
   PySide6 modules nothing imports (QtOpenGL, QtPositioning, QtQuick, QtQuickWidgets);
 * every Qt library that no remaining binary links against, found by reading
-  ELF ``DT_NEEDED`` / PE import tables from the kept executables, Python
+  ELF ``DT_NEEDED`` (via the program headers) / PE import tables from the kept executables, Python
   extensions and plug-ins.  If any binary cannot be read, no library is removed.
 
 The packaged smoke test in desktop.yml starts the trimmed app afterwards.
@@ -41,25 +41,61 @@ REQUIRED = {
 
 
 def elf_needed(data):
-    """DT_NEEDED names of a 64-bit little-endian ELF file, or None if it is not one."""
+    """DT_NEEDED names of a 64-bit little-endian ELF file, or None if they cannot be confirmed.
+
+    The dynamic loader reads the dynamic segment through the program headers,
+    so this does too: section headers are optional and may be stripped while
+    the file still links against Qt.  A file whose dependencies cannot be
+    confirmed returns None, and the caller then keeps every library.
+    """
     if data[:4] != b'\x7fELF' or data[4] != 2 or data[5] != 1:
         return None
-    shoff = struct.unpack_from('<Q', data, 0x28)[0]
-    shentsize, shnum = struct.unpack_from('<HH', data, 0x3a)
-    sections = [struct.unpack_from('<IIQQQQIIQQ', data, shoff + i * shentsize) for i in range(shnum)]
-    names = []
-    for section in sections:
-        if section[1] != 6:  # SHT_DYNAMIC
-            continue
-        strtab = sections[section[6]]
-        for offset in range(section[4], section[4] + section[5], 16):
-            tag, value = struct.unpack_from('<qQ', data, offset)
-            if tag == 0:
+    try:
+        phoff = struct.unpack_from('<Q', data, 0x20)[0]
+        phentsize, phnum = struct.unpack_from('<HH', data, 0x36)
+        if not phnum or phentsize < 56:
+            return None
+        # (type, offset, vaddr, filesz) of each program header
+        segments = [struct.unpack_from('<I4xQQ8xQ', data, phoff + i * phentsize) for i in range(phnum)]
+        dynamic = [s for s in segments if s[0] == 2]  # PT_DYNAMIC
+        if not dynamic:
+            return []  # statically linked: the loader maps no libraries
+        if len(dynamic) > 1:
+            return None
+        _, offset, _, size = dynamic[0]
+        needed, strtab, strsz = [], None, None
+        for at in range(offset, offset + size - 15, 16):
+            tag, value = struct.unpack_from('<qQ', data, at)
+            if tag == 0:  # DT_NULL
                 break
-            if tag == 1:
-                start = strtab[4] + value
-                names.append(data[start:data.index(b'\0', start)].decode('utf-8'))
-    return names
+            if tag == 1:  # DT_NEEDED
+                needed.append(value)
+            elif tag == 5:  # DT_STRTAB (a virtual address)
+                strtab = value
+            elif tag == 10:  # DT_STRSZ
+                strsz = value
+        else:
+            return None  # no DT_NULL: the table is cut short
+        if not needed:
+            return []
+        if strtab is None:
+            return None
+        base = next((strtab - vaddr + off for kind, off, vaddr, filesz in segments
+                     if kind == 1 and vaddr <= strtab < vaddr + filesz), None)  # PT_LOAD
+        if base is None:
+            return None
+        names = []
+        for value in needed:
+            if strsz is not None and value >= strsz:
+                return None
+            start = base + value
+            end = data.find(b'\0', start)
+            if start >= len(data) or end < 0:
+                return None
+            names.append(data[start:end].decode('utf-8'))
+        return names
+    except (struct.error, UnicodeDecodeError):
+        return None
 
 
 def pe_imports(data):
