@@ -75,6 +75,10 @@ if sys.platform == 'win32':
         if candidate.exists():
             shutil.copy2(candidate, output / candidate.name)
             break
+# Drop what the app never loads: other UI languages, DevTools, QML, PDF and the
+# Qt libraries nothing links against. See package_trim.py.
+from package_trim import trim
+trim(output, 'win32' if sys.platform == 'win32' else 'linux')
 if sys.platform == 'linux':
     (output/'CAN-Scope').chmod(0o755)
     for helper in output.rglob('QtWebEngineProcess'):
