@@ -642,13 +642,15 @@ public class MainActivity extends Activity {
         if(!manualPermissionWaiting&&!manualEnableWaiting){permissionPanel=null;manualResumePanel=null;}
         if(!hostWifiPermissionWaiting)finishHostWifi(null,"App 已进入后台，Wi-Fi 扫描已取消");
         super.onStop();
-        final int pickerTicket=exportPicker.leave();
+        // Every timer below keeps this absence's number; coming back voids it.
+        final int away=exportPicker.leave();final boolean picker=exportPicker.open();
         for(DevicePanel p:panels){
-            if(p.networkBusy()){int session=p.generation;ui.postDelayed(()->{if(!foreground&&session==p.generation){p.disconnectDevice();p.state("idle","配网界面已关闭，请重新连接");}},65000);}
             // Saving an exported config opens the system file picker over this
             // Activity; keep the links (motor control is released) unless the
-            // user leaves the picker for somewhere else.
-            else if(pickerTicket>=0){int session=p.generation;p.releaseMotor("正在保存配置，已退出接管");ui.postDelayed(()->{if(!foreground&&session==p.generation&&exportPicker.holds(pickerTicket)){p.disconnectDevice();p.state("idle","App 已进入后台，请重新连接");}},EXPORT_PICKER_GRACE_MS);}
+            // user leaves the picker for somewhere else. Export is refused
+            // during Wi-Fi setup, and this grace takes priority over it.
+            if(picker){int session=p.generation;p.releaseMotor("正在保存配置，已退出接管");ui.postDelayed(()->{if(!foreground&&session==p.generation&&exportPicker.holds(away)){p.disconnectDevice();p.state("idle","App 已进入后台，请重新连接");}},EXPORT_PICKER_GRACE_MS);}
+            else if(p.networkBusy()){int session=p.generation;ui.postDelayed(()->{if(!foreground&&session==p.generation&&exportPicker.away(away)){p.disconnectDevice();p.state("idle","配网界面已关闭，请重新连接");}},65000);}
             else{p.disconnectDevice();p.state("idle","App 已进入后台，请重新连接");}
         }
         updateScreenHold();
@@ -752,6 +754,9 @@ public class MainActivity extends Activity {
     private void beginExport(){
         if(configBusy)return;
         for(DevicePanel p:panels)if(!p.pageReady){configNotice("设备仍在载入，请稍后重试",false);return;}
+        // Wi-Fi setup keeps its own background timer; an export picker on top
+        // of it would race that timer, so finish the setup first.
+        for(DevicePanel p:panels)if(p.networkBusy()){configNotice("请先完成 Wi-Fi 配置",false);return;}
         configNotice("正在收集所有设备配置…",true);final int operation=++configGeneration;
         ui.postDelayed(()->{if(operation==configGeneration&&configBusy&&exportText==null){configGeneration++;configNotice("读取配置超时，请重试",false);}},10000);
         collectExport(new ArrayList<>(panels),0,new JSONArray(),operation);

@@ -38,8 +38,18 @@ assert 'updateScreenHold()' in state
 start = source.index('@Override protected void onStop()')
 stop = source[start:source.index('@Override protected void onDestroy()', start)]
 assert 'exportPicker.leave()' in stop and 'releaseMotor(' in stop and 'EXPORT_PICKER_GRACE_MS' in stop
-# A delayed disconnect only fires for the picker visit that scheduled it (PickerGraceTest covers the tickets).
-assert 'exportPicker.holds(pickerTicket)' in stop
+# A delayed disconnect only fires for the absence that scheduled it (PickerGraceTest covers the numbers):
+# the export grace needs the same open picker, the Wi-Fi setup timer the same absence.
+assert 'exportPicker.holds(away)' in stop
+network = stop[stop.index('p.networkBusy()'):]
+network = network[:network.index('65000')]
+assert 'exportPicker.away(away)' in network
+# The export grace is checked before the Wi-Fi setup branch.
+assert stop.index('if(picker)') < stop.index('p.networkBusy()')
+# Export is refused while Wi-Fi setup runs, so the two timers never race.
+start = source.index('private void beginExport()')
+begin = source[start:source.index('collectExport(', start)]
+assert 'p.networkBusy()' in begin and '请先完成 Wi-Fi 配置' in begin
 assert 'updateScreenHold()' in stop
 assert re.search(r'exportPicker\.opened\(\);startActivityForResult\(intent,EXPORT_CONFIG\)', source)
 assert 'if(request==EXPORT_CONFIG)exportPicker.closed();' in source
