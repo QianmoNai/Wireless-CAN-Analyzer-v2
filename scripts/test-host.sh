@@ -128,6 +128,7 @@ python3 tests/test_wifi_batch.py
 python3 tests/test_wifi_tls_flow.py
 PYTHONPATH=desktop python3 -m unittest discover -s desktop/tests -p 'test_pairing_settings.py'
 PYTHONPATH=desktop python3 -m unittest discover -s desktop/tests -p 'test_i18n.py'
+PYTHONPATH=desktop python3 -m unittest discover -s desktop/tests -p 'test_fault_log.py'
 python3 tests/test_transport_drop_ownership.py
 python3 tests/test_wifi_tls_check.py
 node tests/test_imu.js
