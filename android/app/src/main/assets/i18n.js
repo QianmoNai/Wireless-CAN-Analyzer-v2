@@ -2,10 +2,15 @@
 // The pages keep their Chinese source text; in English mode every visible
 // string is mapped through i18n_en.js when it reaches the DOM, so protocol,
 // state and firmware behaviour never depend on the display language.
+// The dictionary (about 170 KB) is only fetched and parsed once English is
+// chosen; a page in Chinese never reads it.
 // The same matching rules are implemented in desktop/can_scope/i18n.py and
 // android/.../I18n.java for native dialogs, menus and notifications.
 (()=>{
 'use strict';
+// i18n_en.js sits next to this file.
+const self=typeof document!=='undefined'&&document.currentScript;
+const DICTIONARY_URL=self&&self.src?self.src.replace(/i18n\.js(?:[?#].*)?$/,'i18n_en.js'):'i18n_en.js';
 const CJK=/[㐀-鿿豈-﫿]/;
 // Run-time numbers, IDs and versions are matched as {0}, {1}… (a token holding a digit).
 const DIGIT_TOKEN=/[A-Za-z0-9_.+\-:/%#×]*\d[A-Za-z0-9_.+\-:/%#×]*/g;
@@ -185,7 +190,41 @@ function t(text){
  }
  return out;
 }
-load(window.CAN_I18N_EN);
+// ---------------------------------------------------------------- dictionary
+let dictionary=null,dictionaryRequested=false;
+function takeDictionary(dict){
+ if(dictionary!==null||!dict||typeof dict!=='object')return false;
+ dictionary=dict;load(dict);cache.clear();
+ return true;
+}
+// i18n_en.js assigns window.CAN_I18N_EN; catching that assignment applies the
+// waiting English choice as soon as the dictionary has run, whichever way it was loaded.
+const preloaded=window.CAN_I18N_EN;
+try{
+ Object.defineProperty(window,'CAN_I18N_EN',{configurable:true,enumerable:true,
+  get(){return dictionary===null?undefined:dictionary},
+  set(value){if(takeDictionary(value)&&window.applyAppLanguage)window.applyAppLanguage(preference)}});
+}catch(e){}
+if(preloaded)takeDictionary(preloaded);
+function dictionaryArrived(){if(takeDictionary(window.CAN_I18N_EN)&&window.applyAppLanguage)window.applyAppLanguage(preference)}
+// While the page is still being parsed (English chosen before the page
+// opened) the dictionary is written in right after this script, so it has run
+// before any page script does. Later (English chosen in settings) it loads in
+// the background and the page switches once it has run.
+function requestDictionary(){
+ if(dictionary!==null||dictionaryRequested||typeof document==='undefined')return;
+ dictionaryRequested=true;
+ const current=document.currentScript;
+ if(document.readyState==='loading'&&current&&!current.async&&!current.defer&&typeof document.write==='function'){
+  document.write('<script src="'+DICTIONARY_URL.replace(/"/g,'&quot;')+'"><\/script>');
+  return;
+ }
+ const script=document.createElement('script');
+ script.src=DICTIONARY_URL;
+ script.onload=dictionaryArrived;
+ script.onerror=()=>{dictionaryRequested=false;script.remove()};
+ (document.head||document.documentElement).appendChild(script);
+}
 
 // ---------------------------------------------------------------- DOM
 const ATTRS=['title','placeholder','aria-label','alt','label','data-swipe-label'];
@@ -324,9 +363,11 @@ window.applyAppLanguage=function(pref,system){
  preference=normalizePreference(pref);
  if(system!==undefined&&system!==null)systemLanguage=normalizeLanguage(system);
  const next=preference==='auto'?systemLanguage:preference;
+ try{if(preference==='auto')localStorage.removeItem(STORAGE_KEY);else localStorage.setItem(STORAGE_KEY,preference)}catch(e){}
+ // English waits for its dictionary; the page stays as it is until then.
+ if(next==='en'&&dictionary===null){requestDictionary();syncButtons();return language}
  const changed=next!==language;
  language=next;
- try{if(preference==='auto')localStorage.removeItem(STORAGE_KEY);else localStorage.setItem(STORAGE_KEY,preference)}catch(e){}
  document.documentElement.lang=language==='en'?'en':'zh-CN';
  if(changed&&document.documentElement){observe(false);syncTree(document.documentElement);}
  observe(language==='en');
