@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix='can-build-check-') as temp:
     java=android/'app/src/main/java';java.mkdir(parents=True);(java/'Example.java').write_text('class Example {}')
     sdk=base/'sdk';sdktools=sdk/'build-tools/35.0.0';sdktools.mkdir(parents=True)
     fake=tools/'fake-tool';fake.write_text('''#!/usr/bin/env python3
-import os,sys,shutil,zipfile
+import json,os,sys,shutil,zipfile
 from pathlib import Path
 name=Path(sys.argv[0]).name;a=sys.argv[1:]
 def value(flag):return a[a.index(flag)+1]
@@ -56,7 +56,9 @@ elif name=='d8':Path(value('--output'),'classes.dex').write_bytes(b'fresh-dex')
 elif name=='zipalign':shutil.copyfile(a[-2],a[-1])
 elif name=='apksigner':
     if a[0]=='verify' and os.environ.get('CAN_TEST_BAD_SIGNATURE'):sys.exit(1)
-    if a[0]=='sign':shutil.copyfile(a[-1],value('--out'))
+    if a[0]=='sign':
+        if os.environ.get('CAN_TEST_SIGN_RECORD'):Path(os.environ['CAN_TEST_SIGN_RECORD']).write_text(json.dumps(a))
+        shutil.copyfile(a[-1],value('--out'))
 ''');fake.chmod(0o755)
     for name in ['javac','jar']:(tools/name).symlink_to(fake)
     for name in ['aapt2','d8','zipalign','apksigner']:(sdktools/name).symlink_to(fake)
@@ -70,7 +72,31 @@ elif name=='apksigner':
     env['CAN_TEST_BAD_SIGNATURE']='1';assert android_run().returncode!=0;assert apk.read_bytes()==before
     with (build/'build.lock').open('w') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);assert android_run().returncode!=0
-print('PASS: ASCII firmware cache, saved sdkconfig migration, concurrent build exclusion, stale class/DEX removal and publish only after signature verification.')
+    # Release signing reads the owner's key from the environment and never creates one.
+    env.pop('CAN_TEST_BAD_SIGNATURE')
+    (android/'app/src/main/AndroidManifest.xml').write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.qianmo.canview.v2" android:versionCode="20014" android:versionName="2.0.14"/>')
+    keys=base/'keys';keys.mkdir();release_ks=keys/'release.jks';release_ks.write_bytes(b'fake');old_ks=keys/'old.jks';old_ks.write_bytes(b'fake')
+    lineage=keys/'lineage.bin';lineage.write_bytes(b'fake');sign_record=base/'sign.json'
+    env.update(CAN_TEST_SIGN_RECORD=str(sign_record),CAN_ANDROID_RELEASE_KEYSTORE=str(release_ks),CAN_ANDROID_RELEASE_KEY_ALIAS='canscope',CAN_ANDROID_RELEASE_STORE_PASS='secret-store')
+    result=android_run();assert result.returncode==0,result.stderr
+    release_apk=android/'dist/CAN-Scope-v2-2.0.14.apk';assert release_apk.read_bytes()
+    sign=json.loads(sign_record.read_text())
+    assert sign[sign.index('--ks')+1]==str(release_ks) and sign[sign.index('--ks-key-alias')+1]=='canscope'
+    assert sign[sign.index('--ks-pass')+1]=='env:CAN_ANDROID_RELEASE_STORE_PASS' and sign[sign.index('--key-pass')+1]=='env:CAN_ANDROID_RELEASE_STORE_PASS'
+    assert 'secret-store' not in sign and not any(arg.startswith('pass:') for arg in sign) and '--lineage' not in sign
+    env['CAN_ANDROID_RELEASE_KEY_PASS']='secret-key';assert android_run().returncode==0
+    assert json.loads(sign_record.read_text()).count('env:CAN_ANDROID_RELEASE_KEY_PASS')==1
+    env['CAN_ANDROID_SIGNING_LINEAGE']=str(lineage);assert android_run().returncode!=0
+    env.update(CAN_ANDROID_OLD_KEYSTORE=str(old_ks),CAN_ANDROID_OLD_STORE_PASS='android')
+    result=android_run();assert result.returncode==0,result.stderr
+    sign=json.loads(sign_record.read_text());assert sign[sign.index('--lineage')+1]==str(lineage)
+    assert sign.index(str(old_ks))<sign.index('--next-signer')<sign.index(str(release_ks))
+    assert 'android' not in sign and not any(arg.startswith('pass:') for arg in sign)
+    env.pop('CAN_ANDROID_RELEASE_KEY_ALIAS');assert android_run().returncode!=0
+    env['CAN_ANDROID_RELEASE_KEY_ALIAS']='canscope';release_ks.unlink();assert android_run().returncode!=0
+    for key in ['CAN_TEST_SIGN_RECORD','CAN_ANDROID_RELEASE_KEYSTORE','CAN_ANDROID_RELEASE_KEY_ALIAS','CAN_ANDROID_RELEASE_STORE_PASS','CAN_ANDROID_RELEASE_KEY_PASS','CAN_ANDROID_SIGNING_LINEAGE','CAN_ANDROID_OLD_KEYSTORE','CAN_ANDROID_OLD_STORE_PASS']:env.pop(key)
+    assert not list(keys.glob('*.keystore')) and (android/'dist/CAN-Scope-v2-debug.apk').read_bytes()==before
+print('PASS: ASCII firmware cache, saved sdkconfig migration, concurrent build exclusion, stale class/DEX removal, publish only after signature verification, and release signing from the environment (with key rotation).')
 
 # Launcher black box: no real Python environment, Qt process or installer runs.
 with tempfile.TemporaryDirectory(prefix='can-launch-check-') as temp:
