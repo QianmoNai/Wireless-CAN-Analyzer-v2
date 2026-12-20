@@ -90,6 +90,49 @@ final class ThemeColors {
         return 0x000000;
     }
 
+    /** Strength of the accent wash behind the page (--glass-wash in interface.css); 0 when glass is off. */
+    static double glassWash(String appearance) {
+        String glass = appearanceValue(appearance, "glass");
+        if (glass == null || "off".equals(glass)) return 0;
+        if ("high".equals(appearanceValue(appearance, "contrast"))) return 0.22;
+        return "strong".equals(glass) ? 0.46 : 0.30;
+    }
+
+    // Accent share along the page's top edge at 0, 25, 50, 75 and 100 % of the width, per unit
+    // of wash: measured from the radial gradients of html[data-glass] body::before.
+    private static final double[] GLASS_TOP_EDGE = {0.80, 0.60, 0, 0, 0.13};
+
+    /** Colours of the native top bar under glass, left to right, evenly spaced, so the bar
+     *  continues the accent wash at the top of the page below it. Empty when glass is off. */
+    static int[] glassBar(String appearance, String accent, int surface) {
+        double wash = glassWash(appearance);
+        if (wash <= 0) return new int[0];
+        int[] colors = new int[GLASS_TOP_EDGE.length];
+        for (int i = 0; i < colors.length; i++) colors[i] = mix(surface, parse(accent), wash * GLASS_TOP_EDGE[i]);
+        return colors;
+    }
+
+    /** A translucent fill over an opaque background, as drawn. */
+    static int composite(int fill, double alpha, int background) { return mix(background, fill, alpha); }
+
+    /** Opacity of the plate (fill) behind texts on the glass bar: the lowest, from lowest up in
+     *  steps of 0.05, at which every text reads on it over every bar colour as well as on the
+     *  opaque plate, up to 4.5:1. Opaque always qualifies, so text colours never change.
+     *  Same rule as plate_alpha() in the desktop app. */
+    static double plateAlpha(int[] texts, int fill, int[] colors, double lowest) {
+        for (int step = (int) Math.round(lowest * 20); step < 20; step++) {
+            double alpha = step / 20.0;
+            boolean good = true;
+            for (int text : texts) {
+                double need = Math.min(4.5, contrast(text, fill)) - 1e-9;
+                for (int c : colors) if (contrast(text, composite(fill, alpha, c)) < need) { good = false; break; }
+                if (!good) break;
+            }
+            if (good) return alpha;
+        }
+        return 1.0;
+    }
+
     /** Selected-chip fill in the dark theme, one step above the background. */
     static int darkRaised(String appearance, String accent) {
         String surface = appearanceValue(appearance, "darkSurface");

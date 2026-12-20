@@ -20,4 +20,10 @@
 
 发布前验证 APK 签名与版本、固件镜像/分区适配、两种桌面包的启动测试；发布后核对附件、文件大小、哈希（平台提供时）与标签提交。构建通过不等于手机安装、实板烧录或 CAN 实测通过。
 
-v2 固件、Android、Windows / Linux Desktop 统一使用 2.0.4 系列；Android versionCode 从 20000 开始递增。当前仅工作区适配和离线验收，尚未发布 v2；历史 v1 附件不作为 v2 下载。
+## 版本号
+
+- Android 与桌面端共用一个版本号（如 2.0.14）；ESP32-C5 固件单独编号（如 2.0.20），写在 `firmware/CMakeLists.txt` 的 C5 分支。
+- Android `versionCode` = 主版本 × 10000 + 次版本 × 100 + 修订号，例如 2.0.14 → 20014。
+- 改版本号的提交必须先合进 main，再从 main 上的这个提交打标签。不要从只存在于标签上的提交发布，否则之后从 main 构建的包版本会倒退，App 内升级会一直提示又拒绝安装。
+- 改版本号时同步 `AndroidManifest.xml`、`desktop/can_scope/__init__.py`、`android/README.md`、`desktop/README.md` 和两份总 README；`python3 tests/test_versions.py` 会检查它们一致（已包含在 `scripts/test-host.sh`）。打标签前运行 `CAN_RELEASE_TAG=v<版本> python3 tests/test_versions.py`，确认标签与源码版本一致。
+- 历史 v1 附件不作为 v2 下载。

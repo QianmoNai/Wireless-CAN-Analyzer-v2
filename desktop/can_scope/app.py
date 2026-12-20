@@ -22,6 +22,7 @@ from .engine import Channel
 from .connection_store import load_connection, save_connection
 from . import __version__
 from . import csv_export
+from . import fault_log
 from . import i18n
 from .i18n import tr
 
@@ -115,6 +116,92 @@ def normalize_appearance(value):
             for key, choices in APPEARANCE_OPTIONS.items()}
 
 
+def glass_wash(appearance):
+    """Strength of the page's accent wash (--glass-wash in interface.css); 0 when glass is off."""
+    if appearance.get('glass') not in ('light', 'strong'):
+        return 0
+    if appearance.get('contrast') == 'high':
+        return 0.22
+    return 0.46 if appearance['glass'] == 'strong' else 0.30
+
+
+# Accent share along the page's top edge at 0, 25, 50, 75 and 100 % of the width, per unit of
+# wash, measured from html[data-glass] body::before (same table as ThemeColors.java).
+GLASS_TOP_EDGE = (0.80, 0.60, 0, 0, 0.13)
+
+
+def glass_bar_colors(appearance, accent, base, strength=1.0):
+    """The five evenly spaced colours of the top chrome under glass, or [] when glass is off.
+    strength < 1 tones the wash down (see glass_strength)."""
+    wash = glass_wash(appearance) * strength
+    if not wash:
+        return []
+    rgb, under = _channels(accent), _channels(base)
+    return [_hex([b + (a - b) * wash * k for a, b in zip(rgb, under)]) for k in GLASS_TOP_EDGE]
+
+
+def plate_alpha(texts, fill, colors, lowest=0.45):
+    """Opacity of the plate (fill) behind texts drawn on the glass bar: the lowest, from
+    `lowest` up, at which every text reads on it over every bar colour as well as on the
+    opaque plate, up to 4.5:1. Opaque (1.0) always qualifies, so text colours never change."""
+    def good(alpha):
+        return all(min(_contrast(_channels(text), _channels(composite(fill, alpha, c))) for c in colors)
+                   >= min(4.5, _contrast(_channels(text), _channels(fill))) - 1e-9 for text in texts)
+    for step in range(round(lowest * 20), 20):
+        if good(step / 20):
+            return step / 20
+    return 1.0
+
+
+def composite(fill, alpha, background):
+    """A translucent fill over an opaque background, as drawn."""
+    f, b = _channels(fill), _channels(background)
+    return _hex([y + (x - y) * alpha for x, y in zip(f, b)])
+
+
+def glass_bar_gradient(appearance, accent, base, strength=1.0):
+    """Qt gradient for the top chrome under glass, continuing the wash at the top of the page."""
+    colors = glass_bar_colors(appearance, accent, base, strength)
+    if not colors:
+        return None
+    stops = ', '.join(f'stop:{i / 4:g} {c}' for i, c in enumerate(colors))
+    return f'qlineargradient(x1:0, y1:0, x2:1, y2:0, {stops})'
+
+
+def _rgba(value, alpha):
+    r, g, b = _channels(value)
+    return f'rgba({r}, {g}, {b}, {alpha})'
+
+
+def glass_chrome_rules(t, appearance, accent):
+    """Style sheet rules for the toolbar and tab strip under glass ('' when glass is off).
+
+    The bars continue the page's accent wash. Buttons and tabs sit on translucent plates
+    whose opacity is chosen so their usual text colours read as well as on the plain bars
+    (up to 4.5:1) over every colour of the wash; hover is opaque, like the plain bars."""
+    colors = glass_bar_colors(appearance, accent, t['bg'])
+    if not colors:
+        return ''
+    gradient = glass_bar_gradient(appearance, accent, t['bg'])
+    # Text keeps its usual colours (red delete, accent tabs); the plate under it is only as
+    # translucent as that allows, so the wash shows around and faintly through it.
+    button = plate_alpha([t['ink'], t['muted'], t['accent']], t['bar'], colors)
+    danger = plate_alpha([t['danger']], t['bar'], colors)
+    tab_alpha = plate_alpha([t['muted']], t['track'], colors)
+    selected_alpha = plate_alpha([t['accent']], t['surface'], colors, 0.6)
+    return f"""
+            QToolBar {{ background: {gradient}; border-bottom: 1px solid {_rgba(t['separator'], 0.5)}; }}
+            QToolBar QToolButton {{ background: {_rgba(t['bar'], button)}; }}
+            QToolBar QToolButton#dangerAction {{ background: {_rgba(t['bar'], danger)}; }}
+            QToolBar QToolButton#dangerAction:hover, QToolBar QToolButton#dangerAction:pressed {{ background: {composite(t['danger'], 0.15, t['bar'])}; }}
+            QToolBar QToolButton:hover, QToolBar QToolButton:pressed {{ background: {composite(accent, 0.14, t['bar'])}; }}
+            QTabWidget {{ background: {gradient}; }}
+            QTabBar {{ background: transparent; }}
+            QTabBar::tab {{ background: {_rgba(t['track'], tab_alpha)}; }}
+            QTabBar::tab:selected {{ background: {_rgba(t['surface'], selected_alpha)}; border: 1px solid {_rgba(t['separator'], 0.6)}; }}
+        """
+
+
 def dark_surface_palette(t, surface, accent):
     """Match the WebView's gray / accent-tinted dark backgrounds in the Qt chrome."""
     if surface == 'gray':
@@ -135,6 +222,8 @@ def accent_on(accent):
 class Runtime(QObject):
     message = Signal(int, str, str)
     removed = Signal(int, str, bool)
+    # An error no channel caught (asyncio task, callback): logged, then shown in the window.
+    fault = Signal()
     def __init__(self, folder):
         super().__init__()
         self.folder = folder
@@ -142,6 +231,7 @@ class Runtime(QObject):
         self.channels = {}
         self.removals = {}
         self.loop = asyncio.new_event_loop()
+        self.loop.set_exception_handler(fault_log.loop_handler(self.fault.emit))
         self.thread = threading.Thread(target=self.loop.run_forever, name='CAN transports', daemon=True)
         self.thread.start()
 
@@ -233,6 +323,10 @@ class LocalOnly(QWebEngineUrlRequestInterceptor):
         info.block(not allowed)
 
 
+JS_ERROR_LIMIT = 100
+FAULT_NOTICE_SECONDS = 30
+
+
 class Page(QWebEnginePage):
     def __init__(self, profile, parent, entry='index.html'):
         super().__init__(profile, parent)
@@ -244,14 +338,28 @@ class Page(QWebEnginePage):
     def javaScriptConsoleMessage(self, level, message, line, source):
         # No payloads or credentials are printed to the terminal.
         if level == QWebEnginePage.JavaScriptConsoleMessageLevel.ErrorMessageLevel:
-            self.parent().js_errors.append((Path(source).name, line, message))
+            window = self.parent()
+            errors = window.js_errors
+            # Kept for the smoke report and the log; a page that keeps failing must not grow it forever.
+            if len(errors) < JS_ERROR_LIMIT:
+                errors.append((Path(source).name, line, message))
+                fault_log.LOG.error('page error %s:%s %s', Path(source).name, line, message[:160])
+            window.background_fault()
 
 
 # App-wide settings, changed from a device page's 应用设置 or from the home page's own 应用设置.
-APP_SETTINGS = ('setDeveloperMode', 'setTheme', 'setThemeAccent', 'setLanguage', 'setThemeAppearance')
+# reducedTransparency is the system 降低透明度 switch as the visible page sees it (not saved).
+APP_SETTINGS = ('setDeveloperMode', 'setTheme', 'setThemeAccent', 'setLanguage', 'setThemeAppearance', 'reducedTransparency')
 
 
 def apply_app_setting(window, name, args):
+    if name == 'reducedTransparency':
+        # Reported by whichever page is visible (home.js / monitor.js), at load, when it is
+        # shown again and when the switch changes, so the native bars follow without a tab switch.
+        if len(args) != 1 or type(args[0]) is not bool:
+            raise ValueError('透明度参数无效')
+        window.set_system_reduced_transparency(args[0])
+        return
     if name == 'setDeveloperMode':
         if len(args) != 1 or type(args[0]) is not bool:
             raise ValueError('开发者模式参数无效')
@@ -454,6 +562,8 @@ def dropped_firmware(mime):
 
 class Window(QMainWindow):
     csv_finished = Signal(int, object, str, str)
+    # Uncaught exception anywhere in the app (thread-safe: emitted from any thread).
+    fault = Signal()
     def __init__(self, folder, smoke=False, diagnostic_log=None, system_language='zh'):
         super().__init__()
         # Interface language: saved choice (auto / zh / en); auto follows the
@@ -505,7 +615,13 @@ class Window(QMainWindow):
         self.runtime.diagnostic_log = diagnostic_log
         self.runtime.message.connect(self.deliver)
         self.runtime.removed.connect(self.channel_removed)
+        self.log_path = None
+        self.fault_shown = -FAULT_NOTICE_SECONDS
+        self.fault.connect(self.background_fault)
+        self.runtime.fault.connect(self.background_fault)
         self.tabs = QTabWidget()
+        # Lets the style sheet paint the strip beside the tabs (glass gradient, apply_ios_theme).
+        self.tabs.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.tabs.currentChanged.connect(self.channel_changed)
         self.setCentralWidget(self.tabs)
         toolbar = QToolBar()
@@ -896,7 +1012,8 @@ class Window(QMainWindow):
         name = resolved_mode if resolved_mode in ('light', 'dark') else ('dark' if self._is_dark_theme() else 'light')
         # Re-style when either the palette or the accent changes; the accent picker calls this too.
         appearance = getattr(self, '_ios_appearance', None) or normalize_appearance({})
-        key = (name, getattr(self, '_ios_theme_accent', None), appearance['darkSurface'])
+        key = (name, getattr(self, '_ios_theme_accent', None), appearance['darkSurface'], appearance['glass'], appearance['contrast'],
+               getattr(self, '_system_reduced_transparency', False))
         if key == getattr(self, '_ios_theme_key', None):
             return resolved_mode
         self._ios_theme_key = key
@@ -911,6 +1028,12 @@ class Window(QMainWindow):
         t['accent'] = accent_ink(raw_accent, t['bar'])
         t['accent_deep'] = _hex([v * 0.88 for v in rgb])
         t['tint'] = f'rgba({rgb[0]}, {rgb[1]}, {rgb[2]}, 0.14)'
+        # Glass: the toolbar and the tab strip continue the accent wash at the top of the
+        # page instead of flat bars; the tabs become translucent chips on it.
+        # The system 降低透明度 switch (reported by the home page) turns glass off here too,
+        # without changing the saved choice.
+        shown = dict(appearance, glass='off') if getattr(self, '_system_reduced_transparency', False) else appearance
+        glass_rules = glass_chrome_rules(t, shown, raw_accent)
         self.setStyleSheet(f"""
             QWidget {{ font-family: "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif; }}
             QMainWindow, QTabWidget, QTabWidget::pane {{ background: {t['bg']}; color: {t['ink']}; border: 0; }}
@@ -942,7 +1065,7 @@ class Window(QMainWindow):
             QMessageBox QPushButton:hover {{ background: {t['tint']}; color: {t['accent']}; }}
             QMessageBox QPushButton:focus {{ border: 1px solid {t['accent']}; }}
             QMessageBox QPushButton#dangerButton {{ background: {t['danger_tint']}; color: {t['danger']}; font-weight: 600; }}
-        """)
+        """ + glass_rules)
         bg_color = QColor(t['bg'])
         self._ios_theme_bg = t['bg']
         for view in (*getattr(self, 'views', {}).values(), getattr(self, 'home_view', None)):
@@ -1263,6 +1386,13 @@ class Window(QMainWindow):
         for slot in self.ready:
             self.deliver(slot, 'themeAccent', json.dumps({'accent': accent}))
 
+    def set_system_reduced_transparency(self, reduced):
+        """Glass is off in the native bars while the system reduces transparency; the saved
+        choice is kept and comes back when the switch is turned off."""
+        if reduced != getattr(self, '_system_reduced_transparency', False):
+            self._system_reduced_transparency = reduced
+            self.apply_ios_theme()
+
     def set_theme_appearance(self, value):
         appearance = normalize_appearance(value)
         file = QSaveFile(str(self.folder/'appearance.json'))
@@ -1347,6 +1477,19 @@ class Window(QMainWindow):
             self.refresh_connection_status()
         elif kind == 'error':
             show_status(self, json.loads(payload)['message'], 8000)
+
+    @Slot()
+    def background_fault(self):
+        # A fault that repeats (a page timer, a failing loop) must not keep
+        # overwriting the status bar: tell the user at most every 30 s.
+        now = time.monotonic()
+        if self.closing or now - self.fault_shown < FAULT_NOTICE_SECONDS:
+            return
+        self.fault_shown = now
+        if self.log_path:
+            show_status(self, '程序后台出错，详情已写入日志：' + str(self.log_path), 15000)
+        else:
+            show_status(self, '程序后台出错，已尝试继续运行', 15000)
 
     DROP_EVENTS = (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop)
 
@@ -1631,6 +1774,8 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     if os.name != 'nt':
         folder.chmod(0o700)
+    log_path = fault_log.setup(folder)
+    fault_log.LOG.info('CAN Scope Desktop %s started', __version__)
     diagnostic_log = None
     if options.wifi_diag_log:
         if sys.platform != 'linux' or options.smoke:
@@ -1640,12 +1785,15 @@ def main():
     # The smoke run checks the Chinese interface, so it does not follow the system language.
     system_language = 'zh' if options.smoke else i18n.system_language(QLocale.system().uiLanguages())
     window = Window(folder, bool(options.smoke), diagnostic_log, system_language)
+    window.log_path = log_path
+    restore_hooks = fault_log.install_hooks(window.fault.emit)
     window.show()
     if options.smoke:
         options.smoke.parent.mkdir(parents=True, exist_ok=True)
         from .smoke import run
         run(app, window, options.smoke)
     code = app.exec()
+    restore_hooks()
     if options.smoke:
         print("Smoke event loop exited", flush=True)
     # Destroy pages before profiles so Chromium releases its storage handles.

@@ -1,9 +1,9 @@
-# CAN Scope Desktop 2.0.5
+# CAN Scope Desktop 2.0.14
 
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Doc index](../docs/README.md).
 
 
-适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。本仓源码版本分别为桌面端 2.0.5、C5 固件 2.0.18、Android 2.0.4；这些组件独立版本不表示已部署或已完成实机验收；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
+适配 Wireless-CAN-Analyzer-v2 / ESP32-C5，Windows 与 Linux 复用同一套 Python、BLE/局域网/USB 实现和界面。本仓源码版本分别为桌面端 2.0.14、C5 固件 2.0.20、Android 2.0.14；这些组件独立版本不表示已部署或已完成实机验收；现有 BLE v1 / CUSB / session 和发送不重放规则不变。
 
 - 设备设置显示芯片、硬件配置、固件版本、协议兼容性、当前 CAN 端口。C5 CAN1=CN6，CAN2=CN5；固件同时运行两路控制器，每路可独立选择经典 CAN 或 CAN FD，发送时按通道指定。`CONFIG_CAN_LOCAL_PORT` 只决定旧单路入口的默认端口。
 - BLE 为低功耗 GATT；Linux 用 Bleak/BlueZ，Windows 用 Bleak/WinRT，不需要经典蓝牙 SPP。BLE、USB 和 Wi-Fi 默认直接连接，Wi-Fi 保留 TLS 1.2 传输。
@@ -63,7 +63,7 @@ CAN 模式的数据传输与显示优化：首页使用在线/温度摘要，非
 
 </details>
 
-Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.18 免认证固件。Qt 桌面窗口复用 Android 的电机解析、曲线、配置与监控资源，BLE 使用系统 BlueZ / WinRT，局域网使用 TLS 1.2。设备双机 A/B 模式不接受上位机连接。
+Linux / Windows 桌面上位机，连接本项目 ESP32-C5 2.0.20 免认证固件。Qt 桌面窗口复用 Android 的电机解析、曲线、配置与监控资源，BLE 使用系统 BlueZ / WinRT，局域网使用 TLS 1.2。设备双机 A/B 模式不接受上位机连接。
 
 ## 功能
 
@@ -141,11 +141,13 @@ C5 配网请使用本程序的设备设置页。[终端 Wi-Fi 配网脚本](../d
 
 配置位于 Qt 的 `AppLocalDataLocation/Qianmo/CAN Scope Desktop` 对应用户目录（具体顺序由系统决定），每个设备标签页的 WebEngine profile 隔离 localStorage。连接信息保存在 `connection-N.json`，记录设备 ID、连接方式和地址；打开的设备编号保存在 `channels.txt`，共用的外观设置保存在 `appearance.json`，界面语言保存在 `language.txt`。Linux 目录 0700、文件 0600，Windows 使用用户 AppData 目录的继承权限。这是本机文件存储，未做磁盘加密。JSON 配置/CSV 导出不包含这些连接凭据。
 
+后台出错（设备后台任务、线程、页面脚本或界面回调里未处理的异常）会写入同一目录下的 `logs/can-scope.log`（约 1 MB 轮换，保留 2 份旧文件），并在窗口底部状态栏提示；设备的后台任务出错后会自动重启，1 分钟内连续出错超过 3 次就停止重启并提示删除设备后重新添加。日志只在本机，记录错误说明和调用栈，不记录收发的 CAN 数据。反馈问题时可附上这个文件。
+
 只加载仓库打包的本地页面；禁止页面联网、跳转和下载。后端使用命令白名单、独立命令队列、512 帧数据缓冲与单批界面回执，避免 UI 卡顿导致无限积压。CSV 是当前保留记录，不是无损全量记录。
 
 ## 打包
 
-在各自目标系统、desktop 目录安装 `requirements-build.txt` 后执行 `python build.py`。产物为 `desktop/dist/CAN-Scope/`；Windows 内有 `CAN-Scope.exe`，Linux 内有 `CAN-Scope`。构建同时生成 Linux `.tar.gz` 或 Windows `.zip`，推荐分发压缩包，解压后运行。整个目录一起分发，不要仅复制可执行文件。Linux 若项目所在文件系统不保留可执行权限，请把 tar.gz 解压到支持 Unix 权限的本地目录。
+在各自目标系统、desktop 目录安装 `requirements-build.txt` 后执行 `python build.py`。产物为 `desktop/dist/CAN-Scope/`；Windows 内有 `CAN-Scope.exe`，Linux 内有 `CAN-Scope`。构建同时生成 Linux `.tar.gz` 或 Windows `.zip`，推荐分发压缩包，解压后运行。整个目录一起分发，不要仅复制可执行文件。Linux 若项目所在文件系统不保留可执行权限，请把 tar.gz 解压到支持 Unix 权限的本地目录。打包后 `package_trim.py` 会删掉程序用不到的部分：除英文、简体中文外的网页界面语言包、开发者工具资源、Qt 其他语言的翻译、QML 文件和调试插件、PDF / 定位 / 虚拟键盘插件，以及没有任何组件链接的 Qt 库（Linux 包里的 Quick 3D、Charts、Multimedia 等）。读不出某个文件的依赖表时不删任何 Qt 库；删完缺少必需文件则构建失败。
 
 PyInstaller 按当前系统构建；Linux 不能直接产出 Windows exe。仓库提供 `.github/workflows/desktop.yml`，在 Ubuntu 24.04 与 Windows Server 2022 各自测试、打包。主分支推送或手动运行时，安装包及 SHA-256 上传到对应运行的 Release 草稿，不自动正式发布；PR 只构建和测试。Actions 仅保存 3 天的测试截图、报告，这些诊断附件上传失败不会影响已验证安装包的交付。Linux 构建会依赖构建机的 glibc 版本；分发到其他发行版建议使用 CI 的 Ubuntu 构建或从源码启动。本地 Arch 构建不能视为所有 Linux 发行版通用包。
 

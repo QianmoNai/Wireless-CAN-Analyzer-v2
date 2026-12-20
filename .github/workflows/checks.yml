@@ -18,6 +18,9 @@ on:
       - 'android/app/src/main/res/**'
       - 'android/build.sh'
       - 'android/signing/**'
+      - 'android/README.md'
+      - 'README.md'
+      - 'README.zh-CN.md'
       - '.github/workflows/checks.yml'
   pull_request:
     paths:
@@ -32,6 +35,9 @@ on:
       - 'android/app/src/main/res/**'
       - 'android/build.sh'
       - 'android/signing/**'
+      - 'android/README.md'
+      - 'README.md'
+      - 'README.zh-CN.md'
       - '.github/workflows/checks.yml'
 
 permissions:

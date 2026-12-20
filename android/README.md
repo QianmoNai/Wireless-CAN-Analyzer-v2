@@ -1,12 +1,12 @@
-# CAN Scope Android 2.0.4
+# CAN Scope Android 2.0.14
 
 > **Language.** This guide is in Chinese. [English overview](../README.md) · [中文总览](../README.zh-CN.md) · [Doc index](../docs/README.md).
 
-适用于 Wireless-CAN-Analyzer-v2 / ESP32-C5，Android 8.0+。桌面名称为 **CAN Scope v2**，应用 ID 为 `dev.qianmo.canview.v2`，versionName=2.0.4，versionCode=20004。可与 v1（`dev.qianmo.canview`）同时安装，两者分别保存设备配置、连接记录和权限。首次安装独立 v2 会创建新的应用数据，可手动导入兼容的配置备份。
+适用于 Wireless-CAN-Analyzer-v2 / ESP32-C5，Android 8.0+。桌面名称为 **CAN Scope v2**，应用 ID 为 `dev.qianmo.canview.v2`，versionName=2.0.14，versionCode=20014。可与 v1（`dev.qianmo.canview`）同时安装，两者分别保存设备配置、连接记录和权限。首次安装独立 v2 会创建新的应用数据，可手动导入兼容的配置备份。
 
 ## 使用 v2
 
-1. 设备选择 BLE 模式，App 选择“BLE 低功耗蓝牙”，扫描带原 CAN Scope service UUID 的设备并直接连接，当前固件无需配对码。扫描名称不用于判断芯片；连接后在“设备设置 → 设备信息”核对 ESP32-C5、硬件配置 v2.1（v2mini） 和固件 2.0.18。BLE GATT 不依赖经典蓝牙 SPP；保留原 Android 版本对应的蓝牙权限。
+1. 设备选择 BLE 模式，App 选择“BLE 低功耗蓝牙”，扫描带原 CAN Scope service UUID 的设备并直接连接，当前固件无需配对码。扫描名称不用于判断芯片；连接后在“设备设置 → 设备信息”核对 ESP32-C5、硬件配置 v2.1（v2mini） 和固件 2.0.20。BLE GATT 不依赖经典蓝牙 SPP；保留原 Android 版本对应的蓝牙权限。
 2. 查看当前 CAN 端口：CAN1 对应 CN6（TX GPIO3 / RX GPIO4），CAN2 对应 CN5（TX GPIO9 / RX GPIO10）。C5 身份事件报告两路和 `fd_supported=1`；两路可同时显示，经典 CAN/CAN FD 帧按通道着色，FD 显示 FDF/BRS/ESI、DLC 和最多 64 字节。旧固件无能力位时回退单路经典 CAN。
 3. Wi-Fi 配网通过 BLE 完成：在“设备设置 → Wi-Fi 配置”点“扫描附近 Wi-Fi”，由手机扫描并列出附近网络（需允许“精确位置”权限并打开定位与 Wi-Fi；Android 限制前台每 2 分钟最多扫描 4 次，超出时显示系统最近一次的结果），选择网络、输入密码后保存到设备，不需要系统配对或配对码；局域网连接使用 TLS 1.2 加密。C5 支持 2.4 / 5 GHz，列表显示频段和信道。相同 SSID 由设备自动选 AP，不锁频。配网后把设备与 App 切到 Wi-Fi，同一可互访的局域网即可；手机和设备可以在不同频段。ESP-NOW 双机仍固定 2.4 GHz。
 4. UART 沿用原功能；C5 的 H1 为 3.3 V TTL UART1，TX GPIO11 / RX GPIO12，外设 TX 接设备 RX。WS2812 与蜂鸣器由固件反馈状态，App 不提供未实现的外设开关。
@@ -17,6 +17,7 @@
 - **应用设置**：底部标签栏「应用设置」集中外观与帧记录上限。外观支持浅色 / 深色 / 跟随系统，8 种预设主题色或任意自定义颜色，深色背景（纯黑 / 深灰 / 主题色调）、圆角（紧凑 / 标准 / 圆润）和文字对比度，「恢复默认外观」一键还原。
 - **界面语言**：「应用设置」顶部可选「跟随系统 / 中文 / English」，默认跟随系统（系统语言为中文时用中文，其他语言用英文）。选择保存在原生层，首页、所有设备页、原生标签栏、提示和确认弹窗同时切换；不影响设备协议和固件。
 - **统一外观**：外观保存在原生层，首页和所有设备页同步生效，原生标签栏、下拉选项（主题化底部选择面板）和删除 / 关闭 / 恢复配置等确认弹窗也跟随主题色与圆角。
+- **保持连接**：分屏、折叠屏展开 / 折叠、自由窗口缩放、横竖屏和更改系统语言时，设备连接与监视记录不断开。连接设备或升级固件期间屏幕保持常亮。导出配置时打开的系统文件选择器不会断开设备（电机控制会先停机）；按电源键、切到其他 App 或在选择器里停留超过 2 分钟仍会断开，回来后需要重新连接。
 
 ## 开发者模式（电机控制）
 

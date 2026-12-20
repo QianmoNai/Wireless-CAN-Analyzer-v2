@@ -3,6 +3,7 @@ import asyncio
 from collections import deque
 from dataclasses import dataclass
 import json
+import logging
 import re
 import time
 from .protocol import TX_CANCELLED_STATUS, tx_cancelled, WriteRefused, packet, u32, setting_command, can_command, ipv4, device_settings_command, device_settings_status, ble_pairing_command, ble_pairing_status, wifi_commands
@@ -12,6 +13,11 @@ from .polling_status import message as polling_message
 from .i18n import raw
 from . import motor_control as mc
 from . import host_wifi
+
+LOG = logging.getLogger('can_scope')
+# A worker that fails more than this often within the window is not restarted again.
+WORKER_RESTARTS = 3
+WORKER_FAILURE_WINDOW = 60
 
 FIRMWARE_COMMANDS = ('firmwareUpdate', 'usbFlash')
 
@@ -111,6 +117,10 @@ class Channel:
         self.deliveries = {}
         self.delivery_token = 0
         self.tasks = []
+        self.task_failures = deque()
+        # Set when the command worker failed too often and was not restarted.
+        self.owner_stopped = False
+        self.owner_stopped_notice = 0.0
         self.closed = False
         self.busy = False
         self.current = None
@@ -148,10 +158,51 @@ class Channel:
         self.wifi_diagnostics = WifiDiagnostics(self, log, slot)
 
     def start(self):
-        self.tasks = [asyncio.create_task(self.owner()), asyncio.create_task(self.flush()), asyncio.create_task(self.maintenance()),
-                      asyncio.create_task(self.control_loop())]
+        for worker in (self.owner, self.flush, self.maintenance, self.control_loop):
+            self.spawn(worker)
         if self.wifi_diagnostics:
-            self.tasks.append(asyncio.create_task(self.wifi_diagnostics.run()))
+            self.spawn(self.wifi_diagnostics.run)
+
+    def spawn(self, worker):
+        task = asyncio.create_task(worker(), name=f'channel {worker.__name__}')
+        self.tasks.append(task)
+        task.add_done_callback(lambda done: self.worker_stopped(done, worker))
+        return task
+
+    def worker_stopped(self, task, worker):
+        """A background worker ended on its own: log it, restart it, tell the user."""
+        if task in self.tasks:
+            self.tasks.remove(task)
+        if self.closed or task.cancelled() or task.exception() is None:
+            return
+        exc = task.exception()
+        LOG.error('channel worker %s stopped', worker.__name__, exc_info=(type(exc), exc, exc.__traceback__))
+        now = time.monotonic()
+        while self.task_failures and now - self.task_failures[0] > WORKER_FAILURE_WINDOW:
+            self.task_failures.popleft()
+        self.task_failures.append(now)
+        if len(self.task_failures) > WORKER_RESTARTS:
+            if worker == self.owner:
+                self.stop_commands()
+            self.emit('error', dict(message='后台任务反复出错，已停止自动恢复；请删除设备后重新添加。详情已写入日志'))
+            return
+        self.spawn(worker)
+        self.emit('error', dict(message='后台任务出错，已自动恢复；详情已写入日志'))
+
+    def stop_commands(self):
+        """The command worker is gone for good: refuse new commands and drop queued ones.
+
+        Upgrades that never started are reported as not started, so the page
+        and the remove-device check stop waiting for them; an upgrade already
+        running keeps its protection.
+        """
+        self.owner_stopped = True
+        while not self.commands.empty():
+            name, args, _ = self.commands.get_nowait()
+            if name in FIRMWARE_COMMANDS:
+                self.ota_not_started(args, '后台任务已停止，升级未开始', name)
+        if not self.updating_firmware:
+            self.ota_queued = False
 
     def next_token(self):
         self.token = (self.token + 1) & 0x7fffffff
@@ -306,11 +357,22 @@ class Channel:
             return
         if name in FIRMWARE_COMMANDS:
             self.ota_queued = True
-        if not self.enqueue(name, args) and name in FIRMWARE_COMMANDS:
+        # enqueue() has already reported an upgrade it refused while the worker is stopped.
+        if not self.enqueue(name, args) and name in FIRMWARE_COMMANDS and self.ota_queued:
             self.ota_queued = False
             self.ota_not_started(args, '命令队列已满，升级未开始', name)
 
     def enqueue(self, name, args):
+        if self.owner_stopped:
+            if name in FIRMWARE_COMMANDS:
+                if not self.updating_firmware:
+                    self.ota_queued = False
+                self.ota_not_started(args, '后台任务已停止，升级未开始', name)
+            elif time.monotonic() - self.owner_stopped_notice > 5:
+                # Background renewals also land here; tell the user at most every few seconds.
+                self.owner_stopped_notice = time.monotonic()
+                self.emit('error', dict(message='后台任务已停止，请删除设备后重新添加'))
+            return False
         try:
             self.commands.put_nowait((name, args, self.epoch))
             return True
@@ -1066,10 +1128,20 @@ class Channel:
         if lane == 'control':self.control_pending = True
         else:self.ui_pending = True
         samples = samples or []
-        self.emit('motorSamples' if samples else 'packets',
-                  dict(items=samples or raw, packets=raw if samples else [],
-                       uartTx=progress, key=self.detail, dropped=self.dropped,
-                       delivery=self.delivery_token, sentAt=int(time.time()*1000)))
+        token = self.delivery_token
+        try:
+            self.emit('motorSamples' if samples else 'packets',
+                      dict(items=samples or raw, packets=raw if samples else [],
+                           uartTx=progress, key=self.detail, dropped=self.dropped,
+                           delivery=token, sentAt=int(time.time()*1000)))
+        except BaseException:
+            # The page never got this batch, so no receipt will come: release
+            # the lane, or every later batch would wait for it forever.
+            self.deliveries.pop(token, None)
+            if lane not in self.deliveries.values():
+                if lane == 'control':self.control_pending = False
+                else:self.ui_pending = False
+            raise
 
     def flush_once(self):
         if not self.ready:
