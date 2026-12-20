@@ -150,6 +150,17 @@ public class MainActivity extends Activity {
                 "," + JSONObject.quote(language.optString("system")) + ")", null);
         } catch (JSONException ignored) {}
     }
+    private String lastSystemLanguage = "";
+    /** Open while the app's own config export picker is in front: links stay open, motor control is released. */
+    private final PickerGrace exportPicker = new PickerGrace();
+    private static final long EXPORT_PICKER_GRACE_MS = 120000;
+    /** Keep the screen on while a device is linked or a firmware update runs, so a screen timeout does not end a capture. */
+    void updateScreenHold() {
+        boolean hold = firmwareOta != null;
+        for (DevicePanel p : panels) if (ScreenHold.linking(p.closed, p.ready, p.lanConnecting, p.gatt != null, p.bleRetryWait)) hold = true;
+        if (hold) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
     private void refreshLanguage() {
         if (home != null) applyWebLanguage(home);
         for (DevicePanel panel : panels) applyWebLanguage(panel.web);
@@ -270,6 +281,7 @@ public class MainActivity extends Activity {
         themeAccent = ThemeColors.normalizeAccent(getPreferences(MODE_PRIVATE).getString(ACCENT_PREFERENCE, ThemeColors.DEFAULT_ACCENT));
         themeAppearance = ThemeColors.normalizeAppearance(getPreferences(MODE_PRIVATE).getString(APPEARANCE_PREFERENCE, null));
         languagePreference = I18n.normalizePreference(getPreferences(MODE_PRIVATE).getString(LANGUAGE_PREFERENCE, I18n.AUTO));
+        lastSystemLanguage = systemLanguage();
         applyBarColors();
         rootLayout=new LinearLayout(this);rootLayout.setOrientation(LinearLayout.VERTICAL);keepOwnColors(rootLayout);keepOwnColors(getWindow().getDecorView());
         rootLayout.setBackground(chromeBackground());
@@ -357,7 +369,10 @@ public class MainActivity extends Activity {
     }
     private void leaveApp(){if(Build.VERSION.SDK_INT>=33)finish();else super.onBackPressed();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused&&chartFullscreen){if(chartOwnerCurrent())applyChartImmersive();else exitChartFullscreen(true);}}
-    @Override public void onConfigurationChanged(Configuration configuration){super.onConfigurationChanged(configuration);if(rootLayout!=null && "auto".equals(themeMode))refreshTheme();if(chartFullscreen){if(chartOwnerCurrent())applyChartImmersive();else exitChartFullscreen(true);}if(rootLayout!=null)rootLayout.requestApplyInsets();}
+    // Split screen, folding/unfolding, freeform resize and a system language change
+    // arrive here instead of recreating the Activity, which would drop every
+    // device link and the in-memory monitor history (see configChanges).
+    @Override public void onConfigurationChanged(Configuration configuration){super.onConfigurationChanged(configuration);if(rootLayout!=null && "auto".equals(themeMode))refreshTheme();String language=systemLanguage();if(!language.equals(lastSystemLanguage)){lastSystemLanguage=language;if(rootLayout!=null)refreshLanguage();}else if(rootLayout!=null)renderTabs();if(chartFullscreen){if(chartOwnerCurrent())applyChartImmersive();else exitChartFullscreen(true);}if(rootLayout!=null)rootLayout.requestApplyInsets();}
     private boolean chartOwnerCurrent(){return chartPanel!=null&&!chartPanel.closed&&selected==chartPanel&&chartSession==chartPanel.generation&&!chartMotorKey.isEmpty()&&chartMotorKey.equals(chartPanel.detailKey);}
     private void enterChartFullscreen(DevicePanel panel,int session,String motorKey){
         if(panel.closed||!panel.pageReady||selected!=panel||motorKey.isEmpty()||!motorKey.equals(panel.detailKey)||session!=panel.generation)return;
@@ -553,7 +568,7 @@ public class MainActivity extends Activity {
                         if(manualResumePanel==p)manualResumePanel=null;
                         finishReconnectAttempt(p,false,"设备已移除");p.clearReconnectHistory();
                         p.shutdown();content.removeView(p.web);panels.remove(p);
-                        if(panels.isEmpty())createChannel(1);saveChannels();showHome();
+                        if(panels.isEmpty())createChannel(1);saveChannels();updateScreenHold();showHome();
                     }).setNegativeButton("取消",null),true);return true;
             });
             tabs.addView(tab,new LinearLayout.LayoutParams(-2,-2));
@@ -637,7 +652,7 @@ public class MainActivity extends Activity {
         reconnectMessage=result.toString();publishReconnectStatus();
     }
     private void cancelReconnect(String reason){reconnectGate.cancel();reconnectLaunching=false;reconnectAttempts.clear();reconnectMessage=reason;publishReconnectStatus();}
-    @Override protected void onStart(){super.onStart();foreground=true;reconnectGate.foreground();}
+    @Override protected void onStart(){super.onStart();foreground=true;exportPicker.returned();reconnectGate.foreground();}
     @Override protected void onResume(){super.onResume();if(foreground){DevicePanel p=manualResumePanel;manualResumePanel=null;if(p!=null&&panels.contains(p)&&!p.closed)p.beginScan();resumeReconnect();}}
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
         super.onRequestPermissionsResult(request,permissions,results);
@@ -659,6 +674,7 @@ public class MainActivity extends Activity {
         if(appUpdater.onActivityResult(request,result,data))return;
         if(request==RECONNECT_ENABLE){if(!reconnectGate.waiting(ReconnectHistory.Gate.ENABLE)){publishReconnectStatus();return;}if(reconnectGate.result(ReconnectHistory.Gate.ENABLE,result==RESULT_OK)){if(foreground)resumeReconnect();}else cancelReconnect("已取消开启蓝牙或连接请求，点击连接可重试");return;}
         if(request==FIRMWARE_PICK){int operation=firmwarePickOperation;firmwarePickOperation=0;firmwarePicked(operation,result==RESULT_OK&&data!=null?data.getData():null);return;}
+        if(request==EXPORT_CONFIG)exportPicker.closed();
         if(request==EXPORT_CONFIG||request==IMPORT_CONFIG){
             if(result!=RESULT_OK||data==null||data.getData()==null){configGeneration++;exportText=null;configNotice("已取消，当前配置未改变",false);return;}
             if(request==EXPORT_CONFIG)writeExport(data.getData());else readImport(data.getData());return;
@@ -676,7 +692,18 @@ public class MainActivity extends Activity {
         if(!manualPermissionWaiting&&!manualEnableWaiting){permissionPanel=null;manualResumePanel=null;}
         if(!hostWifiPermissionWaiting)finishHostWifi(null,"App 已进入后台，Wi-Fi 扫描已取消");
         super.onStop();
-        for(DevicePanel p:panels){if(p.networkBusy()){int session=p.generation;ui.postDelayed(()->{if(!foreground&&session==p.generation){p.disconnectDevice();p.state("idle","配网界面已关闭，请重新连接");}},65000);}else{p.disconnectDevice();p.state("idle","App 已进入后台，请重新连接");}}
+        // Every timer below keeps this absence's number; coming back voids it.
+        final int away=exportPicker.leave();final boolean picker=exportPicker.open();
+        for(DevicePanel p:panels){
+            // Saving an exported config opens the system file picker over this
+            // Activity; keep the links (motor control is released) unless the
+            // user leaves the picker for somewhere else. Export is refused
+            // during Wi-Fi setup, and this grace takes priority over it.
+            if(picker){int session=p.generation;p.releaseMotor("正在保存配置，已退出接管");ui.postDelayed(()->{if(!foreground&&session==p.generation&&exportPicker.holds(away)){p.disconnectDevice();p.state("idle","App 已进入后台，请重新连接");}},EXPORT_PICKER_GRACE_MS);}
+            else if(p.networkBusy()){int session=p.generation;ui.postDelayed(()->{if(!foreground&&session==p.generation&&exportPicker.away(away)){p.disconnectDevice();p.state("idle","配网界面已关闭，请重新连接");}},65000);}
+            else{p.disconnectDevice();p.state("idle","App 已进入后台，请重新连接");}
+        }
+        updateScreenHold();
     }
     @Override protected void onDestroy(){
         exitChartFullscreen(false);
@@ -777,6 +804,9 @@ public class MainActivity extends Activity {
     private void beginExport(){
         if(configBusy)return;
         for(DevicePanel p:panels)if(!p.pageReady){configNotice("设备仍在载入，请稍后重试",false);return;}
+        // Wi-Fi setup keeps its own background timer; an export picker on top
+        // of it would race that timer, so finish the setup first.
+        for(DevicePanel p:panels)if(p.networkBusy()){configNotice("请先完成 Wi-Fi 配置",false);return;}
         configNotice("正在收集所有设备配置…",true);final int operation=++configGeneration;
         ui.postDelayed(()->{if(operation==configGeneration&&configBusy&&exportText==null){configGeneration++;configNotice("读取配置超时，请重试",false);}},10000);
         collectExport(new ArrayList<>(panels),0,new JSONArray(),operation);
@@ -787,8 +817,8 @@ public class MainActivity extends Activity {
             try{
                 JSONObject backup=new JSONObject();backup.put("format","can-scope-config");backup.put("version",1);backup.put("exportedAt",java.time.Instant.now().toString());backup.put("channels",configs);exportText=backup.toString(2);
                 Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json");
-                intent.putExtra(Intent.EXTRA_TITLE,"CAN-Scope-config-"+java.time.LocalDate.now()+".json");startActivityForResult(intent,EXPORT_CONFIG);configNotice("请选择配置文件保存位置",true);
-            }catch(Exception e){exportText=null;configNotice("无法导出："+e.getMessage(),false);}return;
+                intent.putExtra(Intent.EXTRA_TITLE,"CAN-Scope-config-"+java.time.LocalDate.now()+".json");exportPicker.opened();startActivityForResult(intent,EXPORT_CONFIG);configNotice("请选择配置文件保存位置",true);
+            }catch(Exception e){exportText=null;exportPicker.closed();configNotice("无法导出："+e.getMessage(),false);}return;
         }
         DevicePanel p=source.get(index);
         // Selected metadata may describe a failed attempt. Only the separate
@@ -907,7 +937,7 @@ public class MainActivity extends Activity {
     private void startFirmware(int operation,DevicePanel p,String ip,FirmwareOta.Image image){
         FirmwareOta ota=new FirmwareOta(target->LanNetwork.socket(this,target));
         firmwareOta=ota;
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        updateScreenHold();
         // The OTA session replaces the data session; the device serves one at a time.
         p.disconnectDevice();p.state("idle","已暂停采集，正在通过 Wi-Fi 升级固件");
         p.firmwareStatus("otaProgress","镜像预检通过，已暂停采集",true,false,null);
@@ -917,8 +947,8 @@ public class MainActivity extends Activity {
             }));
             runOnUiThread(()->{
                 if(firmwareOta==ota)firmwareOta=null;
+                updateScreenHold();
                 if(!firmwareTarget.release(operation))return;
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if(!panels.contains(p))return;
                 p.firmwareStatus("otaResult",result.message+(result.ok()?"。可重新连接继续采集":""),false,result.ok(),result);
                 p.state("idle",result.ok()?"固件升级完成，请重新连接":"固件升级未确认完成，请重新连接核对");
@@ -1018,6 +1048,8 @@ public class MainActivity extends Activity {
     private volatile BluetoothDevice bleDevice;
     private volatile boolean bleBatch;
     private boolean bleRetrying;
+    /** Between a transient BLE timeout and its retry: no GATT is open, but the link is still being made. */
+    private boolean bleRetryWait;
     private int bleTransientRetries;
     private volatile BluetoothGattCharacteristic writer;
     private volatile LanTransport lan;
@@ -1071,7 +1103,9 @@ public class MainActivity extends Activity {
         lanConnecting=true;state("connecting","正在连接局域网设备…");networkState();
         final int lanSession=generation;
         LanTransport next=new LanTransport(new LanTransport.Listener(){
-            public void connected(LanTransport source){main.post(()->{if(!LanWriteSlot.current(source,lanSession,lan,generation)||closed||!foreground){source.close();return;}synchronized(transportLock){ready=true;lanConnecting=false;}state("ready","局域网已连接 · "+networkIp);networkState();scheduleReceiveDrain();});}
+            public void connected(LanTransport source){main.post(()->{if(!LanWriteSlot.current(source,lanSession,lan,generation)||closed){source.close();return;}
+                // Behind the export picker the link may complete; elsewhere in the background it is released fully so it can be reconnected.
+                if(!foreground&&!exportPicker.open()){disconnectDevice();state("idle","App 已进入后台，请重新连接");return;}synchronized(transportLock){ready=true;lanConnecting=false;}state("ready","局域网已连接 · "+networkIp);networkState();scheduleReceiveDrain();});}
             public void packet(LanTransport source,byte[] packet){
                 long arrived=SystemClock.elapsedRealtime();
                 lanIngress.receive(source,lanSession,packet,arrived);
@@ -1459,6 +1493,8 @@ public class MainActivity extends Activity {
             SystemClock.sleep(5);
         }
     }
+    /** Stop any motor under control but keep the link open. */
+    void releaseMotor(String reason){control.post(()->{synchronized(transportLock){if(motor.active())motor.release(reason,SystemClock.elapsedRealtime());}});}
     void developerModeChanged(boolean enabled){
         emit("developerMode",obj("enabled",enabled));
         if(!enabled)control.post(()->{synchronized(transportLock){motor.release("开发者模式已关闭",SystemClock.elapsedRealtime());}});
@@ -1673,7 +1709,7 @@ public class MainActivity extends Activity {
         connectionMessage=message;
         label = value.equals("ready") ? "已连接" : value.equals("connecting") ? "连接中" : value.equals("scanning") ? "扫描中" : "未连接";
         if(value.equals("ready")||value.equals("idle"))finishReconnectAttempt(this,value.equals("ready"),message);
-        renderTabs();
+        renderTabs();updateScreenHold();
         emit("state", obj("value", value, "message", message, "transport",connectionMode,"name", deviceName + (connectionMode.equals("wifi")?" · "+networkIp:address.isEmpty()?"":" · "+address)));
     }
     private void error(String message) { emit("error", obj("message", message)); }
@@ -1814,8 +1850,9 @@ public class MainActivity extends Activity {
         if(!connectionPermission()){if(batch){reconnectFailed++;reconnectResults.put(slot,"蓝牙连接权限已失效");}else error("需要附近设备权限，请先扫描授权");return;}
         int owner=ReconnectHistory.claimingSlot(reconnectChannels(),address,slot);
         if(owner!=0){String message="该分析仪已在设备 "+owner+" 连接，请切换到设备 "+owner+" 操作";if(batch)reconnectResults.put(slot,message);else error(message);return;}
-        boolean preserveRetry=bleRetrying;
+        boolean preserveRetry=bleRetrying,retryWait=bleRetryWait;
         disconnectDevice();
+        bleRetryWait=retryWait;
         bleDevice=device;bleBatch=batch;if(!preserveRetry)bleTransientRetries=0;bleRetrying=false;
         if(!networkAddress.isEmpty()&&!networkAddress.equals(address))clearNetworkIdentity();
         connectionMode="ble";
@@ -1828,6 +1865,7 @@ public class MainActivity extends Activity {
         try {
             gatt = device.connectGatt(MainActivity.this, false, callback, BluetoothDevice.TRANSPORT_LE);
             if(gatt==null){fail("蓝牙无法创建连接，请重新开启蓝牙后重试");return;}
+            bleRetryWait=false;updateScreenHold();
             int token = generation;
             main.postDelayed(() -> {
                 if (token == generation && !ready && gatt != null && !retryTransientBle(8))
@@ -1840,20 +1878,24 @@ public class MainActivity extends Activity {
         bleTransientRetries++;
         BluetoothDevice device=bleDevice;String target=address,name=deviceName;boolean batch=bleBatch;
         disconnectDevice();
+        bleRetryWait=true;
         state("connecting","蓝牙连接短暂超时，正在重试（2/2）…");
         int token=generation;
         main.postDelayed(()->{
-            if(token==generation&&!closed&&foreground&&!ready&&gatt==null){
+            if(token!=generation)return;
+            if(!closed&&foreground&&!ready&&gatt==null){
                 bleRetrying=true;
                 startConnection(device,target,name,batch);
             }
+            if(gatt==null)bleRetryWait=false;
+            updateScreenHold();
         },800);
         return true;
     }
     private void disconnectDevice() {
         releaseMotorBeforeDisconnect();
         deviceUart=false;
-        bleRetrying=false;
+        bleRetrying=false;bleRetryWait=false;
         discoveryGeneration++;
         WifiProvisioner pending=provisioner;if(pending!=null)pending.cancel();provisioner=null;
         LanTransport oldLan=lan;lan=null;lanConnecting=false;if(oldLan!=null)oldLan.close();
