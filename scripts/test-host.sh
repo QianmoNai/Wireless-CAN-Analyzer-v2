@@ -106,6 +106,7 @@ python3 tests/test_query_tx_filter.py
 python3 tests/test_uart_downstream.py
 python3 scripts/dual-uart-measure.py --self-test
 python3 tests/test_build_scripts.py
+python3 tests/test_versions.py
 python3 tests/test_asset_routes.py
 python3 tests/test_request_codes.py
 python3 tests/test_android_motor_clock.py
