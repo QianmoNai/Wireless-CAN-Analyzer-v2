@@ -122,7 +122,7 @@ public class MainActivity extends Activity {
     /** Keep the screen on while a device is linked or a firmware update runs, so a screen timeout does not end a capture. */
     void updateScreenHold() {
         boolean hold = firmwareOta != null;
-        for (DevicePanel p : panels) if (!p.closed && (p.ready || p.lanConnecting || p.gatt != null)) hold = true;
+        for (DevicePanel p : panels) if (ScreenHold.linking(p.closed, p.ready, p.lanConnecting, p.gatt != null, p.bleRetryWait)) hold = true;
         if (hold) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -998,6 +998,8 @@ public class MainActivity extends Activity {
     private volatile BluetoothDevice bleDevice;
     private volatile boolean bleBatch;
     private boolean bleRetrying;
+    /** Between a transient BLE timeout and its retry: no GATT is open, but the link is still being made. */
+    private boolean bleRetryWait;
     private int bleTransientRetries;
     private volatile BluetoothGattCharacteristic writer;
     private volatile LanTransport lan;
@@ -1797,8 +1799,9 @@ public class MainActivity extends Activity {
         if(!connectionPermission()){if(batch){reconnectFailed++;reconnectResults.put(slot,"蓝牙连接权限已失效");}else error("需要附近设备权限，请先扫描授权");return;}
         int owner=ReconnectHistory.claimingSlot(reconnectChannels(),address,slot);
         if(owner!=0){String message="该分析仪已在设备 "+owner+" 连接，请切换到设备 "+owner+" 操作";if(batch)reconnectResults.put(slot,message);else error(message);return;}
-        boolean preserveRetry=bleRetrying;
+        boolean preserveRetry=bleRetrying,retryWait=bleRetryWait;
         disconnectDevice();
+        bleRetryWait=retryWait;
         bleDevice=device;bleBatch=batch;if(!preserveRetry)bleTransientRetries=0;bleRetrying=false;
         if(!networkAddress.isEmpty()&&!networkAddress.equals(address))clearNetworkIdentity();
         connectionMode="ble";
@@ -1811,6 +1814,7 @@ public class MainActivity extends Activity {
         try {
             gatt = device.connectGatt(MainActivity.this, false, callback, BluetoothDevice.TRANSPORT_LE);
             if(gatt==null){fail("蓝牙无法创建连接，请重新开启蓝牙后重试");return;}
+            bleRetryWait=false;updateScreenHold();
             int token = generation;
             main.postDelayed(() -> {
                 if (token == generation && !ready && gatt != null && !retryTransientBle(8))
@@ -1823,20 +1827,24 @@ public class MainActivity extends Activity {
         bleTransientRetries++;
         BluetoothDevice device=bleDevice;String target=address,name=deviceName;boolean batch=bleBatch;
         disconnectDevice();
+        bleRetryWait=true;
         state("connecting","蓝牙连接短暂超时，正在重试（2/2）…");
         int token=generation;
         main.postDelayed(()->{
-            if(token==generation&&!closed&&foreground&&!ready&&gatt==null){
+            if(token!=generation)return;
+            if(!closed&&foreground&&!ready&&gatt==null){
                 bleRetrying=true;
                 startConnection(device,target,name,batch);
             }
+            if(gatt==null)bleRetryWait=false;
+            updateScreenHold();
         },800);
         return true;
     }
     private void disconnectDevice() {
         releaseMotorBeforeDisconnect();
         deviceUart=false;
-        bleRetrying=false;
+        bleRetrying=false;bleRetryWait=false;
         discoveryGeneration++;
         WifiProvisioner pending=provisioner;if(pending!=null)pending.cancel();provisioner=null;
         LanTransport oldLan=lan;lan=null;lanConnecting=false;if(oldLan!=null)oldLan.close();

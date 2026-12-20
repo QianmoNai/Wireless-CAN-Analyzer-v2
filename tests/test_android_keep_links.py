@@ -26,7 +26,7 @@ assert 'renderTabs()' in body, 'a size change must redraw the tab strip'
 
 start = source.index('void updateScreenHold()')
 hold = source[start:source.index('\n    }', start)]
-assert 'firmwareOta != null' in hold and 'p.ready' in hold and 'p.gatt != null' in hold
+assert 'firmwareOta != null' in hold and 'ScreenHold.linking(p.closed, p.ready, p.lanConnecting, p.gatt != null, p.bleRetryWait)' in hold
 assert 'FLAG_KEEP_SCREEN_ON' in hold
 # Every other place leaves the flag to updateScreenHold so the OTA end cannot clear it under a live link.
 outside = source[:start] + source[start + len(hold):]
@@ -66,4 +66,20 @@ assert '!foreground&&!exportPicker.open()' in connected and 'disconnectDevice()'
 # Closing a device tab re-evaluates the screen hold (the last linked device may be gone).
 start = source.index('.setPositiveButton("关闭"')
 assert 'updateScreenHold()' in source[start:source.index('.setNegativeButton(', start)]
+# BLE: the screen hold follows the link from connectGatt to the end (ScreenHoldTest models this order).
+start = source.index('private void startConnection(')
+connect = source[start:source.index('private boolean retryTransientBle(', start)]
+assert re.search(r'boolean preserveRetry=bleRetrying,retryWait=bleRetryWait;\s*disconnectDevice\(\);\s*bleRetryWait=retryWait;', connect)
+opened = connect.index('gatt = device.connectGatt(')
+null_check = connect.index('if(gatt==null){fail(', opened)
+hold_now = connect.index('bleRetryWait=false;updateScreenHold();', null_check)
+assert hold_now < connect.index('main.postDelayed(', opened), 'recompute the screen hold as soon as connectGatt returns a GATT'
+start = source.index('private boolean retryTransientBle(')
+retry = source[start:source.index('private void disconnectDevice()', start)]
+assert retry.index('disconnectDevice();') < retry.index('bleRetryWait=true;') < retry.index('state("connecting"')
+timer = retry[retry.index('main.postDelayed('):]
+assert 'if(token!=generation)return;' in timer and 'if(gatt==null)bleRetryWait=false;' in timer
+assert timer.index('startConnection(') < timer.index('if(gatt==null)bleRetryWait=false;') < timer.index('updateScreenHold();')
+start = source.index('private void disconnectDevice()')
+assert 'bleRetryWait=false;' in source[start:source.index('\n    }', start)]
 print('Android keep links: window changes keep links, screen stays on while linked, export picker grace PASS')
