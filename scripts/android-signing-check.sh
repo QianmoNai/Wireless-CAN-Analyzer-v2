@@ -2,7 +2,9 @@
 # Exercise android/build.sh release signing with real apksigner and two
 # throwaway keys made here (never the owner's keys): a plain release build, a
 # build that must fail on a wrong password, and a key-rotation build whose
-# v1/v2 signer stays on the old key. Every build and APK goes to a temporary
+# v1/v2 signer stays on the old key. The old key is an old-style JKS whose key
+# password differs from its store password, as after changing only the store
+# password; rotation must fail without CAN_ANDROID_OLD_KEY_PASS and pass with it. Every build and APK goes to a temporary
 # folder; an APK already in android/dist must come through unchanged, whether
 # this check passes or fails.
 set -euo pipefail
@@ -24,10 +26,10 @@ finish() {
 }
 trap finish EXIT
 umask 077
-for name in old new; do
-    keytool -genkeypair -keystore "$work/$name.jks" -storepass "throwaway-$name" -keypass "throwaway-$name" -alias "$name" \
-        -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Throwaway $name" >/dev/null 2>&1
-done
+keytool -genkeypair -keystore "$work/new.jks" -storepass throwaway-new -keypass throwaway-new -alias new \
+    -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Throwaway new" >/dev/null 2>&1
+keytool -genkeypair -storetype JKS -keystore "$work/old.jks" -storepass throwaway-old -keypass throwaway-old-key -alias old \
+    -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Throwaway old" >/dev/null 2>&1
 apk="$work/dist/CAN-Scope-v2-$version.apk"
 export CAN_ANDROID_BUILD_DIR="$work/build" CAN_ANDROID_DIST_DIR="$work/dist"
 export CAN_ANDROID_RELEASE_KEYSTORE="$work/new.jks" CAN_ANDROID_RELEASE_KEY_ALIAS=new CAN_ANDROID_RELEASE_STORE_PASS=throwaway-new
@@ -41,9 +43,14 @@ fi
 [[ "$(sha256sum < "$apk")" == "$signed" ]] || { echo 'A failed build replaced the last good APK' >&2; exit 1; }
 echo "Wrong password fails and leaves the last good APK in place"
 "$tools_dir/apksigner" rotate --out "$work/lineage" \
-    --old-signer --ks "$work/old.jks" --ks-key-alias old --ks-pass pass:throwaway-old \
+    --old-signer --ks "$work/old.jks" --ks-key-alias old --ks-pass pass:throwaway-old --key-pass pass:throwaway-old-key \
     --new-signer --ks "$work/new.jks" --ks-key-alias new --ks-pass pass:throwaway-new
 export CAN_ANDROID_SIGNING_LINEAGE="$work/lineage" CAN_ANDROID_OLD_KEYSTORE="$work/old.jks" CAN_ANDROID_OLD_KEY_ALIAS=old CAN_ANDROID_OLD_STORE_PASS=throwaway-old
+if bash android/build.sh >/dev/null 2>&1; then
+    echo 'Rotation must fail when the old key password differs and CAN_ANDROID_OLD_KEY_PASS is not set' >&2; exit 1
+fi
+[[ "$(sha256sum < "$apk")" == "$signed" ]] || { echo 'A failed rotation build replaced the last good APK' >&2; exit 1; }
+export CAN_ANDROID_OLD_KEY_PASS=throwaway-old-key
 bash android/build.sh >/dev/null
 certs="$("$tools_dir/apksigner" verify --verbose --print-certs "$apk")"
 grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' <<<"$certs"

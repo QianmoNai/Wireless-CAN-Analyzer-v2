@@ -49,8 +49,12 @@ if [[ -n "${CAN_ANDROID_RELEASE_KEYSTORE:-}" ]]; then
         : "${CAN_ANDROID_OLD_STORE_PASS:?set CAN_ANDROID_OLD_STORE_PASS when CAN_ANDROID_SIGNING_LINEAGE is set}"
         [[ -f "$CAN_ANDROID_SIGNING_LINEAGE" ]] || { printf 'Signing lineage not found: %s\n' "$CAN_ANDROID_SIGNING_LINEAGE" >&2; exit 1; }
         [[ -f "$CAN_ANDROID_OLD_KEYSTORE" ]] || { printf 'Old keystore not found: %s\n' "$CAN_ANDROID_OLD_KEYSTORE" >&2; exit 1; }
+        # An old JKS keeps its key password when only the store password was
+        # changed; CAN_ANDROID_OLD_KEY_PASS covers that, else the store password.
+        old_key_pass=CAN_ANDROID_OLD_KEY_PASS
+        [[ -n "${CAN_ANDROID_OLD_KEY_PASS:-}" ]] || old_key_pass=CAN_ANDROID_OLD_STORE_PASS
         sign_args=(--lineage "$CAN_ANDROID_SIGNING_LINEAGE"
-            --ks "$CAN_ANDROID_OLD_KEYSTORE" --ks-key-alias "${CAN_ANDROID_OLD_KEY_ALIAS:-androiddebugkey}" --ks-pass env:CAN_ANDROID_OLD_STORE_PASS --key-pass env:CAN_ANDROID_OLD_STORE_PASS
+            --ks "$CAN_ANDROID_OLD_KEYSTORE" --ks-key-alias "${CAN_ANDROID_OLD_KEY_ALIAS:-androiddebugkey}" --ks-pass env:CAN_ANDROID_OLD_STORE_PASS --key-pass "env:$old_key_pass"
             --next-signer "${release_signer[@]}")
     else
         sign_args=("${release_signer[@]}")

@@ -123,6 +123,7 @@ jobs:
           CAN_ANDROID_RELEASE_STORE_PASS: ${{ secrets.ANDROID_RELEASE_STORE_PASS }}
           CAN_ANDROID_RELEASE_KEY_PASS: ${{ secrets.ANDROID_RELEASE_KEY_PASS }}
           CAN_ANDROID_OLD_STORE_PASS: ${{ secrets.ANDROID_OLD_STORE_PASS }}
+          CAN_ANDROID_OLD_KEY_PASS: ${{ secrets.ANDROID_OLD_KEY_PASS }}
         run: |
           umask 077
           keys="$RUNNER_TEMP/android-keys"; mkdir -p "$keys"

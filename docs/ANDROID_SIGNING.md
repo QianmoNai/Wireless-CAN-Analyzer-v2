@@ -97,6 +97,8 @@ apksigner rotate --out android/signing/lineage \
   --new-signer --ks can-scope-new.jks --ks-key-alias canscope
 ```
 
+`apksigner` 先用密钥库密码解锁私钥；旧格式（JKS）密钥库按第 2 步只换了库密码时，私钥密码还是原来的 `android`，它会再提示输入私钥密码。
+
 `android/signing/lineage` 只含两个证书的公开信息和授权签名，没有私钥，可以提交进仓库。CI 看到这个文件就会自动按轮换方式签名。
 
 ### R3. 更新 GitHub Secrets
@@ -108,6 +110,7 @@ apksigner rotate --out android/signing/lineage \
 | `ANDROID_RELEASE_STORE_PASS` / `ANDROID_RELEASE_KEY_PASS` | 新密钥的密码 |
 | `ANDROID_OLD_KEYSTORE_B64` | `base64 -w0 can-scope-release.keystore` 的输出（原签名） |
 | `ANDROID_OLD_STORE_PASS` | 原签名副本在第 2 步设的密码 |
+| `ANDROID_OLD_KEY_PASS` | 一般不填，与 `ANDROID_OLD_STORE_PASS` 相同。原签名副本是旧格式（JKS）、第 2 步只换了库密码时，填原私钥密码 `android` |
 
 本地构建时在第 4 步的基础上，把 `CAN_ANDROID_RELEASE_*` 换成新密钥，再加：
 
@@ -116,7 +119,11 @@ export CAN_ANDROID_SIGNING_LINEAGE="$PWD/android/signing/lineage"
 export CAN_ANDROID_OLD_KEYSTORE=/path/to/can-scope-release.keystore
 export CAN_ANDROID_OLD_KEY_ALIAS=androiddebugkey
 read -rs CAN_ANDROID_OLD_STORE_PASS; export CAN_ANDROID_OLD_STORE_PASS
+# 只在原签名的私钥密码与库密码不同（见上表）时需要：
+read -rs CAN_ANDROID_OLD_KEY_PASS; export CAN_ANDROID_OLD_KEY_PASS
 ```
+
+想确认两个密码是否相同，运行 `keytool -keypasswd -keystore can-scope-release.keystore -alias androiddebugkey` 并输入库密码：接着问 “New key password” 说明两者相同；接着问 “Enter key password” 说明私钥密码不同。看到第二个问题就按 Ctrl+C 退出，不会改动密钥库。（PKCS12 格式两者总是相同，这个命令会直接报错。）
 
 ### R4. 轮换后验证
 

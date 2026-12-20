@@ -54,12 +54,23 @@ elif name=='jar':
     with zipfile.ZipFile(a[1],'w'):pass
 elif name=='d8':Path(value('--output'),'classes.dex').write_bytes(b'fresh-dex')
 elif name=='zipalign':shutil.copyfile(a[-2],a[-1])
-elif name=='keytool':Path(value('-keystore')).write_text(value('-dname'))
+elif name=='keytool':
+    Path(value('-keystore')).write_text(value('-dname'))
+    # Remember the key password beside the fake keystore, so a signer given the wrong one fails.
+    Path(value('-keystore')+'.keypass').write_text(value('-keypass'))
 elif name=='apksigner':
     if a[0]=='verify' and os.environ.get('CAN_TEST_BAD_SIGNATURE'):sys.exit(1)
     if a[0]=='sign':
         if os.environ.get('CAN_TEST_SIGN_RECORD'):Path(os.environ['CAN_TEST_SIGN_RECORD']).write_text(json.dumps(a))
         if any(arg.startswith('env:') and os.environ.get(arg[4:])=='wrong' for arg in a):sys.exit(1)
+        for i,arg in enumerate(a):
+            if arg!='--ks':continue
+            saved=Path(a[i+1]+'.keypass')
+            if not saved.exists():continue
+            rest=a[i+1:];end=rest.index('--next-signer') if '--next-signer' in rest else len(rest);signer=rest[:end]
+            given=signer[signer.index('--key-pass')+1]
+            secret=os.environ.get(given[4:]) if given.startswith('env:') else given[5:]
+            if secret!=saved.read_text():sys.exit(1)
         # The signed file carries the certificate names (the fake keystores hold only their dname).
         certs=[Path(a[i+1]).read_text(errors='replace') for i,arg in enumerate(a) if arg=='--ks']
         Path(value('--out')).write_bytes(Path(a[-1]).read_bytes()+('\\n'+'\\n'.join(certs)+('\\nv3' if '--lineage' in a else '')).encode())
@@ -103,6 +114,13 @@ elif name=='apksigner':
     sign=json.loads(sign_record.read_text());assert sign[sign.index('--lineage')+1]==str(lineage)
     assert sign.index(str(old_ks))<sign.index('--next-signer')<sign.index(str(release_ks))
     assert 'android' not in sign and not any(arg.startswith('pass:') for arg in sign)
+    old_signer=sign[:sign.index('--next-signer')];assert old_signer[old_signer.index('--key-pass')+1]=='env:CAN_ANDROID_OLD_STORE_PASS'
+    # An old JKS whose key password differs: CAN_ANDROID_OLD_KEY_PASS goes to the old signer only.
+    env['CAN_ANDROID_OLD_KEY_PASS']='old-key';result=android_run();assert result.returncode==0,result.stderr
+    sign=json.loads(sign_record.read_text());old_signer=sign[:sign.index('--next-signer')];new_signer=sign[sign.index('--next-signer'):]
+    assert old_signer[old_signer.index('--ks-pass')+1]=='env:CAN_ANDROID_OLD_STORE_PASS' and old_signer[old_signer.index('--key-pass')+1]=='env:CAN_ANDROID_OLD_KEY_PASS'
+    assert 'env:CAN_ANDROID_OLD_KEY_PASS' not in new_signer and 'old-key' not in sign
+    env.pop('CAN_ANDROID_OLD_KEY_PASS')
     env.pop('CAN_ANDROID_RELEASE_KEY_ALIAS');assert android_run().returncode!=0
     env['CAN_ANDROID_RELEASE_KEY_ALIAS']='canscope';release_ks.unlink();assert android_run().returncode!=0
     for key in ['CAN_TEST_SIGN_RECORD','CAN_ANDROID_RELEASE_KEYSTORE','CAN_ANDROID_RELEASE_KEY_ALIAS','CAN_ANDROID_RELEASE_STORE_PASS','CAN_ANDROID_RELEASE_KEY_PASS','CAN_ANDROID_SIGNING_LINEAGE','CAN_ANDROID_OLD_KEYSTORE','CAN_ANDROID_OLD_STORE_PASS']:env.pop(key)
