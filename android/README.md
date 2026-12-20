@@ -40,7 +40,7 @@
 bash android/build.sh
 ```
 
-输出 `android/dist/CAN-Scope-v2-debug.apk`，dist/APK/build 均已被 `.gitignore` 忽略。构建脚本在用户目录保存开发签名；本次复用已有签名，没有生成或复制私钥。构建/签名成功不能证明手机安装、系统配对、后台生命周期或无线吞吐。
+输出 `android/dist/CAN-Scope-v2-debug.apk`，dist/APK/build 均已被 `.gitignore` 忽略。构建脚本在用户目录保存开发签名，只用于调试包。发布用的正式签名由仓库主人保管，通过环境变量交给构建脚本，见 [Android 正式签名](../docs/ANDROID_SIGNING.md)。构建/签名成功不能证明手机安装、系统配对、后台生命周期或无线吞吐。
 
 纯 Java 单元测试和共享 WebView 测试由仓库主机 runner 执行（无实体扫描、连接或串口）：
 
